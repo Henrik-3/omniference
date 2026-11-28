@@ -484,6 +484,10 @@ fn decision_capability_adds_to_chat_while_system_one_excludes_it() {
 	assert!(!jev.supports(ModelOperation::Chat) && jev.supports(ModelOperation::Decision));
 	assert_eq!(jev.model_type(), "systemone");
 	assert!(!model(vec![ModelCapabilities::Tools]).supports(ModelOperation::Decision));
+	let ocr = model(vec![ModelCapabilities::Ocr]);
+	assert!(ocr.supports(ModelOperation::Ocr) && !ocr.supports(ModelOperation::Chat) && !ocr.supports(ModelOperation::Embeddings));
+	assert_eq!(ocr.model_type(), "ocr");
+	assert!(!luna.supports(ModelOperation::Ocr));
 }
 
 mod audio {

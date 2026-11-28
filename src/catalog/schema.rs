@@ -34,6 +34,8 @@ pub struct ContextTier {
 	pub per_request: Option<f64>,
 	#[serde(default)]
 	pub per_search: Option<f64>,
+	#[serde(default)]
+	pub per_page: Option<f64>,
 }
 
 impl ContextTier {
@@ -51,12 +53,13 @@ impl ContextTier {
 			per_character: self.per_character,
 			per_request: self.per_request,
 			per_search: self.per_search,
+			per_page: self.per_page,
 		}
 	}
 }
 
 /// Partial rates: token rates in USD per million tokens, `per_*` unit rates in USD per unit
-/// (audio second, character, request, search). A layer only overrides the rates it sets.
+/// (audio second, character, request, search, page). A layer only overrides the rates it sets.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct PricingRates {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -83,6 +86,8 @@ pub struct PricingRates {
 	pub per_request: Option<f64>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub per_search: Option<f64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub per_page: Option<f64>,
 }
 
 /// Rates for one service tier (`flex`, `priority`, `batch`, ...). `tiers` are context tiers
@@ -161,6 +166,8 @@ pub struct ModelPricing {
 	pub per_request: Option<f64>,
 	#[serde(default)]
 	pub per_search: Option<f64>,
+	#[serde(default)]
+	pub per_page: Option<f64>,
 	#[serde(default)]
 	pub tiers: Vec<ContextTier>,
 	/// Keyed by the provider's service tier name; matched case-insensitively.

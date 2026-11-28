@@ -633,6 +633,26 @@ fn models_dev_type_maps_to_model_kind_capability() {
 }
 
 #[tokio::test]
+async fn catalog_marks_mistral_ocr_models_with_a_page_rate() {
+	let catalog = Catalog::from_env().unwrap();
+	let mut mistral = openai_provider();
+	mistral.name = "mistral".to_string();
+	mistral.endpoint.kind = ProviderKind::OpenAICompat;
+	mistral.catalog_provider_slug = Some("mistral".to_string());
+	let latest = catalog.lookup(&mistral, "mistral-ocr-latest", None).await.unwrap();
+	assert_eq!(latest.capabilities, vec![ModelCapabilities::Ocr]);
+	assert_eq!(latest.output_modalities, vec![Modality::Text]);
+	assert_eq!(latest.pricing.unwrap().per_page, Some(0.004));
+	let ocr3 = catalog.lookup(&mistral, "mistral-ocr-2512", None).await.unwrap();
+	assert_eq!(ocr3.capabilities, vec![ModelCapabilities::Ocr]);
+	assert_eq!(ocr3.name.as_deref(), Some("Mistral OCR 3"), "the name still comes from models.dev");
+	assert!(ocr3.input_modalities.contains(&Modality::File), "input types still come from models.dev");
+	assert_eq!(ocr3.pricing.unwrap().per_page, Some(0.002));
+	let entry = raw_to_entry(serde_json::from_value(serde_json::json!({"id": "ocr", "type": "ocr"})).unwrap());
+	assert_eq!(entry.capabilities, vec![ModelCapabilities::Ocr]);
+}
+
+#[tokio::test]
 async fn catalog_marks_openai_embedding_models() {
 	let catalog = Catalog::from_env().unwrap();
 	let embedding = catalog.lookup(&openai_provider(), "text-embedding-3-small", None).await.unwrap();

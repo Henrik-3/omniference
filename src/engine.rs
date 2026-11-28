@@ -127,6 +127,12 @@ impl OmniferenceEngine {
 		self.service.rerank(request).await
 	}
 
+	/// Reads a PDF or an image as Markdown pages (Mistral OCR); usage is recorded through the
+	/// configured cost sink.
+	pub async fn ocr(&self, request: crate::types::OcrRequestIR) -> Result<crate::types::OcrResponse, crate::adapters::InferenceError> {
+		self.service.ocr(request).await
+	}
+
 	/// Answers decision questions; usage is recorded through the configured cost sink.
 	pub async fn decision(&self, request: crate::types::DecisionRequestIR) -> Result<crate::types::DecisionResponse, crate::adapters::InferenceError> {
 		self.service.decision(request).await

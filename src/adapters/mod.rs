@@ -61,6 +61,10 @@ pub trait ChatAdapter: Send + Sync {
 		Err(AdapterError::invalid("decisions are not supported by this provider"))
 	}
 
+	async fn execute_ocr(&self, _request: crate::types::OcrRequestIR) -> Result<crate::types::OcrResponse, AdapterError> {
+		Err(AdapterError::invalid("ocr is not supported by this provider"))
+	}
+
 	async fn discover_image_models(&self, _provider_name: &str, _endpoint: &crate::types::ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
 		Ok(Vec::new())
 	}

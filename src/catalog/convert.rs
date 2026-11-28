@@ -23,6 +23,7 @@ pub fn raw_to_entry(raw: RawCatalogEntry) -> CatalogEntry {
 		Some("transcription") => capabilities.push(ModelCapabilities::SpeechToText),
 		Some("speech") => capabilities.push(ModelCapabilities::TextToSpeech),
 		Some("image") => capabilities.push(ModelCapabilities::ImageGeneration),
+		Some("ocr") => capabilities.push(ModelCapabilities::Ocr),
 		_ => {}
 	}
 
@@ -122,6 +123,7 @@ fn cost_to_pricing(cost: RawCost) -> Option<ModelPricing> {
 		per_character: cost.per_character,
 		per_request: cost.per_request,
 		per_search: cost.per_search,
+		per_page: cost.per_page,
 		tiers: context_tiers(cost.tiers, cost.context_over_200k),
 		..ModelPricing::default()
 	})

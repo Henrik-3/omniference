@@ -3,7 +3,7 @@ use crate::catalog::UsageBreakdown;
 use crate::types::{
 	ByteStreamEvent, ByteStreamResponse, DecisionAnswer, DecisionAnswerKind, DecisionInput, DecisionPart, DecisionProbability, DecisionProtocol, DecisionQuestion,
 	DecisionQuestionKind, DecisionRequestIR, DecisionResponse, Embedding, EmbeddingRequestIR, EmbeddingResponse, EmbeddingVector, ImageInput, ImageOperation,
-	ImageRequestIR, ImageResponse, ModelRef, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, TranscriptionOperation, TranscriptionRequestIR,
+	ImageRequestIR, ImageResponse, ModelRef, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, TranscriptionOperation, TranscriptionRequestIR,
 };
 use futures::stream::BoxStream;
 use serde::Deserialize;
@@ -86,6 +86,36 @@ pub(crate) async fn rerank(request: RerankRequestIR) -> Result<RerankResponse, A
 		usage: UsageBreakdown {
 			input_tokens: u32::try_from(input_tokens).unwrap_or(u32::MAX),
 			searches: u32::try_from(searches).unwrap_or(u32::MAX),
+			requests: 1,
+			..UsageBreakdown::default()
+		},
+		provider_cost,
+		raw: value,
+	})
+}
+
+/// Posts to `{base}/v1/ocr` (Mistral). Billed pages are `usage_info.pages_processed`, else the
+/// number of pages returned.
+pub(crate) async fn ocr(request: OcrRequestIR) -> Result<OcrResponse, AdapterError> {
+	let mut body = request.raw_request.unwrap_or_default();
+	let document = match request.document {
+		OcrDocument::Document { url } => json!({"type": "document_url", "document_url": url}),
+		OcrDocument::Image { url } => json!({"type": "image_url", "image_url": url}),
+	};
+	body.insert("document".into(), document);
+	set_if_some(&mut body, "pages", request.pages.map(|pages| json!(pages)));
+	body.insert("model".into(), json!(request.model.model_id));
+	let (value, provider_cost) = send(&request.model, "v1/ocr", |call| call.json(&body)).await?;
+	let pages = value.get("pages").ok_or_else(|| AdapterError::http("ocr response did not contain pages"))?;
+	let pages = Vec::<OcrPage>::deserialize(pages).map_err(|error| AdapterError::http(format!("invalid ocr response: {error}")))?;
+	let billed = value
+		.pointer("/usage_info/pages_processed")
+		.and_then(Value::as_u64)
+		.unwrap_or(pages.len() as u64);
+	Ok(OcrResponse {
+		pages,
+		usage: UsageBreakdown {
+			pages: u32::try_from(billed).unwrap_or(u32::MAX),
 			requests: 1,
 			..UsageBreakdown::default()
 		},

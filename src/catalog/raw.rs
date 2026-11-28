@@ -14,6 +14,7 @@ pub struct RawCost {
 	pub per_character: Option<f64>,
 	pub per_request: Option<f64>,
 	pub per_search: Option<f64>,
+	pub per_page: Option<f64>,
 	#[serde(default)]
 	pub tiers: Vec<RawCostTier>,
 	pub context_over_200k: Option<RawCostTier>,

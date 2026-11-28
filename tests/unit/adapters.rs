@@ -2824,6 +2824,63 @@ mod openai_rest_endpoints {
 		assert!(matches!(error, AdapterError::Invalid(_)), "{error:?}");
 	}
 
+	fn ocr_request(base_url: String, document: OcrDocument) -> OcrRequestIR {
+		OcrRequestIR {
+			model: model(ProviderKind::OpenAICompat, base_url, "mistral-ocr-latest"),
+			document,
+			pages: Some(vec![0, 2]),
+			raw_request: Some(json!({"include_image_base64": false}).as_object().unwrap().clone()),
+			metadata: BTreeMap::new(),
+		}
+	}
+
+	#[tokio::test]
+	async fn ocr_posts_the_document_and_reads_pages_and_billed_pages() {
+		let mut upstream = FakeUpstream::always(Reply::json(json!({
+			"pages": [{"index": 0, "markdown": "# A", "images": []}, {"index": 2, "markdown": "C", "images": []}],
+			"model": "mistral-ocr-2512",
+			"usage_info": {"pages_processed": 3, "doc_size_bytes": 100}
+		})))
+		.await;
+		let document = OcrDocument::Document { url: "data:application/pdf;base64,JVBE".into() };
+		let response = OpenAIAdapter.execute_ocr(ocr_request(upstream.base_url(), document)).await.unwrap();
+		assert_eq!(
+			response.pages,
+			vec![OcrPage { index: 0, markdown: "# A".into() }, OcrPage { index: 2, markdown: "C".into() }]
+		);
+		assert_eq!((response.usage.pages, response.usage.requests), (3, 1));
+		let request = &upstream.requests()[0];
+		assert_eq!(request.uri, "/v1/ocr");
+		assert_eq!(
+			request.json,
+			json!({
+				"model": "mistral-ocr-latest",
+				"document": {"type": "document_url", "document_url": "data:application/pdf;base64,JVBE"},
+				"pages": [0, 2],
+				"include_image_base64": false
+			})
+		);
+	}
+
+	#[tokio::test]
+	async fn ocr_sends_images_counts_returned_pages_without_usage_and_is_unsupported_elsewhere() {
+		let mut upstream = FakeUpstream::always(Reply::json(json!({"pages": [{"index": 0, "markdown": "text"}]}))).await;
+		let mut request = ocr_request(upstream.base_url(), OcrDocument::Image { url: "data:image/png;base64,AQID".into() });
+		request.pages = None;
+		request.raw_request = None;
+		let response = OpenAIAdapter.execute_ocr(request.clone()).await.unwrap();
+		assert_eq!(response.usage.pages, 1);
+		assert_eq!(
+			upstream.requests()[0].json,
+			json!({"model": "mistral-ocr-latest", "document": {"type": "image_url", "image_url": "data:image/png;base64,AQID"}})
+		);
+
+		let upstream = FakeUpstream::always(Reply::json(json!({"data": []}))).await;
+		request.model = model(ProviderKind::OpenAICompat, upstream.base_url(), "mistral-ocr-latest");
+		assert!(matches!(OpenAIAdapter.execute_ocr(request.clone()).await.unwrap_err(), AdapterError::Http(_)));
+		assert!(matches!(GeminiAdapter.execute_ocr(request).await.unwrap_err(), AdapterError::Invalid(_)));
+	}
+
 	#[tokio::test]
 	async fn image_generation_defaults_n_without_a_raw_request() {
 		let mut upstream = FakeUpstream::always(Reply::json(json!({"created": 1, "data": [{"b64_json": "AQID"}]}))).await;
