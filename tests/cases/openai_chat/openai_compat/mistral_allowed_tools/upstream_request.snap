@@ -15,6 +15,9 @@ input_file: tests/cases/openai_chat/openai_compat/mistral_allowed_tools/client_r
         ],
         "model": "mistral-small-latest",
         "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
         "tool_choice": "required",
         "tools": [
           {

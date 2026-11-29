@@ -15,6 +15,9 @@ input_file: tests/cases/openai_chat/openai_compat/tool_args_first_chunk/client_r
         ],
         "model": "gpt-4o",
         "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
         "tool_choice": "auto",
         "tools": [
           {

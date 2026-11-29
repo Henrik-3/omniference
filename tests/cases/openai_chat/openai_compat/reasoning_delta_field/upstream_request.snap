@@ -14,7 +14,10 @@ input_file: tests/cases/openai_chat/openai_compat/reasoning_delta_field/client_r
           }
         ],
         "model": "llama-3.3-70b-versatile",
-        "stream": true
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        }
       },
       "headers": {
         "accept": "*/*",
