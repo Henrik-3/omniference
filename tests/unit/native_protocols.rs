@@ -4,6 +4,10 @@ use omniference::{
 	adapters::{AnthropicAdapter, OpenAIAdapter, OpenAIResponsesAdapter, OpenRouterAdapter},
 	catalog::providers::resolve_provider,
 	router::{AdapterRegistry, ChatRoute, Router},
+	skins::{
+		Skin,
+		openai::{OpenAIChatSkin, OpenAIResponsesSkin},
+	},
 	stream::StreamEvent,
 	types::{
 		ChatRequestIR, ContentPart, Message, Modality, ModelRef, OpenAIChatRequest, Protocol, ProviderConfig, ProviderEndpoint, ProviderKind, ProviderRouting, Role,
@@ -194,6 +198,33 @@ async fn native_route_without_routing_support_refuses_routed_requests() {
 	run(responses_ir(mistral)).await;
 	assert_eq!(upstream.requests_to("/v1/responses").len(), 1);
 	assert!(upstream.requests_to("/v1/chat/completions").is_empty());
+}
+
+#[tokio::test]
+async fn a_native_protocol_without_its_adapter_is_refused() {
+	let mut registry = AdapterRegistry::default();
+	registry.register(Arc::new(OpenRouterAdapter));
+	let mut upstream = upstream().await;
+	let request = messages_ir(provider(endpoint(ProviderKind::OpenRouter, &upstream.base_url(), vec![Protocol::Messages]), "openrouter"));
+	assert!(Router::new(registry).route_chat(request, CancellationToken::new()).await.is_err());
+	assert!(upstream.requests().is_empty());
+}
+
+#[test]
+fn native_skins_leave_unconverted_parts_to_the_provider() {
+	let chat: OpenAIChatRequest = serde_json::from_value(json!({
+		"model": "m", "messages": [{"role": "user", "content": "Hi"}],
+		"tools": [{"type": "custom", "custom": {"name": "shell"}}]
+	}))
+	.expect("chat request");
+	let openai = |protocols| ir(provider(endpoint(ProviderKind::OpenAI, "http://x", protocols), "openai")).model;
+	assert!(OpenAIChatSkin::external_to_ir(chat.clone(), openai(Vec::new())).is_err());
+	assert!(OpenAIChatSkin::external_to_ir(chat, openai(vec![Protocol::Chat])).is_ok());
+
+	let responses = || serde_json::from_value(json!({"model": "m", "input": "Hi", "top_logprobs": 2})).expect("responses request");
+	let anthropic = |protocols| ir(provider(endpoint(ProviderKind::Anthropic, "http://x", protocols), "anthropic")).model;
+	assert!(OpenAIResponsesSkin::external_to_ir(responses(), anthropic(Vec::new())).is_err());
+	assert!(OpenAIResponsesSkin::external_to_ir(responses(), anthropic(vec![Protocol::Responses])).is_ok());
 }
 
 #[tokio::test]

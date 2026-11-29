@@ -129,7 +129,10 @@ impl Router {
 				ir.model.provider.name
 			)));
 		}
-		Ok(self.registry.get(&protocol.adapter_kind()))
+		// The skin built no neutral messages for a native protocol, so falling back to another adapter would send none.
+		self.registry.get(&protocol.adapter_kind()).map(Some).ok_or_else(|| {
+			crate::adapters::AdapterError::internal(format!("no {protocol:?} adapter registered for provider {}", ir.model.provider.name))
+		})
 	}
 
 	pub async fn route_image(&self, mut request: crate::types::ImageRequestIR) -> Result<crate::types::ImageResponse, anyhow::Error> {

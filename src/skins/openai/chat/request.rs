@@ -72,8 +72,8 @@ impl Skin for OpenAIChatSkin {
 				anyhow::bail!("assistant message `tool_calls` entries need a `function.name`");
 			}
 		}
-		// Only openai_compat (and custom adapters) get the original body, where the provider judges unknown parts.
-		if !matches!(model.provider.endpoint.kind, ProviderKind::OpenAICompat | ProviderKind::Custom(_)) {
+		// Endpoints that take Chat natively (and custom adapters) get the original body, where the provider judges unknown parts.
+		if !(model.provider.endpoint.speaks(Protocol::Chat) || matches!(model.provider.endpoint.kind, ProviderKind::Custom(_))) {
 			if let Some(tool) = req.tools.iter().flatten().find(|tool| tool.r#type != "function") {
 				anyhow::bail!("tool type `{}` is not supported for this provider", tool.r#type);
 			}
