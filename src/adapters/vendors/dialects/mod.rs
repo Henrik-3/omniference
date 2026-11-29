@@ -68,7 +68,10 @@ pub trait MessagesDialect: Send + Sync {
 	}
 
 	/// Writes the request's provider routing into the JSON body after `extra_body`, raw-forwarded bodies included.
-	fn route(&self, _body: &mut Value, _ir: &ChatRequestIR) {}
+	/// Refuses a routing the vendor cannot express.
+	fn route(&self, _body: &mut Value, _ir: &ChatRequestIR) -> Result<(), AdapterError> {
+		Ok(())
+	}
 }
 
 /// The base behaviour, used when a provider has no dialect or its dialect has no part for a protocol.
@@ -92,10 +95,10 @@ static DIALECTS: &[(&str, Dialect)] = &[
 	(
 		"cortecs",
 		Dialect {
-			chat: None,
+			chat: Some(&CortecsDialect),
 			responses: Some(&CortecsDialect),
-			messages: None,
-			routing: &[Protocol::Responses],
+			messages: Some(&CortecsDialect),
+			routing: &Protocol::ALL,
 		},
 	),
 	(

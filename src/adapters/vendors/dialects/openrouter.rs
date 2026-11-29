@@ -53,10 +53,11 @@ impl ChatDialect for OpenRouterDialect {
 }
 
 impl MessagesDialect for OpenRouterDialect {
-	fn route(&self, body: &mut Value, ir: &ChatRequestIR) {
+	fn route(&self, body: &mut Value, ir: &ChatRequestIR) -> Result<(), AdapterError> {
 		if let Some(object) = body.as_object_mut() {
 			route_object(object, ir);
 		}
+		Ok(())
 	}
 }
 

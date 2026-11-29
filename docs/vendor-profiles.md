@@ -60,7 +60,7 @@ Two profiles that claim the same host, an unknown dialect name or an invalid rul
 
 | Slug | Hosts | Dialect parts | Profile rules |
 | ---- | ----- | ------------- | ------------- |
-| `cortecs` | `api.cortecs.ai` | Responses | none |
+| `cortecs` | `api.cortecs.ai` | Chat, Responses, Messages | none |
 | `deepseek` | `api.deepseek.com` | none | none |
 | `mistral` | `api.mistral.ai` | Chat, Responses | `[request.responses]` rejects `previous_response_id`, `conversation`, `moderation`, `prompt`; `[request.chat]` drops `messages[].thinking_blocks` (Mistral answers 422 `extra_forbidden`) |
 | `openrouter` | `openrouter.ai` | Responses | none |
@@ -204,7 +204,8 @@ block to the upstream that produced it; such a block goes out as a `reasoning` i
 `signature` and its text as `reasoning_text` content (`summary_text` for summaries). `usage_cost` reads
 `usage.cost`, else `cost_details.upstream_inference_cost`, else the sum of its input and output parts.
 
-`CortecsDialect` (`src/adapters/vendors/dialects/cortecs.rs`) has only a Responses part (`routing: &[Responses]`). `patch_request` maps
+`CortecsDialect` (`src/adapters/vendors/dialects/cortecs.rs`) has a part for every protocol (`routing: &Protocol::ALL`), since Cortecs takes
+`allowed_providers` on Chat, Responses and Messages alike. Chat and Responses `patch_request` and Messages `route` map
 `ChatRequestIR.provider_routing` onto Cortecs' request fields: `only` becomes `allowed_providers`, and
 `order` becomes `allowed_providers` in that order (slugs outside `only` dropped, the rest of `only` appended)
 with `provider_order: "custom"`. Cortecs never falls back beyond `allowed_providers`, so a caller that wants

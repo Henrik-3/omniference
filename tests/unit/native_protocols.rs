@@ -76,6 +76,12 @@ fn chat_ir(provider: ProviderConfig) -> ChatRequestIR {
 	request
 }
 
+fn responses_ir(provider: ProviderConfig) -> ChatRequestIR {
+	let mut request = ir(provider);
+	request.openai_responses_request = Some(Box::new(json!({"model": "m", "input": "Hello"})));
+	request
+}
+
 fn only(slug: &str) -> Option<ProviderRouting> {
 	Some(ProviderRouting {
 		order: None,
@@ -180,12 +186,32 @@ async fn unlisted_protocols_are_converted_to_the_kinds_own() {
 #[tokio::test]
 async fn native_route_without_routing_support_refuses_routed_requests() {
 	let mut upstream = upstream().await;
-	let cortecs = provider(endpoint(ProviderKind::OpenAI, &upstream.base_url(), vec![Protocol::Chat]), "cortecs");
-	let mut request = chat_ir(cortecs.clone());
+	let mistral = provider(endpoint(ProviderKind::OpenAICompat, &upstream.base_url(), vec![Protocol::Responses]), "mistral");
+	let mut request = responses_ir(mistral.clone());
 	request.provider_routing = only("berget");
 	assert!(router().route_chat(request, CancellationToken::new()).await.is_err());
 
-	run(chat_ir(cortecs)).await;
-	assert_eq!(upstream.requests_to("/v1/chat/completions").len(), 1);
+	run(responses_ir(mistral)).await;
+	assert_eq!(upstream.requests_to("/v1/responses").len(), 1);
+	assert!(upstream.requests_to("/v1/chat/completions").is_empty());
+}
+
+#[tokio::test]
+async fn cortecs_routes_natively_on_chat_and_messages() {
+	let mut upstream = upstream().await;
+	let cortecs = provider(endpoint(ProviderKind::OpenAI, &upstream.base_url(), vec![Protocol::Chat, Protocol::Messages]), "cortecs");
+	for mut request in [chat_ir(cortecs.clone()), messages_ir(cortecs.clone())] {
+		request.provider_routing = only("berget");
+		run(request).await;
+	}
+	let chat = upstream.requests_to("/v1/chat/completions").pop().expect("sent to chat completions");
+	assert_eq!(chat.json["allowed_providers"], json!(["berget"]));
+	let messages = upstream.requests_to("/v1/messages").pop().expect("sent to messages");
+	assert_eq!(messages.json["allowed_providers"], json!(["berget"]));
+	assert_eq!(messages.header("authorization"), Some("Bearer router-key"));
 	assert!(upstream.requests_to("/v1/responses").is_empty());
+
+	let mut request = chat_ir(cortecs);
+	request.provider_routing = Some(ProviderRouting { order: None, only: Some(Vec::new()), allow_fallbacks: None });
+	assert!(router().route_chat(request, CancellationToken::new()).await.is_err());
 }

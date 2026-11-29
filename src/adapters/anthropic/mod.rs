@@ -81,7 +81,7 @@ impl ChatAdapter for AnthropicAdapter {
 			}
 		};
 		if let Some(vendor) = &vendor {
-			vendor.messages_dialect().route(&mut payload, &ir);
+			vendor.messages_dialect().route(&mut payload, &ir)?;
 			vendor.rules_for(Protocol::Messages).apply(&mut payload, vendor.vendor_name())?;
 		}
 
