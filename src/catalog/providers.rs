@@ -68,6 +68,16 @@ pub enum Protocol {
 impl Protocol {
 	pub const ALL: [Self; 3] = [Self::Chat, Self::Responses, Self::Messages];
 
+	/// The path the protocol's adapter appends to a provider's base URL.
+	#[must_use]
+	pub fn path(self) -> &'static str {
+		match self {
+			Self::Chat => "/v1/chat/completions",
+			Self::Responses => "/v1/responses",
+			Self::Messages => "/v1/messages",
+		}
+	}
+
 	/// The provider kind whose built-in adapter speaks the protocol.
 	#[must_use]
 	pub fn adapter_kind(self) -> crate::types::ProviderKind {

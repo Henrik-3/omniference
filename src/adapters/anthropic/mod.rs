@@ -86,7 +86,7 @@ impl ChatAdapter for AnthropicAdapter {
 		}
 
 		let client = crate::adapters::common::http::shared_http_client().clone();
-		let url = format!("{}/v1/messages", ir.model.provider.endpoint.base_url);
+		let url = format!("{}{}", ir.model.provider.endpoint.base_url, Protocol::Messages.path());
 
 		let mut request = client
 			.post(&url)

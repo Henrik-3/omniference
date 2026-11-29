@@ -180,7 +180,7 @@ impl OpenAIResponsesAdapter {
 		}
 
 		let client = crate::adapters::common::http::shared_http_client().clone();
-		let url = format!("{}/v1/responses", ir.model.provider.endpoint.base_url);
+		let url = format!("{}{}", ir.model.provider.endpoint.base_url, Protocol::Responses.path());
 
 		let mut request = client.post(&url).json(&payload);
 
