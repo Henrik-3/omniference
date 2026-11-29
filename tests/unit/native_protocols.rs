@@ -1,0 +1,248 @@
+use crate::common::upstream::{FakeUpstream, Reply};
+use futures_util::StreamExt;
+use omniference::{
+	adapters::{AnthropicAdapter, OpenAIAdapter, OpenAIResponsesAdapter, OpenRouterAdapter},
+	catalog::providers::resolve_provider,
+	router::{AdapterRegistry, ChatRoute, Router},
+	skins::{
+		Skin,
+		openai::{OpenAIChatSkin, OpenAIResponsesSkin},
+	},
+	stream::StreamEvent,
+	types::{
+		ChatRequestIR, ContentPart, Message, Modality, ModelRef, OpenAIChatRequest, Protocol, ProviderConfig, ProviderEndpoint, ProviderKind, ProviderRouting, Role,
+		providers::anthropic::AnthropicWireRequest,
+	},
+};
+use serde_json::json;
+use std::{collections::BTreeMap, sync::Arc};
+use tokio_util::sync::CancellationToken;
+
+fn endpoint(kind: ProviderKind, base_url: &str, protocols: Vec<Protocol>) -> ProviderEndpoint {
+	ProviderEndpoint {
+		kind,
+		base_url: base_url.to_string(),
+		api_key: Some("router-key".to_string()),
+		extra_headers: BTreeMap::new(),
+		timeout: Some(5_000),
+		reported_cost: None,
+		protocols,
+	}
+}
+
+fn provider(endpoint: ProviderEndpoint, vendor: &str) -> ProviderConfig {
+	resolve_provider(ProviderConfig {
+		name: "router".to_string(),
+		endpoint,
+		enabled: true,
+		catalog_provider_slug: Some(vendor.to_string()),
+		profile: None,
+		resolved_profile: None,
+	})
+	.expect("resolves")
+}
+
+fn ir(provider: ProviderConfig) -> ChatRequestIR {
+	ChatRequestIR {
+		model: ModelRef {
+			alias: "m".to_string(),
+			provider,
+			model_id: "router/anthropic/claude-sonnet-4.5".to_string(),
+			input_modalities: vec![Modality::Text],
+			output_modalities: vec![Modality::Text],
+		},
+		messages: vec![Message {
+			role: Role::User,
+			parts: vec![ContentPart::Text("Hello".to_string())],
+			name: None,
+		}],
+		..Default::default()
+	}
+}
+
+fn messages_ir(provider: ProviderConfig) -> ChatRequestIR {
+	let mut request = ir(provider);
+	request.messages.clear();
+	request.anthropic_messages_request = Some(Box::new(AnthropicWireRequest {
+		body: json!({"model": "anthropic/claude-sonnet-4.5", "max_tokens": 16, "messages": [{"role": "user", "content": "Hello"}], "models": ["openai/gpt-5"], "provider": {"only": ["forbidden"], "sort": "price"}}),
+		version: None,
+		beta: None,
+	}));
+	request
+}
+
+fn chat_ir(provider: ProviderConfig) -> ChatRequestIR {
+	let mut request = ir(provider);
+	request.openai_chat_request = Some(Box::new(
+		serde_json::from_value::<OpenAIChatRequest>(json!({"model": "anthropic/claude-sonnet-4.5", "messages": [{"role": "user", "content": "Hello"}], "provider": {"only": ["forbidden"]}}))
+			.expect("chat request"),
+	));
+	request
+}
+
+fn responses_ir(provider: ProviderConfig) -> ChatRequestIR {
+	let mut request = ir(provider);
+	request.openai_responses_request = Some(Box::new(json!({"model": "m", "input": "Hello"})));
+	request
+}
+
+fn only(slug: &str) -> Option<ProviderRouting> {
+	Some(ProviderRouting {
+		order: None,
+		only: Some(vec![slug.to_string()]),
+		allow_fallbacks: None,
+	})
+}
+
+fn router() -> Router {
+	let mut registry = AdapterRegistry::default();
+	registry.register(Arc::new(OpenAIAdapter));
+	registry.register(Arc::new(OpenAIResponsesAdapter));
+	registry.register(Arc::new(OpenRouterAdapter));
+	registry.register(Arc::new(AnthropicAdapter));
+	Router::new(registry)
+}
+
+async fn upstream() -> FakeUpstream {
+	FakeUpstream::start(|request| match request.path.as_str() {
+		"/v1/messages" => Reply::json(json!({
+			"id": "msg_1", "type": "message", "role": "assistant", "model": "m",
+			"content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn",
+			"usage": {"input_tokens": 1, "output_tokens": 1}
+		})),
+		"/v1/chat/completions" => Reply::json(json!({
+			"id": "c1", "object": "chat.completion", "created": 1, "model": "m",
+			"choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+			"usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+		})),
+		_ => Reply::json(json!({
+			"id": "resp_1", "object": "response", "status": "completed",
+			"output": [{"type": "message", "id": "m1", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": "ok", "annotations": []}]}],
+			"usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+		})),
+	})
+	.await
+}
+
+async fn run(request: ChatRequestIR) -> Vec<StreamEvent> {
+	router().route_chat(request, CancellationToken::new()).await.expect("routes").collect().await
+}
+
+#[test]
+fn routes_follow_the_listed_protocols() {
+	let routes = ChatRoute::all(&endpoint(ProviderKind::OpenRouter, "http://x", vec![Protocol::Messages]));
+	let plan = |inbound| routes.iter().find(|route| route.inbound == inbound).copied().expect("route");
+	assert_eq!(plan(Protocol::Chat), ChatRoute { inbound: Protocol::Chat, outbound: Some(Protocol::Responses), native: false });
+	assert!(plan(Protocol::Responses).native);
+	assert_eq!(plan(Protocol::Messages), ChatRoute { inbound: Protocol::Messages, outbound: Some(Protocol::Messages), native: true });
+
+	let gemini = ChatRoute::plan(&endpoint(ProviderKind::Google, "http://x", Vec::new()), Protocol::Chat);
+	assert_eq!((gemini.outbound, gemini.native), (None, false));
+	assert!(ChatRoute::all(&endpoint(ProviderKind::SystemOne, "http://x", Vec::new())).is_empty());
+}
+
+#[test]
+fn protocols_round_trip_in_snake_case_and_default_to_none() {
+	let endpoint: ProviderEndpoint = serde_json::from_value(json!({"kind": "OpenRouter", "base_url": "http://x", "timeout": null, "protocols": ["chat", "messages"]})).expect("parses");
+	assert_eq!(endpoint.protocols, [Protocol::Chat, Protocol::Messages]);
+	assert_eq!(serde_json::to_value(&endpoint).expect("serializes")["protocols"], json!(["chat", "messages"]));
+	let endpoint: ProviderEndpoint = serde_json::from_value(json!({"kind": "OpenAI", "base_url": "http://x", "timeout": null})).expect("parses");
+	assert!(endpoint.protocols.is_empty());
+}
+
+#[tokio::test]
+async fn listed_messages_go_out_unchanged_with_bearer_key_and_host_routing() {
+	let mut upstream = upstream().await;
+	let mut request = messages_ir(provider(endpoint(ProviderKind::OpenRouter, &upstream.base_url(), vec![Protocol::Messages]), "openrouter"));
+	request.provider_routing = only("allowed");
+	let events = run(request).await;
+
+	assert!(events.iter().any(|event| matches!(event, StreamEvent::AnthropicMessage { .. })));
+	let sent = upstream.requests_to("/v1/messages").pop().expect("sent to messages");
+	assert_eq!(sent.header("authorization"), Some("Bearer router-key"));
+	assert!(sent.header("x-api-key").is_none());
+	assert_eq!(sent.json["model"], json!("anthropic/claude-sonnet-4.5"));
+	assert!(sent.json.get("models").is_none());
+	assert_eq!(sent.json["provider"], json!({"only": ["allowed"], "sort": "price"}));
+	assert!(upstream.requests_to("/v1/responses").is_empty());
+}
+
+#[tokio::test]
+async fn listed_chat_goes_to_chat_completions_with_host_routing() {
+	let mut upstream = upstream().await;
+	let mut request = chat_ir(provider(endpoint(ProviderKind::OpenRouter, &upstream.base_url(), vec![Protocol::Chat]), "openrouter"));
+	request.provider_routing = only("allowed");
+	run(request).await;
+
+	let sent = upstream.requests_to("/v1/chat/completions").pop().expect("sent to chat completions");
+	assert_eq!(sent.json["provider"], json!({"only": ["allowed"]}));
+	assert!(upstream.requests_to("/v1/responses").is_empty());
+}
+
+#[tokio::test]
+async fn unlisted_protocols_are_converted_to_the_kinds_own() {
+	let mut upstream = upstream().await;
+	run(chat_ir(provider(endpoint(ProviderKind::OpenRouter, &upstream.base_url(), Vec::new()), "openrouter"))).await;
+	assert_eq!(upstream.requests_to("/v1/responses").len(), 1);
+	assert!(upstream.requests_to("/v1/chat/completions").is_empty());
+}
+
+#[tokio::test]
+async fn native_route_without_routing_support_refuses_routed_requests() {
+	let mut upstream = upstream().await;
+	let mistral = provider(endpoint(ProviderKind::OpenAICompat, &upstream.base_url(), vec![Protocol::Responses]), "mistral");
+	let mut request = responses_ir(mistral.clone());
+	request.provider_routing = only("berget");
+	assert!(router().route_chat(request, CancellationToken::new()).await.is_err());
+
+	run(responses_ir(mistral)).await;
+	assert_eq!(upstream.requests_to("/v1/responses").len(), 1);
+	assert!(upstream.requests_to("/v1/chat/completions").is_empty());
+}
+
+#[tokio::test]
+async fn a_native_protocol_without_its_adapter_is_refused() {
+	let mut registry = AdapterRegistry::default();
+	registry.register(Arc::new(OpenRouterAdapter));
+	let mut upstream = upstream().await;
+	let request = messages_ir(provider(endpoint(ProviderKind::OpenRouter, &upstream.base_url(), vec![Protocol::Messages]), "openrouter"));
+	assert!(Router::new(registry).route_chat(request, CancellationToken::new()).await.is_err());
+	assert!(upstream.requests().is_empty());
+}
+
+#[test]
+fn native_skins_leave_unconverted_parts_to_the_provider() {
+	let chat: OpenAIChatRequest = serde_json::from_value(json!({
+		"model": "m", "messages": [{"role": "user", "content": "Hi"}],
+		"tools": [{"type": "custom", "custom": {"name": "shell"}}]
+	}))
+	.expect("chat request");
+	let openai = |protocols| ir(provider(endpoint(ProviderKind::OpenAI, "http://x", protocols), "openai")).model;
+	assert!(OpenAIChatSkin::external_to_ir(chat.clone(), openai(Vec::new())).is_err());
+	assert!(OpenAIChatSkin::external_to_ir(chat, openai(vec![Protocol::Chat])).is_ok());
+
+	let responses = || serde_json::from_value(json!({"model": "m", "input": "Hi", "top_logprobs": 2})).expect("responses request");
+	let anthropic = |protocols| ir(provider(endpoint(ProviderKind::Anthropic, "http://x", protocols), "anthropic")).model;
+	assert!(OpenAIResponsesSkin::external_to_ir(responses(), anthropic(Vec::new())).is_err());
+	assert!(OpenAIResponsesSkin::external_to_ir(responses(), anthropic(vec![Protocol::Responses])).is_ok());
+}
+
+#[tokio::test]
+async fn cortecs_routes_natively_on_chat_and_messages() {
+	let mut upstream = upstream().await;
+	let cortecs = provider(endpoint(ProviderKind::OpenAI, &upstream.base_url(), vec![Protocol::Chat, Protocol::Messages]), "cortecs");
+	for mut request in [chat_ir(cortecs.clone()), messages_ir(cortecs.clone())] {
+		request.provider_routing = only("berget");
+		run(request).await;
+	}
+	let chat = upstream.requests_to("/v1/chat/completions").pop().expect("sent to chat completions");
+	assert_eq!(chat.json["allowed_providers"], json!(["berget"]));
+	let messages = upstream.requests_to("/v1/messages").pop().expect("sent to messages");
+	assert_eq!(messages.json["allowed_providers"], json!(["berget"]));
+	assert_eq!(messages.header("authorization"), Some("Bearer router-key"));
+	assert!(upstream.requests_to("/v1/responses").is_empty());
+
+	let mut request = chat_ir(cortecs);
+	request.provider_routing = Some(ProviderRouting { order: None, only: Some(Vec::new()), allow_fallbacks: None });
+	assert!(router().route_chat(request, CancellationToken::new()).await.is_err());
+}

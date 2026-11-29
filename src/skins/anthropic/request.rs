@@ -259,7 +259,7 @@ impl crate::skins::Skin for AnthropicMessagesSkin {
 	type Request = Value;
 
 	fn external_to_ir(req: Self::Request, model: ModelRef) -> anyhow::Result<crate::ChatRequestIR> {
-		let anthropic_provider = model.provider.endpoint.kind == ProviderKind::Anthropic;
+		let anthropic_provider = model.provider.endpoint.speaks(Protocol::Messages);
 		let parallel_tool_calls = req
 			.get("tool_choice")
 			.and_then(|choice| choice.get("disable_parallel_tool_use"))
@@ -268,7 +268,7 @@ impl crate::skins::Skin for AnthropicMessagesSkin {
 		let mut metadata = BTreeMap::new();
 		metadata.insert("request_id".to_string(), uuid::Uuid::new_v4().to_string());
 
-		// Anthropic providers get the raw body, so nothing in it is rejected here; the IR only
+		// Providers that speak Messages get the raw body, so nothing in it is rejected here; the IR only
 		// describes what it can read.
 		let (messages, tools, tool_choice, sampling) = if anthropic_provider {
 			let tool_choice = convert_tool_choice(req.get("tool_choice")).unwrap_or(ToolChoice::Auto);

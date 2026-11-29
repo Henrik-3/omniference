@@ -16,6 +16,7 @@ fn openai_provider() -> ProviderConfig {
 			extra_headers: std::collections::BTreeMap::new(),
 			timeout: None,
 			reported_cost: None,
+			protocols: Vec::new(),
 		},
 		enabled: true,
 		catalog_provider_slug: None,

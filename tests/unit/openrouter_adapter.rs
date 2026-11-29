@@ -49,6 +49,7 @@ fn ir(base_url: &str, messages: Vec<Message>) -> ChatRequestIR {
 					extra_headers: BTreeMap::new(),
 					timeout: Some(5_000),
 					reported_cost: None,
+					protocols: Vec::new(),
 				},
 				catalog_provider_slug: None,
 				profile: None,
@@ -340,6 +341,7 @@ mod discovery {
 			extra_headers: BTreeMap::new(),
 			timeout: Some(5_000),
 			reported_cost: None,
+			protocols: Vec::new(),
 		}
 	}
 
@@ -459,4 +461,34 @@ async fn streamed_text_logprobs_are_emitted() {
 		.collect();
 	assert_eq!(logprobs.len(), 1, "{events:?}");
 	assert_eq!(logprobs[0]["content"][0]["token"], json!("Yes"));
+}
+
+#[tokio::test]
+async fn raw_responses_body_cannot_route_past_the_host() {
+	let mut upstream = FakeUpstream::always(completed_reply()).await;
+	let mut request = ir(&upstream.base_url(), vec![user("Hello")]);
+	request.openai_responses_request = Some(Box::new(json!({
+		"model": "anthropic/claude-sonnet-4.5",
+		"input": "Hello",
+		"models": ["openai/gpt-5"],
+		"Route": "fallback",
+		"provider": {"only": ["forbidden"], "Order": ["forbidden"], "sort": "price"}
+	})));
+	request.provider_routing = Some(ProviderRouting {
+		order: None,
+		only: Some(vec!["allowed".to_string()]),
+		allow_fallbacks: None,
+	});
+
+	let _ = OpenRouterAdapter
+		.execute_chat(request, CancellationToken::new())
+		.await
+		.expect("executes")
+		.collect::<Vec<_>>()
+		.await;
+
+	let sent = &upstream.requests_to("/v1/responses")[0].json;
+	assert!(sent.get("models").is_none());
+	assert!(sent.get("Route").is_none());
+	assert_eq!(sent["provider"], json!({"only": ["allowed"], "sort": "price"}));
 }

@@ -26,6 +26,14 @@ pub const RESERVED_EXTRA_BODY_PATHS: &[&str] = &[
 	"provider.allow_fallbacks",
 ];
 
+/// Whether a top-level field of a client's own request body picks other models than the one the request
+/// was resolved to (OpenRouter's `models` fallbacks and `route`); such fields are dropped before the body is
+/// forwarded, as they are from [`ChatRequestIR::extra_body`].
+#[must_use]
+pub fn selects_other_models(key: &str) -> bool {
+	key.eq_ignore_ascii_case("models") || key.eq_ignore_ascii_case("route")
+}
+
 fn is_reserved_path(path: &[&str]) -> bool {
 	RESERVED_EXTRA_BODY_PATHS.iter().any(|reserved| {
 		let parts: Vec<&str> = reserved.split('.').collect();

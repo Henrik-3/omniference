@@ -13,6 +13,7 @@ pub mod date_suffixed_models;
 pub mod gateway_protocol;
 pub mod library;
 pub mod middleware;
+pub mod native_protocols;
 pub mod openrouter_adapter;
 pub mod openrouter_catalog;
 pub mod pricing;

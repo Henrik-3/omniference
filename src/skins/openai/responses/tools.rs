@@ -1,5 +1,5 @@
-//! Responses tools for providers that only take function tools (every provider except `OpenAI` and `OpenRouter`,
-//! which get the raw Responses body). `custom` tools travel as a function with one `input` string, members of a
+//! Responses tools for providers that only take function tools (every provider that does not speak Responses,
+//! as `OpenAI` and `OpenRouter` do, and gets the raw Responses body). `custom` tools travel as a function with one `input` string, members of a
 //! `namespace` tool as `<namespace>__<name>` functions, and hosted tools are left out. [`ClientToolNames`] turns the
 //! model's calls back into the items the client declared.
 
@@ -11,8 +11,8 @@ use std::collections::{HashMap, HashSet};
 const NAMESPACE_SEPARATOR: &str = "__";
 
 /// Whether the provider receives the raw Responses body, so every tool type reaches it unchanged.
-pub(super) fn takes_raw_responses(kind: &crate::types::ProviderKind) -> bool {
-	matches!(kind, crate::types::ProviderKind::OpenAI | crate::types::ProviderKind::OpenRouter)
+pub(super) fn takes_raw_responses(endpoint: &crate::types::ProviderEndpoint) -> bool {
+	endpoint.speaks(crate::types::Protocol::Responses)
 }
 
 /// The function a `custom` tool travels as.

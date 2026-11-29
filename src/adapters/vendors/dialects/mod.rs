@@ -15,6 +15,7 @@ pub use openrouter::OpenRouterDialect;
 
 use crate::{
 	adapters::AdapterError,
+	catalog::providers::Protocol,
 	stream::CostDetails,
 	types::{AnthropicMessagesRequest, ChatRequestIR, OpenAIChatRequest, OpenAIDelta, OpenAIResponseMessage, ReasoningBlock},
 };
@@ -65,6 +66,12 @@ pub trait MessagesDialect: Send + Sync {
 	fn patch_request(&self, _request: &mut AnthropicMessagesRequest, _ir: &ChatRequestIR) -> Result<(), AdapterError> {
 		Ok(())
 	}
+
+	/// Writes the request's provider routing into the JSON body after `extra_body`, raw-forwarded bodies included.
+	/// Refuses a routing the vendor cannot express.
+	fn route(&self, _body: &mut Value, _ir: &ChatRequestIR) -> Result<(), AdapterError> {
+		Ok(())
+	}
 }
 
 /// The base behaviour, used when a provider has no dialect or its dialect has no part for a protocol.
@@ -79,15 +86,19 @@ pub struct Dialect {
 	pub chat: Option<&'static dyn ChatDialect>,
 	pub responses: Option<&'static dyn ResponsesDialect>,
 	pub messages: Option<&'static dyn MessagesDialect>,
+	/// The protocols whose part writes `ChatRequestIR::provider_routing` into the request; the router refuses a
+	/// request with routing that would go natively to any other protocol of the vendor.
+	pub routing: &'static [Protocol],
 }
 
 static DIALECTS: &[(&str, Dialect)] = &[
 	(
 		"cortecs",
 		Dialect {
-			chat: None,
+			chat: Some(&CortecsDialect),
 			responses: Some(&CortecsDialect),
-			messages: None,
+			messages: Some(&CortecsDialect),
+			routing: &Protocol::ALL,
 		},
 	),
 	(
@@ -96,14 +107,16 @@ static DIALECTS: &[(&str, Dialect)] = &[
 			chat: Some(&MistralDialect),
 			responses: Some(&MistralDialect),
 			messages: None,
+			routing: &[],
 		},
 	),
 	(
 		"openrouter",
 		Dialect {
-			chat: None,
+			chat: Some(&OpenRouterDialect),
 			responses: Some(&OpenRouterDialect),
-			messages: None,
+			messages: Some(&OpenRouterDialect),
+			routing: &Protocol::ALL,
 		},
 	),
 ];

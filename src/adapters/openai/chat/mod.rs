@@ -108,7 +108,7 @@ impl ChatAdapter for OpenAIAdapter {
 		}
 
 		let client = crate::adapters::common::http::shared_http_client().clone();
-		let url = format!("{}/v1/chat/completions", ir.model.provider.endpoint.base_url);
+		let url = format!("{}{}", ir.model.provider.endpoint.base_url, Protocol::Chat.path());
 
 		let mut request = client.post(&url).json(&payload);
 

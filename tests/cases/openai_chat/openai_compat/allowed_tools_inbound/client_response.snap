@@ -139,22 +139,6 @@ input_file: tests/cases/openai_chat/openai_compat/allowed_tools_inbound/client_r
       "event": null
     },
     {
-      "data": {
-        "choices": [],
-        "created": 1736000001,
-        "id": "chatcmpl-Tool456",
-        "model": "gpt-4o-2024-08-06",
-        "object": "chat.completion.chunk",
-        "system_fingerprint": "fp_4691090a87",
-        "usage": {
-          "completion_tokens": 15,
-          "prompt_tokens": 66,
-          "total_tokens": 81
-        }
-      },
-      "event": null
-    },
-    {
       "data": "[DONE]",
       "event": null
     }

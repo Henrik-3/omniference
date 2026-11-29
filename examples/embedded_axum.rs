@@ -80,6 +80,7 @@ async fn main() -> anyhow::Result<()> {
 					extra_headers: std::collections::BTreeMap::new(),
 					timeout: Some(30000),
 					reported_cost: None,
+					protocols: Vec::new(),
 				},
 				enabled: true,
 				catalog_provider_slug: None,

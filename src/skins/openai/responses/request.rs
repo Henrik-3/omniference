@@ -193,7 +193,8 @@ impl Skin for OpenAIResponsesSkin {
 	fn external_to_ir(req: Self::Request, model: ModelRef) -> anyhow::Result<crate::ChatRequestIR> {
 		let original_request = serde_json::to_value(&req)?;
 		let provider_kind = model.provider.endpoint.kind.clone();
-		if !crate::skins::openai::responses::tools::takes_raw_responses(&provider_kind) && has_file_id_image(&original_request["input"]) {
+		let takes_raw = crate::skins::openai::responses::tools::takes_raw_responses(&model.provider.endpoint);
+		if !takes_raw && has_file_id_image(&original_request["input"]) {
 			anyhow::bail!("`input_image` without `image_url` is only supported on OpenAI and OpenRouter providers");
 		}
 		let mut messages: Vec<Message> = Vec::new();
@@ -362,7 +363,7 @@ impl Skin for OpenAIResponsesSkin {
 				}
 				ResponseTool::Custom(custom) => Some(crate::skins::openai::responses::tools::custom_tool_spec(&custom)),
 				hosted => {
-					if !crate::skins::openai::responses::tools::takes_raw_responses(&provider_kind) {
+					if !takes_raw {
 						let tool_type = serde_json::to_value(&hosted).ok().and_then(|tool| tool["type"].as_str().map(str::to_string));
 						tracing::warn!(tool_type, "dropping a hosted Responses tool the provider cannot run");
 					}
@@ -405,7 +406,7 @@ impl Skin for OpenAIResponsesSkin {
 						})
 						.collect(),
 				},
-				hosted if !crate::skins::openai::responses::tools::takes_raw_responses(&provider_kind) => {
+				hosted if !takes_raw => {
 					let tool_type = serde_json::to_value(&hosted).ok().and_then(|choice| choice["type"].as_str().map(str::to_string));
 					anyhow::bail!(
 						"tool_choice forces the hosted tool `{}`, which this provider cannot run",
@@ -437,7 +438,7 @@ impl Skin for OpenAIResponsesSkin {
 				.include
 				.as_ref()
 				.is_some_and(|include| include.iter().any(|item| matches!(item, ResponseIncludable::MessageOutputTextLogprobs)));
-		if logprobs_requested && matches!(provider_kind, ProviderKind::Anthropic | ProviderKind::Google) {
+		if logprobs_requested && !takes_raw && matches!(provider_kind, ProviderKind::Anthropic | ProviderKind::Google) {
 			anyhow::bail!("logprobs are not supported by this provider");
 		}
 

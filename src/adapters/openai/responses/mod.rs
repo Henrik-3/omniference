@@ -88,6 +88,10 @@ impl ChatAdapter for OpenAIResponsesAdapter {
 		crate::adapters::openai::endpoints::embeddings(request).await
 	}
 
+	async fn execute_ocr(&self, request: OcrRequestIR) -> Result<OcrResponse, AdapterError> {
+		crate::adapters::openai::endpoints::ocr(request).await
+	}
+
 	async fn execute_transcription(&self, request: TranscriptionRequestIR) -> Result<ByteStreamResponse, AdapterError> {
 		crate::adapters::openai::endpoints::transcription(request).await
 	}
@@ -176,7 +180,7 @@ impl OpenAIResponsesAdapter {
 		}
 
 		let client = crate::adapters::common::http::shared_http_client().clone();
-		let url = format!("{}/v1/responses", ir.model.provider.endpoint.base_url);
+		let url = format!("{}{}", ir.model.provider.endpoint.base_url, Protocol::Responses.path());
 
 		let mut request = client.post(&url).json(&payload);
 

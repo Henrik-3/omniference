@@ -15,6 +15,9 @@ input_file: tests/cases/openai_chat/openai_compat/tool_calls_without_index/clien
         ],
         "model": "gpt-4o",
         "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
         "tool_choice": "auto",
         "tools": [
           {

@@ -86,7 +86,7 @@ impl AnthropicMessagesSkin {
 		}
 		let request_id = ir.metadata.get("request_id").cloned().unwrap_or_default();
 		let streaming = ir.stream;
-		let anthropic_provider = ir.model.provider.endpoint.kind == ProviderKind::Anthropic;
+		let anthropic_provider = ir.model.provider.endpoint.speaks(Protocol::Messages);
 		let mut stream = match ctx.execute_chat(ir).await {
 			Ok(stream) => stream,
 			Err(error) => return ctx.handle_inference_error(&error),

@@ -132,21 +132,6 @@ input_file: tests/cases/openai_chat/openai_compat/litellm_38180/client_request.j
       "event": null
     },
     {
-      "data": {
-        "choices": [],
-        "created": 1736000012,
-        "id": "chatcmpl-n2stream",
-        "model": "gpt-4o-2024-08-06",
-        "object": "chat.completion.chunk",
-        "usage": {
-          "completion_tokens": 24,
-          "prompt_tokens": 17,
-          "total_tokens": 41
-        }
-      },
-      "event": null
-    },
-    {
       "data": "[DONE]",
       "event": null
     }

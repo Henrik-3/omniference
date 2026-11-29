@@ -113,12 +113,12 @@ fn responses_base(response_id: &str, created_at: i64, model: &str) -> serde_json
 }
 
 impl OpenAIResponsesSkin {
-	/// Rewrites a raw Responses request for a provider that only takes function tools (every provider except
-	/// `OpenAI` and `OpenRouter`): `namespace` tools become `<namespace>__<name>` functions, so the request
+	/// Rewrites a raw Responses request for a provider that only takes function tools (every provider that does not
+	/// speak Responses, see [`ProviderEndpoint::speaks`]): `namespace` tools become `<namespace>__<name>` functions, so the request
 	/// deserializes into [`OpenAIResponsesRequestPayload`]. Call it before [`Skin::external_to_ir`] when converting
 	/// a raw body yourself; the HTTP route does it and maps the calls back.
-	pub fn prepare_for_provider(request: &mut serde_json::Value, kind: &ProviderKind) {
-		if !crate::skins::openai::responses::tools::takes_raw_responses(kind) {
+	pub fn prepare_for_provider(request: &mut serde_json::Value, endpoint: &ProviderEndpoint) {
+		if !crate::skins::openai::responses::tools::takes_raw_responses(endpoint) {
 			crate::skins::openai::responses::tools::flatten_namespaces(request);
 		}
 	}
@@ -133,7 +133,7 @@ impl OpenAIResponsesSkin {
 			Ok(model_ref) => model_ref,
 			Err(response) => return response,
 		};
-		let takes_raw = crate::skins::openai::responses::tools::takes_raw_responses(&model_ref.provider.endpoint.kind);
+		let takes_raw = crate::skins::openai::responses::tools::takes_raw_responses(&model_ref.provider.endpoint);
 		let mut chat_request = raw_request.clone();
 		let namespaced = if takes_raw {
 			Default::default()

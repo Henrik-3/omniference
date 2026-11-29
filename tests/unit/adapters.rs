@@ -372,6 +372,7 @@ mod openai_chat_completions {
 					extra_headers: BTreeMap::new(),
 					timeout: Some(5_000),
 					reported_cost: None,
+					protocols: Vec::new(),
 				},
 				catalog_provider_slug: None,
 				profile: None,
@@ -417,6 +418,23 @@ mod openai_chat_completions {
 			.unwrap();
 			assert_eq!(serde_json::to_value(request).unwrap()["audio"]["voice"], voice);
 		}
+	}
+
+	#[tokio::test]
+	async fn raw_chat_streams_always_ask_for_usage() {
+		let mut upstream = mock_server().await;
+		let ir = omniference::ChatRequestIR {
+			model: model(upstream.base_url()),
+			stream: true,
+			openai_chat_request: Some(Box::new(
+				serde_json::from_value(json!({"model": "gpt-5.6", "messages": [{"role": "user", "content": "Hello"}], "stream": true})).unwrap(),
+			)),
+			..Default::default()
+		};
+		if let Ok(events) = OpenAIAdapter.execute_chat(ir, CancellationToken::new()).await {
+			let _ = events.collect::<Vec<_>>().await;
+		}
+		assert_eq!(upstream.requests_to("/v1/chat/completions")[0].json["stream_options"], json!({"include_usage": true}));
 	}
 
 	#[tokio::test]
@@ -972,6 +990,7 @@ mod gemini_interactions {
 				extra_headers: BTreeMap::new(),
 				timeout: Some(5_000),
 				reported_cost: None,
+				protocols: Vec::new(),
 			},
 			catalog_provider_slug: None,
 			profile: None,
@@ -1407,6 +1426,7 @@ mod unsupported_params_rejected {
 						extra_headers: BTreeMap::new(),
 						timeout: Some(5_000),
 						reported_cost: None,
+						protocols: Vec::new(),
 					},
 					catalog_provider_slug: None,
 					profile: None,
@@ -1525,6 +1545,7 @@ mod anthropic_cache_usage {
 						extra_headers: BTreeMap::new(),
 						timeout: Some(5_000),
 						reported_cost: None,
+						protocols: Vec::new(),
 					},
 					catalog_provider_slug: None,
 					profile: None,
@@ -1572,6 +1593,7 @@ mod anthropic_wire_key_order {
 						extra_headers: BTreeMap::new(),
 						timeout: Some(5_000),
 						reported_cost: None,
+						protocols: Vec::new(),
 					},
 					catalog_provider_slug: None,
 					profile: None,
@@ -1649,6 +1671,21 @@ mod anthropic_wire_key_order {
 		let keys = sent_keys(request, upstream).await;
 		assert_eq!(keys, ["system", "tools", "max_tokens", "model", "messages"]);
 	}
+
+	#[tokio::test]
+	async fn raw_messages_body_drops_other_model_choices() {
+		let mut upstream = FakeUpstream::always(reply()).await;
+		let mut request = ir(upstream.base_url());
+		request.anthropic_messages_request = Some(Box::new(omniference::types::providers::anthropic::AnthropicWireRequest {
+			body: json!({"messages": [{"role": "user", "content": "Hello"}], "model": "model", "max_tokens": 16, "models": ["other"], "route": "fallback"}),
+			version: None,
+			beta: None,
+		}));
+		let _ = AnthropicAdapter.execute_chat(request, CancellationToken::new()).await.unwrap().collect::<Vec<_>>().await;
+		let sent = &upstream.requests()[0].json;
+		assert!(sent.get("models").is_none() && sent.get("route").is_none(), "{sent}");
+		assert_eq!(sent["model"], json!("model"));
+	}
 }
 
 #[cfg(test)]
@@ -1700,6 +1737,7 @@ mod parallel_tool_call_ordering {
 						extra_headers: BTreeMap::new(),
 						timeout: Some(5_000),
 						reported_cost: None,
+						protocols: Vec::new(),
 					},
 					catalog_provider_slug: None,
 					profile: None,
@@ -1787,6 +1825,7 @@ mod responses_tool_history {
 						extra_headers: BTreeMap::new(),
 						timeout: Some(5_000),
 						reported_cost: None,
+						protocols: Vec::new(),
 					},
 					catalog_provider_slug: None,
 					profile: None,
@@ -1889,6 +1928,7 @@ mod anthropic_thinking_and_cache {
 						extra_headers: BTreeMap::new(),
 						timeout: Some(5_000),
 						reported_cost: None,
+						protocols: Vec::new(),
 					},
 					catalog_provider_slug: None,
 					profile: None,
@@ -2186,6 +2226,7 @@ mod responses_tool_choice_and_tolerance {
 						extra_headers: BTreeMap::new(),
 						timeout: Some(5_000),
 						reported_cost: None,
+						protocols: Vec::new(),
 					},
 					catalog_provider_slug: None,
 					profile: None,
@@ -2350,6 +2391,7 @@ mod streamed_reasoning_fragments {
 						extra_headers: BTreeMap::new(),
 						timeout: Some(5_000),
 						reported_cost: None,
+						protocols: Vec::new(),
 					},
 					catalog_provider_slug: None,
 					profile: None,
@@ -2415,6 +2457,7 @@ mod streamed_reasoning_fragments {
 						extra_headers: BTreeMap::new(),
 						timeout: Some(5_000),
 						reported_cost: None,
+						protocols: Vec::new(),
 					},
 					catalog_provider_slug: None,
 					profile: None,
@@ -2474,6 +2517,7 @@ mod provider_reported_cost {
 						extra_headers: BTreeMap::new(),
 						timeout: Some(5_000),
 						reported_cost,
+						protocols: Vec::new(),
 					},
 					catalog_provider_slug: None,
 					profile: None,
@@ -2659,6 +2703,7 @@ mod openai_rest_endpoints {
 					extra_headers: BTreeMap::new(),
 					timeout: Some(5_000),
 					reported_cost: None,
+					protocols: Vec::new(),
 				},
 				enabled: true,
 				catalog_provider_slug: None,
@@ -2860,6 +2905,11 @@ mod openai_rest_endpoints {
 				"include_image_base64": false
 			})
 		);
+
+		let document = OcrDocument::Document { url: "data:application/pdf;base64,JVBE".into() };
+		let response = OpenAIResponsesAdapter.execute_ocr(ocr_request(upstream.base_url(), document)).await.unwrap();
+		assert_eq!(response.usage.pages, 3);
+		assert_eq!(upstream.requests()[1].uri, "/v1/ocr");
 	}
 
 	#[tokio::test]
@@ -3047,6 +3097,7 @@ mod openai_audio_endpoints {
 					extra_headers: BTreeMap::new(),
 					timeout: Some(timeout),
 					reported_cost: None,
+					protocols: Vec::new(),
 				},
 				enabled: true,
 				catalog_provider_slug: None,
@@ -3357,6 +3408,7 @@ mod decision_endpoints {
 					extra_headers: BTreeMap::new(),
 					timeout: Some(5_000),
 					reported_cost: None,
+					protocols: Vec::new(),
 				},
 				enabled: true,
 				catalog_provider_slug: None,

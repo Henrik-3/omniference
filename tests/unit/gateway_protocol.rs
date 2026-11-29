@@ -12,6 +12,7 @@ fn endpoint() -> ProviderEndpoint {
 		extra_headers: BTreeMap::from([("x-extra".to_string(), "extra-secret-value".to_string())]),
 		timeout: None,
 		reported_cost: None,
+		protocols: Vec::new(),
 	}
 }
 
