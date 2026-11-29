@@ -648,6 +648,10 @@ async fn catalog_marks_mistral_ocr_models_with_a_page_rate() {
 	assert_eq!(ocr3.name.as_deref(), Some("Mistral OCR 3"), "the name still comes from models.dev");
 	assert!(ocr3.input_modalities.contains(&Modality::File), "input types still come from models.dev");
 	assert_eq!(ocr3.pricing.unwrap().per_page, Some(0.002));
+	assert!(!catalog.is_free(&mistral, "mistral-ocr-2512").await, "a page rate is a charge");
+	let page_only = raw_to_entry(serde_json::from_value(serde_json::json!({"id": "ocr", "cost": {"per_page": 0.004}})).unwrap());
+	let page_only = page_only.pricing.expect("a page-only price is kept");
+	assert_eq!((page_only.input, page_only.output, page_only.per_page), (0.0, 0.0, Some(0.004)));
 	let entry = raw_to_entry(serde_json::from_value(serde_json::json!({"id": "ocr", "type": "ocr"})).unwrap());
 	assert_eq!(entry.capabilities, vec![ModelCapabilities::Ocr]);
 }

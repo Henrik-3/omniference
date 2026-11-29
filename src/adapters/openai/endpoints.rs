@@ -103,7 +103,10 @@ pub(crate) async fn ocr(request: OcrRequestIR) -> Result<OcrResponse, AdapterErr
 		OcrDocument::Image { url } => json!({"type": "image_url", "image_url": url}),
 	};
 	body.insert("document".into(), document);
-	set_if_some(&mut body, "pages", request.pages.map(|pages| json!(pages)));
+	match request.pages {
+		Some(pages) => body.insert("pages".into(), json!(pages)),
+		None => body.remove("pages"),
+	};
 	body.insert("model".into(), json!(request.model.model_id));
 	let (value, provider_cost) = send(&request.model, "v1/ocr", |call| call.json(&body)).await?;
 	let pages = value.get("pages").ok_or_else(|| AdapterError::http("ocr response did not contain pages"))?;

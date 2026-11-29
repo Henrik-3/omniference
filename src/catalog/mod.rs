@@ -144,14 +144,22 @@ impl Catalog {
 		self.lookup(provider, model_id, None).await.and_then(|entry| entry.pricing)
 	}
 
-	/// Whether the configured catalog pricing has zero input, output, audio and character rates.
+	/// Whether the configured catalog pricing has zero token and per-unit rates.
 	///
 	/// Models with unknown pricing are treated as not free. Providers may report a
 	/// different authoritative execution cost, so this must not be used as a final
 	/// billing or authorization decision after a request has executed.
 	pub async fn is_free(&self, provider: &ProviderConfig, model_id: &str) -> bool {
 		match self.effective_pricing(provider, model_id).await {
-			Some(pricing) => [pricing.input_audio, pricing.output_audio, pricing.per_audio_second, pricing.per_character]
+			Some(pricing) => [
+				pricing.input_audio,
+				pricing.output_audio,
+				pricing.per_audio_second,
+				pricing.per_character,
+				pricing.per_request,
+				pricing.per_search,
+				pricing.per_page,
+			]
 				.into_iter()
 				.flatten()
 				.chain([pricing.input, pricing.output])

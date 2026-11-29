@@ -70,11 +70,16 @@ pub trait ChatAdapter: Send + Sync {
 	}
 
 	fn resolve_adapter_model_id(&self, model_id: &str, provider_name: &str) -> String {
-		model_id
-			.split_once('/')
-			.filter(|(prefix, _)| prefix.eq_ignore_ascii_case(provider_name))
-			.map_or_else(|| model_id.to_string(), |(_, native_id)| native_id.to_string())
+		strip_provider_prefix(model_id, provider_name).to_string()
 	}
+}
+
+/// The model ID without a leading `<provider_name>/`, as discovery lists it.
+pub(crate) fn strip_provider_prefix<'a>(model_id: &'a str, provider_name: &str) -> &'a str {
+	model_id
+		.split_once('/')
+		.filter(|(prefix, _)| prefix.eq_ignore_ascii_case(provider_name))
+		.map_or(model_id, |(_, native_id)| native_id)
 }
 
 #[derive(thiserror::Error, Debug)]

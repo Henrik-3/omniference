@@ -2867,7 +2867,7 @@ mod openai_rest_endpoints {
 		let mut upstream = FakeUpstream::always(Reply::json(json!({"pages": [{"index": 0, "markdown": "text"}]}))).await;
 		let mut request = ocr_request(upstream.base_url(), OcrDocument::Image { url: "data:image/png;base64,AQID".into() });
 		request.pages = None;
-		request.raw_request = None;
+		request.raw_request = Some(json!({"pages": [5]}).as_object().unwrap().clone());
 		let response = OpenAIAdapter.execute_ocr(request.clone()).await.unwrap();
 		assert_eq!(response.usage.pages, 1);
 		assert_eq!(

@@ -363,7 +363,11 @@ impl OmniferenceService {
 	async fn unit_usage_recorder(&self, provider: &ProviderConfig, model: &str, metadata: std::collections::BTreeMap<String, String>) -> UnitUsageRecorder {
 		UnitUsageRecorder {
 			sink: self.cost_sink.clone(),
-			pricing: self.catalog.lookup(provider, model, None).await.and_then(|entry| entry.pricing),
+			pricing: self
+				.catalog
+				.lookup(provider, crate::adapters::strip_provider_prefix(model, &provider.name), None)
+				.await
+				.and_then(|entry| entry.pricing),
 			provider: provider.name.clone(),
 			model: model.to_string(),
 			started_at: std::time::SystemTime::now(),
