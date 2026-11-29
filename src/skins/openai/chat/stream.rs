@@ -87,6 +87,10 @@ pub(super) fn sse_stream(
 					break;
 				}
 				raw_chunks_seen = true;
+				// The adapter asks every upstream for usage; a client that did not gets no usage-only chunk.
+				if !include_usage && chunk["choices"].as_array().is_some_and(Vec::is_empty) && chunk.get("usage").is_some_and(|usage| !usage.is_null()) {
+					continue;
+				}
 				yield Ok::<_, std::convert::Infallible>(
 					axum::response::sse::Event::default().data(serde_json::to_string(&chunk).unwrap()),
 				);

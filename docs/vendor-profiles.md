@@ -193,9 +193,9 @@ it maps `allowed_tools` the same way and refuses fields Mistral accepts only wit
 under `[request.responses]` (`previous_response_id`, `conversation`, `moderation`, `prompt`). On Chat it also rewrites tool call ids that are not 9 letters and digits, which Mistral refuses, to 9 base62 digits of their hash (a call and its result keep matching ids). Under `[request.chat]` it drops replayed `thinking_blocks` from messages, since Mistral forbids unknown message fields; the dialect sends replayed `reasoning_content` as a leading `thinking` content part instead.
 
 `OpenRouterDialect` (`src/adapters/vendors/dialects/openrouter.rs`) has only a Responses part. `patch_request` adds
-what the base Responses request lacks (reasoning `max_tokens` from `budget_tokens`, `provider` routing,
-`stop`, presence and frequency penalties, never over the client's own) and maps `allowed_tools` like
-Mistral. `replays_reasoning` sends back every signed reasoning format, because OpenRouter routes each
+what the base Responses request lacks (reasoning `max_tokens` from `budget_tokens`, `stop`, presence and
+frequency penalties, never over the client's own), writes `provider` routing over the client's own `only`,
+`order` and `allow_fallbacks` (other `provider` options stay), and maps `allowed_tools` like Mistral. `replays_reasoning` sends back every signed reasoning format, because OpenRouter routes each
 block to the upstream that produced it; such a block goes out as a `reasoning` item with `format`,
 `signature` and its text as `reasoning_text` content (`summary_text` for summaries). `usage_cost` reads
 `usage.cost`, else `cost_details.upstream_inference_cost`, else the sum of its input and output parts.
@@ -204,7 +204,7 @@ block to the upstream that produced it; such a block goes out as a `reasoning` i
 `ChatRequestIR.provider_routing` onto Cortecs' request fields: `only` becomes `allowed_providers`, and
 `order` becomes `allowed_providers` in that order (slugs outside `only` dropped, the rest of `only` appended)
 with `provider_order: "custom"`. Cortecs never falls back beyond `allowed_providers`, so a caller that wants
-fallbacks lists every provider in `order`; an `only` that leaves no provider is refused. The client can't
+fallbacks lists every provider in `order`; the routing replaces a client's own `allowed_providers`, and an `only` that leaves no provider is refused. The client can't
 set provider routing through a skin, so this is tested in `tests/unit/vendor_profiles.rs`, not as a case.
 
 ## Testing
