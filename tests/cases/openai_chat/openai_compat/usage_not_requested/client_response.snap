@@ -1,0 +1,67 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_chat/openai_compat/usage_not_requested
+input_file: tests/cases/openai_chat/openai_compat/usage_not_requested/client_request.json
+---
+{
+  "content_type": "text/event-stream",
+  "events": [
+    {
+      "data": {
+        "choices": [
+          {
+            "delta": {
+              "reasoning_content": "The",
+              "role": "assistant"
+            }
+          }
+        ],
+        "id": null
+      },
+      "event": null
+    },
+    {
+      "data": {
+        "choices": [
+          {
+            "delta": {
+              "reasoning_content": " sea"
+            }
+          }
+        ],
+        "object": null
+      },
+      "event": null
+    },
+    {
+      "data": {
+        "choices": [
+          {
+            "delta": {
+              "content": " hums"
+            }
+          }
+        ],
+        "created": 1736000009.0,
+        "model": "glm-5.3-flash"
+      },
+      "event": null
+    },
+    {
+      "data": {
+        "choices": [
+          {
+            "delta": {},
+            "finish_reason": "length"
+          }
+        ]
+      },
+      "event": null
+    },
+    {
+      "data": "[DONE]",
+      "event": null
+    }
+  ],
+  "status": 200
+}
