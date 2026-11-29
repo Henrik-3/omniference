@@ -32,6 +32,7 @@ mod provider_types {
 			extra_headers: BTreeMap::new(),
 			timeout: Some(30000),
 			reported_cost: None,
+			protocols: Vec::new(),
 		};
 
 		assert_eq!(endpoint.kind, ProviderKind::OpenAICompat);
@@ -52,6 +53,7 @@ mod provider_types {
 			extra_headers: headers.clone(),
 			timeout: Some(60000),
 			reported_cost: None,
+			protocols: Vec::new(),
 		};
 
 		assert_eq!(endpoint.extra_headers.len(), 1);
@@ -69,6 +71,7 @@ mod provider_types {
 				extra_headers: BTreeMap::new(),
 				timeout: None,
 				reported_cost: None,
+				protocols: Vec::new(),
 			},
 			enabled: true,
 			catalog_provider_slug: None,
@@ -94,6 +97,7 @@ mod provider_secret_redaction {
 			extra_headers: BTreeMap::from([("x-secret".to_string(), "header-secret".to_string())]),
 			timeout: None,
 			reported_cost: None,
+			protocols: Vec::new(),
 		};
 
 		let debug = format!("{endpoint:?}");

@@ -53,8 +53,9 @@ impl RequestRules {
 	}
 }
 
-/// The protocols a profile has request rules for, one per adapter body shape.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The chat protocols: one per adapter body shape, each with its own profile request rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Protocol {
 	/// OpenAI Chat Completions (`/v1/chat/completions`).
 	Chat,
@@ -62,6 +63,20 @@ pub enum Protocol {
 	Responses,
 	/// Anthropic Messages (`/v1/messages`).
 	Messages,
+}
+
+impl Protocol {
+	pub const ALL: [Self; 3] = [Self::Chat, Self::Responses, Self::Messages];
+
+	/// The provider kind whose built-in adapter speaks the protocol.
+	#[must_use]
+	pub fn adapter_kind(self) -> crate::types::ProviderKind {
+		match self {
+			Self::Chat => crate::types::ProviderKind::OpenAICompat,
+			Self::Responses => crate::types::ProviderKind::OpenAI,
+			Self::Messages => crate::types::ProviderKind::Anthropic,
+		}
+	}
 }
 
 /// The `[request]` table: one rule table per protocol, so a vendor serving several protocols on one host
@@ -192,6 +207,12 @@ impl ResolvedProfile {
 
 	pub(crate) fn messages_dialect(&self) -> &'static dyn MessagesDialect {
 		self.dialect.and_then(|dialect| dialect.messages).unwrap_or(&dialects::BaseDialect)
+	}
+
+	/// Whether the profile's dialect writes `ChatRequestIR::provider_routing` into requests of `protocol`.
+	#[must_use]
+	pub fn routes_on(&self, protocol: Protocol) -> bool {
+		self.dialect.is_some_and(|dialect| dialect.routing.contains(&protocol))
 	}
 
 	/// The request rules of one protocol; an adapter applies only its own.

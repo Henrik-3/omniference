@@ -49,6 +49,7 @@ fn ir(base_url: &str, messages: Vec<Message>) -> ChatRequestIR {
 					extra_headers: BTreeMap::new(),
 					timeout: Some(5_000),
 					reported_cost: None,
+					protocols: Vec::new(),
 				},
 				catalog_provider_slug: None,
 				profile: None,
@@ -340,6 +341,7 @@ mod discovery {
 			extra_headers: BTreeMap::new(),
 			timeout: Some(5_000),
 			reported_cost: None,
+			protocols: Vec::new(),
 		}
 	}
 

@@ -70,6 +70,7 @@ fn provider(kind: ProviderKind, base_url: String) -> ProviderConfig {
 			extra_headers: BTreeMap::new(),
 			timeout: Some(5_000),
 			reported_cost: None,
+			protocols: Vec::new(),
 		},
 		enabled: true,
 		catalog_provider_slug: None,

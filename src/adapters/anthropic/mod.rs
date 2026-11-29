@@ -81,6 +81,7 @@ impl ChatAdapter for AnthropicAdapter {
 			}
 		};
 		if let Some(vendor) = &vendor {
+			vendor.messages_dialect().route(&mut payload, &ir);
 			vendor.rules_for(Protocol::Messages).apply(&mut payload, vendor.vendor_name())?;
 		}
 
@@ -99,7 +100,11 @@ impl ChatAdapter for AnthropicAdapter {
 		let timeout = crate::adapters::common::http::endpoint_timeout(&ir.model.provider.endpoint);
 
 		if let Some(api_key) = &ir.model.provider.endpoint.api_key {
-			request = request.header("x-api-key", api_key);
+			// Routers that also speak Messages take their usual bearer key; only Anthropic itself reads `x-api-key`.
+			request = match ir.model.provider.endpoint.kind {
+				ProviderKind::Anthropic => request.header("x-api-key", api_key),
+				_ => request.bearer_auth(api_key),
+			};
 		}
 
 		request = crate::adapters::common::http::vendor_and_endpoint_headers(request, &ir.model.provider);

@@ -187,6 +187,7 @@ pub fn provider_config(target: &LiveTarget, proxy_url: String, api_key: String) 
 			extra_headers: BTreeMap::new(),
 			timeout: Some(REQUEST_TIMEOUT_MS),
 			reported_cost: None,
+			protocols: Vec::new(),
 		},
 		catalog_provider_slug: target.vendor.clone(),
 		profile: None,

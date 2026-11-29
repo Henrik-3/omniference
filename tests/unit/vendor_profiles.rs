@@ -22,6 +22,7 @@ fn provider(base_url: &str, slug: Option<&str>, profile: Option<VendorProfile>) 
 			extra_headers: BTreeMap::new(),
 			timeout: Some(5_000),
 			reported_cost: None,
+			protocols: Vec::new(),
 		},
 		catalog_provider_slug: slug.map(str::to_string),
 		profile,

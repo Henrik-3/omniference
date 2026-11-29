@@ -421,6 +421,7 @@ fn provider_config(kind: ProviderKind, base_url: String, vendor: Option<String>)
 			extra_headers: BTreeMap::new(),
 			timeout: Some(10_000),
 			reported_cost: None,
+			protocols: Vec::new(),
 		},
 		catalog_provider_slug: vendor,
 		profile: None,
@@ -567,7 +568,7 @@ async fn run_direct(case: &Case, body: &Value, kind: ProviderKind, base_url: &st
 		"openai_chat" => to_ir::<OpenAIChatSkin>(body, model),
 		"openai_responses" => {
 			let mut body = body.clone();
-			OpenAIResponsesSkin::prepare_for_provider(&mut body, &kind);
+			OpenAIResponsesSkin::prepare_for_provider(&mut body, &model.provider.endpoint);
 			to_ir::<OpenAIResponsesSkin>(&body, model)
 		}
 		"anthropic_messages" => to_ir::<AnthropicMessagesSkin>(body, model),

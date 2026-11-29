@@ -16,6 +16,7 @@ fn endpoint(base_url: String) -> ProviderEndpoint {
 		extra_headers: BTreeMap::new(),
 		timeout: None,
 		reported_cost: None,
+		protocols: Vec::new(),
 	}
 }
 

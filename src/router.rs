@@ -1,7 +1,49 @@
 use crate::adapters::ChatAdapter;
 use crate::middleware::{ChatStream, RequestHandler};
-use crate::types::ProviderKind;
+use crate::types::{ChatRequestIR, Protocol, ProviderEndpoint, ProviderKind};
 use std::{collections::HashMap, sync::Arc};
+
+/// How a chat request that arrives in one protocol reaches a provider: forwarded unchanged through the adapter of
+/// the same protocol when the endpoint speaks it ([`ProviderEndpoint::speaks`]), otherwise converted to the kind's
+/// own protocol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ChatRoute {
+	pub inbound: Protocol,
+	/// The protocol sent upstream; `None` for a kind with a protocol of its own (Gemini, custom adapters).
+	pub outbound: Option<Protocol>,
+	pub native: bool,
+}
+
+impl ChatRoute {
+	fn of(kind: &ProviderKind, protocols: &[Protocol], inbound: Protocol) -> Self {
+		let native = kind.chat_protocol() == Some(inbound) || protocols.contains(&inbound);
+		Self {
+			inbound,
+			outbound: if native { Some(inbound) } else { kind.chat_protocol() },
+			native,
+		}
+	}
+
+	#[must_use]
+	pub fn plan(endpoint: &ProviderEndpoint, inbound: Protocol) -> Self {
+		Self::of(&endpoint.kind, &endpoint.protocols, inbound)
+	}
+
+	/// The route of every chat protocol; empty for a kind without chat (System One).
+	#[must_use]
+	pub fn all(endpoint: &ProviderEndpoint) -> Vec<Self> {
+		Self::all_for(&endpoint.kind, &endpoint.protocols)
+	}
+
+	/// [`Self::all`] for a kind and its listed protocols, without the rest of an endpoint.
+	#[must_use]
+	pub fn all_for(kind: &ProviderKind, protocols: &[Protocol]) -> Vec<Self> {
+		if *kind == ProviderKind::SystemOne {
+			return Vec::new();
+		}
+		Protocol::ALL.iter().map(|inbound| Self::of(kind, protocols, *inbound)).collect()
+	}
+}
 
 #[derive(Clone, Default)]
 pub struct AdapterRegistry {
@@ -51,10 +93,13 @@ impl Router {
 		cancel: tokio_util::sync::CancellationToken,
 	) -> Result<impl futures_util::Stream<Item = crate::stream::StreamEvent> + Send + Unpin, crate::adapters::AdapterError> {
 		let kind = ir.model.provider.endpoint.kind.clone();
-		let adapter = self
-			.registry
-			.resolve(&ir.model.provider.name, &kind)
-			.ok_or_else(|| crate::adapters::AdapterError::internal(format!("no adapter for provider {} ({:?})", ir.model.provider.name, kind)))?;
+		let adapter = match self.native_adapter(&ir)? {
+			Some(adapter) => adapter,
+			None => self
+				.registry
+				.resolve(&ir.model.provider.name, &kind)
+				.ok_or_else(|| crate::adapters::AdapterError::internal(format!("no adapter for provider {} ({:?})", ir.model.provider.name, kind)))?,
+		};
 
 		tracing::info!(
 			request_id = %ir.metadata.get("request_id").unwrap_or(&"unknown".to_string()),
@@ -64,6 +109,27 @@ impl Router {
 		);
 
 		adapter.execute_chat(ir, cancel).await
+	}
+
+	/// The adapter of the request's own protocol, when the endpoint lists it besides its kind's protocol. A request
+	/// with provider routing is refused unless the vendor's dialect writes routing on that protocol, so a native
+	/// route never skips the host's upstream restriction.
+	fn native_adapter(&self, ir: &ChatRequestIR) -> Result<Option<Arc<dyn ChatAdapter>>, crate::adapters::AdapterError> {
+		let endpoint = &ir.model.provider.endpoint;
+		let Some(protocol) = ir
+			.wire_protocol()
+			.filter(|protocol| endpoint.kind.chat_protocol() != Some(*protocol) && endpoint.protocols.contains(protocol))
+		else {
+			return Ok(None);
+		};
+		let routes = ir.model.provider.resolved_profile.as_ref().is_some_and(|vendor| vendor.routes_on(protocol));
+		if ir.provider_routing.is_some() && !routes {
+			return Err(crate::adapters::AdapterError::invalid(format!(
+				"provider {} cannot apply provider routing to {protocol:?} requests",
+				ir.model.provider.name
+			)));
+		}
+		Ok(self.registry.get(&protocol.adapter_kind()))
 	}
 
 	pub async fn route_image(&self, mut request: crate::types::ImageRequestIR) -> Result<crate::types::ImageResponse, anyhow::Error> {

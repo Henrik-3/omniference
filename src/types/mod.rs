@@ -21,6 +21,22 @@ pub enum ProviderKind {
 	Custom(String),
 }
 
+pub use crate::catalog::providers::Protocol;
+
+impl ProviderKind {
+	/// The chat protocol the kind's own adapter speaks; `None` for kinds with a protocol of their own (Gemini,
+	/// System One, custom adapters).
+	#[must_use]
+	pub fn chat_protocol(&self) -> Option<Protocol> {
+		match self {
+			Self::OpenAI | Self::OpenRouter => Some(Protocol::Responses),
+			Self::OpenAICompat => Some(Protocol::Chat),
+			Self::Anthropic => Some(Protocol::Messages),
+			Self::Google | Self::SystemOne | Self::Custom(_) => None,
+		}
+	}
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ProviderEndpoint {
 	pub kind: ProviderKind,
@@ -34,6 +50,19 @@ pub struct ProviderEndpoint {
 	/// as [`crate::stream::StreamEvent::Cost`]. `None` ignores reported costs, so catalog pricing applies.
 	#[serde(default)]
 	pub reported_cost: Option<crate::reported_cost::ReportedCost>,
+	/// Chat protocols the endpoint serves natively besides its kind's own ([`ProviderKind::chat_protocol`]), such as a
+	/// router that takes Chat, Responses and Messages. A request arriving in one of them goes through that protocol's
+	/// adapter with the client's body unchanged instead of being converted; see [`crate::router::ChatRoute`].
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub protocols: Vec<Protocol>,
+}
+
+impl ProviderEndpoint {
+	/// Whether the endpoint takes requests of `protocol` unchanged.
+	#[must_use]
+	pub fn speaks(&self, protocol: Protocol) -> bool {
+		crate::router::ChatRoute::plan(self, protocol).native
+	}
 }
 
 impl std::fmt::Debug for ProviderEndpoint {
@@ -46,6 +75,7 @@ impl std::fmt::Debug for ProviderEndpoint {
 			.field("extra_headers", &self.extra_headers.keys().collect::<Vec<_>>())
 			.field("timeout", &self.timeout)
 			.field("reported_cost", &self.reported_cost)
+			.field("protocols", &self.protocols)
 			.finish()
 	}
 }
@@ -923,6 +953,22 @@ pub struct ChatRequestIR {
 	pub extra_body: serde_json::Map<String, serde_json::Value>,
 }
 
+impl ChatRequestIR {
+	/// The protocol of the client body the request carries for unchanged forwarding, if any.
+	#[must_use]
+	pub fn wire_protocol(&self) -> Option<Protocol> {
+		if self.anthropic_messages_request.is_some() {
+			Some(Protocol::Messages)
+		} else if self.openai_responses_request.is_some() {
+			Some(Protocol::Responses)
+		} else if self.openai_chat_request.is_some() {
+			Some(Protocol::Chat)
+		} else {
+			None
+		}
+	}
+}
+
 impl Default for ChatRequestIR {
 	fn default() -> Self {
 		Self {
@@ -938,6 +984,7 @@ impl Default for ChatRequestIR {
 						extra_headers: BTreeMap::new(),
 						timeout: None,
 						reported_cost: None,
+						protocols: Vec::new(),
 					},
 					catalog_provider_slug: None,
 					profile: None,

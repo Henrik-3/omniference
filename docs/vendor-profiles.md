@@ -134,7 +134,7 @@ A dialect implements one trait per protocol it differs in:
 | ----- | -------------------- | ---------- |
 | `ChatDialect` | `&mut OpenAIChatRequest` | `delta_reasoning`, `message_reasoning` |
 | `ResponsesDialect` | `&mut serde_json::Value` (the Responses adapter builds JSON, not a typed struct) | `replays_reasoning`, `usage_cost` |
-| `MessagesDialect` | `&mut AnthropicMessagesRequest` | none yet |
+| `MessagesDialect` | `&mut AnthropicMessagesRequest` | none (`route` writes routing into the JSON body) |
 
 ```rust
 // src/adapters/vendors/dialects/example.rs
@@ -157,17 +157,20 @@ Then register it in `DIALECTS` (`src/adapters/vendors/dialects/mod.rs`) under th
 part for each protocol it implements:
 
 ```rust
-("example", Dialect { chat: Some(&ExampleDialect), responses: None, messages: None }),
+("example", Dialect { chat: Some(&ExampleDialect), responses: None, messages: None, routing: &[] }),
 ```
 
 A vendor has one `dialect` name. A protocol whose part is `None` keeps the base behaviour, and an unknown
-name fails registration.
+name fails registration. `routing` lists the protocols whose part writes `ChatRequestIR.provider_routing` into
+the request: an endpoint that serves another protocol natively (`ProviderEndpoint::protocols`) gets requests
+with provider routing refused on it, so a native route never drops the host's upstream restriction.
 
-Hooks that exist today (`MessagesDialect` has only `patch_request`):
+Hooks that exist today:
 
 | Hook | Trait | Called | Default |
 | ---- | ----- | ------ | ------- |
 | `patch_request` | all three | after the base adapter built the request | no change |
+| `route` | `MessagesDialect` | on the JSON body after `extra_body`, raw-forwarded bodies included | no change |
 | `delta_reasoning` | `ChatDialect` | for each streamed delta | `reasoning_content`, else `reasoning` |
 | `message_reasoning` | `ChatDialect` | for a non-streamed message | `reasoning_content`, else `reasoning` |
 | `replays_reasoning` | `ResponsesDialect` | for each reasoning block of an earlier turn | only `openai-responses-v1` blocks |
@@ -192,19 +195,20 @@ it maps `allowed_tools` the same way and refuses fields Mistral accepts only wit
 `background`, `truncation`, `top_logprobs`, and `n`, which Mistral would silently ignore), while `mistral.toml` rejects the always-unsupported ones
 under `[request.responses]` (`previous_response_id`, `conversation`, `moderation`, `prompt`). On Chat it also rewrites tool call ids that are not 9 letters and digits, which Mistral refuses, to 9 base62 digits of their hash (a call and its result keep matching ids). Under `[request.chat]` it drops replayed `thinking_blocks` from messages, since Mistral forbids unknown message fields; the dialect sends replayed `reasoning_content` as a leading `thinking` content part instead.
 
-`OpenRouterDialect` (`src/adapters/vendors/dialects/openrouter.rs`) has only a Responses part. `patch_request` adds
-what the base Responses request lacks (reasoning `max_tokens` from `budget_tokens`, `provider` routing,
+`OpenRouterDialect` (`src/adapters/vendors/dialects/openrouter.rs`) has a part for every protocol. On Responses
+`patch_request` adds what the base Responses request lacks (reasoning `max_tokens` from `budget_tokens`,
 `stop`, presence and frequency penalties, never over the client's own) and maps `allowed_tools` like
-Mistral. `replays_reasoning` sends back every signed reasoning format, because OpenRouter routes each
+Mistral. On all three protocols (Chat `patch_request`, Messages `route`) it writes `provider` routing over the
+client's own `only`, `order` and `allow_fallbacks`; other `provider` options the client sent stay. `replays_reasoning` sends back every signed reasoning format, because OpenRouter routes each
 block to the upstream that produced it; such a block goes out as a `reasoning` item with `format`,
 `signature` and its text as `reasoning_text` content (`summary_text` for summaries). `usage_cost` reads
 `usage.cost`, else `cost_details.upstream_inference_cost`, else the sum of its input and output parts.
 
-`CortecsDialect` (`src/adapters/vendors/dialects/cortecs.rs`) has only a Responses part. `patch_request` maps
+`CortecsDialect` (`src/adapters/vendors/dialects/cortecs.rs`) has only a Responses part (`routing: &[Responses]`). `patch_request` maps
 `ChatRequestIR.provider_routing` onto Cortecs' request fields: `only` becomes `allowed_providers`, and
 `order` becomes `allowed_providers` in that order (slugs outside `only` dropped, the rest of `only` appended)
 with `provider_order: "custom"`. Cortecs never falls back beyond `allowed_providers`, so a caller that wants
-fallbacks lists every provider in `order`; an `only` that leaves no provider is refused. The client can't
+fallbacks lists every provider in `order`; the routing replaces a client's own `allowed_providers`, and an `only` that leaves no provider is refused. The client can't
 set provider routing through a skin, so this is tested in `tests/unit/vendor_profiles.rs`, not as a case.
 
 ## Testing

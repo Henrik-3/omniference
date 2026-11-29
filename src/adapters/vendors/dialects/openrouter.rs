@@ -1,13 +1,64 @@
-use super::{ResponsesDialect, allowed_tools_to_plain_choice};
+use super::{ChatDialect, MessagesDialect, ResponsesDialect, allowed_tools_to_plain_choice};
 use crate::{
 	adapters::AdapterError,
 	stream::CostDetails,
-	types::{ChatRequestIR, ReasoningBlock},
+	types::{ChatRequestIR, OpenAIChatRequest, ReasoningBlock},
 };
 use serde_json::{Map, Value, json};
 
-/// OpenRouter (`openrouter.ai`), whose chat runs through its stateless Responses API.
+/// OpenRouter (`openrouter.ai`), whose chat runs through its stateless Responses API; its Chat and Messages APIs
+/// take requests forwarded natively ([`crate::types::ProviderEndpoint::protocols`]).
 pub struct OpenRouterDialect;
+
+/// The client's `provider` object with the request's routing written over its `only`, `order` and
+/// `allow_fallbacks`, so a client body cannot route past the host's restriction; other options stay.
+fn routed_provider(existing: Option<Value>, ir: &ChatRequestIR) -> Option<Value> {
+	let Some(routing) = &ir.provider_routing else {
+		return existing;
+	};
+	let fields = [
+		("order", routing.order.as_ref().map(|order| json!(order))),
+		("only", routing.only.as_ref().map(|only| json!(only))),
+		("allow_fallbacks", routing.allow_fallbacks.map(|allow| json!(allow))),
+	];
+	if fields.iter().all(|(_, value)| value.is_none()) {
+		return existing;
+	}
+	let mut provider = match existing {
+		Some(Value::Object(provider)) => provider,
+		_ => Map::new(),
+	};
+	for (name, value) in fields {
+		provider.retain(|key, _| !key.eq_ignore_ascii_case(name));
+		if let Some(value) = value {
+			provider.insert(name.to_string(), value);
+		}
+	}
+	Some(Value::Object(provider))
+}
+
+fn route_object(object: &mut Map<String, Value>, ir: &ChatRequestIR) {
+	if let Some(provider) = routed_provider(object.remove("provider"), ir) {
+		object.insert("provider".to_string(), provider);
+	}
+}
+
+impl ChatDialect for OpenRouterDialect {
+	fn patch_request(&self, request: &mut OpenAIChatRequest, ir: &ChatRequestIR) -> Result<(), AdapterError> {
+		if let Some(provider) = routed_provider(request.extra.remove("provider"), ir) {
+			request.extra.insert("provider".to_string(), provider);
+		}
+		Ok(())
+	}
+}
+
+impl MessagesDialect for OpenRouterDialect {
+	fn route(&self, body: &mut Value, ir: &ChatRequestIR) {
+		if let Some(object) = body.as_object_mut() {
+			route_object(object, ir);
+		}
+	}
+}
 
 impl ResponsesDialect for OpenRouterDialect {
 	fn takes_reasoning_budget(&self) -> bool {
@@ -29,25 +80,7 @@ impl ResponsesDialect for OpenRouterDialect {
 				reasoning.entry("max_tokens").or_insert_with(|| json!(budget));
 			}
 		}
-		if let Some(routing) = &ir.provider_routing {
-			let fields = [
-				("order", routing.order.as_ref().map(|order| json!(order))),
-				("only", routing.only.as_ref().map(|only| json!(only))),
-				("allow_fallbacks", routing.allow_fallbacks.map(|allow| json!(allow))),
-			];
-			if fields.iter().any(|(_, value)| value.is_some()) {
-				object.retain(|key, value| !key.eq_ignore_ascii_case("provider") || value.is_object());
-				let provider = object.entry("provider").or_insert_with(|| Value::Object(Map::new()));
-				if let Some(provider) = provider.as_object_mut() {
-					for (name, value) in fields {
-						provider.retain(|key, _| !key.eq_ignore_ascii_case(name));
-						if let Some(value) = value {
-							provider.insert(name.to_string(), value);
-						}
-					}
-				}
-			}
-		}
+		route_object(object, ir);
 		if !ir.sampling.stop.is_empty() {
 			object.entry("stop").or_insert_with(|| json!(ir.sampling.stop));
 		}
