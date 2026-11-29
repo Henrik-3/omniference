@@ -285,6 +285,18 @@ impl OmniferenceService {
 		Ok(response)
 	}
 
+	/// Reads a document or image as Markdown pages; billed pages are recorded as usage.
+	pub async fn ocr(&self, request: crate::types::OcrRequestIR) -> Result<crate::types::OcrResponse, crate::adapters::InferenceError> {
+		let provider = request.model.provider.clone();
+		let model = request.model.model_id.clone();
+		let metadata = request.metadata.clone();
+		let started_at = std::time::SystemTime::now();
+		let response = self.router.route_ocr(request).await.map_err(crate::adapters::InferenceError::from_handler_error)?;
+		self.record_unit_usage(&provider, &model, response.usage.clone(), response.provider_cost, started_at, metadata)
+			.await;
+		Ok(response)
+	}
+
 	/// Answers decision questions (OpenAI decisions or System One); output is free, so only input
 	/// tokens are recorded.
 	pub async fn decision(&self, request: crate::types::DecisionRequestIR) -> Result<crate::types::DecisionResponse, crate::adapters::InferenceError> {
@@ -351,7 +363,11 @@ impl OmniferenceService {
 	async fn unit_usage_recorder(&self, provider: &ProviderConfig, model: &str, metadata: std::collections::BTreeMap<String, String>) -> UnitUsageRecorder {
 		UnitUsageRecorder {
 			sink: self.cost_sink.clone(),
-			pricing: self.catalog.lookup(provider, model, None).await.and_then(|entry| entry.pricing),
+			pricing: self
+				.catalog
+				.lookup(provider, crate::adapters::strip_provider_prefix(model, &provider.name), None)
+				.await
+				.and_then(|entry| entry.pricing),
 			provider: provider.name.clone(),
 			model: model.to_string(),
 			started_at: std::time::SystemTime::now(),

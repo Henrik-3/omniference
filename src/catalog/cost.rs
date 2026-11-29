@@ -25,6 +25,9 @@ pub struct UsageBreakdown {
 	pub requests: u32,
 	#[serde(default)]
 	pub searches: u32,
+	/// Document pages read by OCR.
+	#[serde(default, skip_serializing_if = "is_zero")]
+	pub pages: u32,
 }
 
 fn is_zero(count: &u32) -> bool {
@@ -53,6 +56,7 @@ pub struct ResolvedRates {
 	pub per_character: Option<f64>,
 	pub per_request: Option<f64>,
 	pub per_search: Option<f64>,
+	pub per_page: Option<f64>,
 }
 
 impl ResolvedRates {
@@ -69,6 +73,7 @@ impl ResolvedRates {
 		self.per_character = rates.per_character.or(self.per_character);
 		self.per_request = rates.per_request.or(self.per_request);
 		self.per_search = rates.per_search.or(self.per_search);
+		self.per_page = rates.per_page.or(self.per_page);
 	}
 }
 
@@ -106,6 +111,7 @@ impl ModelPricing {
 			per_character: self.per_character,
 			per_request: self.per_request,
 			per_search: self.per_search,
+			per_page: self.per_page,
 		};
 		if let Some(tier) = context_tier(&self.tiers, input_tokens) {
 			rates.apply(&tier.rates());
@@ -146,6 +152,7 @@ impl ModelPricing {
 			per_character: self.per_character,
 			per_request: self.per_request,
 			per_search: self.per_search,
+			per_page: self.per_page,
 		};
 		validate_rates(&base)?;
 		validate_tiers(&self.tiers)?;
@@ -236,6 +243,7 @@ fn validate_rates(rates: &PricingRates) -> Result<(), PricingError> {
 		("per_character", rates.per_character),
 		("per_request", rates.per_request),
 		("per_search", rates.per_search),
+		("per_page", rates.per_page),
 	];
 	for (name, rate) in fields {
 		if rate.is_some_and(|rate| !rate.is_finite() || rate < 0.0) {
@@ -303,11 +311,17 @@ pub fn compute(pricing: Option<&ModelPricing>, usage: &UsageBreakdown, started_a
 	} else {
 		0.0
 	};
+	let page_rate = if usage.pages > 0 {
+		rates.per_page.ok_or(CostSkip::MissingRate { class: "per_page" })?
+	} else {
+		0.0
+	};
 	// Unit charges are input-side, so they count toward the prompt cost. A request fee is optional
 	// because every non-chat call reports one request.
 	let units = usage.input_audio_seconds * audio_second_rate
 		+ usage.input_characters as f64 * character_rate
 		+ f64::from(usage.searches) * search_rate
+		+ f64::from(usage.pages) * page_rate
 		+ f64::from(usage.requests) * rates.per_request.unwrap_or(0.0);
 
 	// Without a one-hour rate those writes are charged at the default write rate.

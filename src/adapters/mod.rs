@@ -61,16 +61,25 @@ pub trait ChatAdapter: Send + Sync {
 		Err(AdapterError::invalid("decisions are not supported by this provider"))
 	}
 
+	async fn execute_ocr(&self, _request: crate::types::OcrRequestIR) -> Result<crate::types::OcrResponse, AdapterError> {
+		Err(AdapterError::invalid("ocr is not supported by this provider"))
+	}
+
 	async fn discover_image_models(&self, _provider_name: &str, _endpoint: &crate::types::ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
 		Ok(Vec::new())
 	}
 
 	fn resolve_adapter_model_id(&self, model_id: &str, provider_name: &str) -> String {
-		model_id
-			.split_once('/')
-			.filter(|(prefix, _)| prefix.eq_ignore_ascii_case(provider_name))
-			.map_or_else(|| model_id.to_string(), |(_, native_id)| native_id.to_string())
+		strip_provider_prefix(model_id, provider_name).to_string()
 	}
+}
+
+/// The model ID without a leading `<provider_name>/`, as discovery lists it.
+pub(crate) fn strip_provider_prefix<'a>(model_id: &'a str, provider_name: &str) -> &'a str {
+	model_id
+		.split_once('/')
+		.filter(|(prefix, _)| prefix.eq_ignore_ascii_case(provider_name))
+		.map_or(model_id, |(_, native_id)| native_id)
 }
 
 #[derive(thiserror::Error, Debug)]

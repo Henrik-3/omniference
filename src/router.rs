@@ -84,6 +84,12 @@ impl Router {
 		adapter.execute_rerank(request).await.map_err(Into::into)
 	}
 
+	pub async fn route_ocr(&self, mut request: crate::types::OcrRequestIR) -> Result<crate::types::OcrResponse, anyhow::Error> {
+		let adapter = self.resolve_for(&request.model, "ocr", request.metadata.get("request_id").map(String::as_str))?;
+		request.model.model_id = adapter.resolve_adapter_model_id(&request.model.model_id, &request.model.provider.name);
+		adapter.execute_ocr(request).await.map_err(Into::into)
+	}
+
 	pub async fn route_decision(&self, mut request: crate::types::DecisionRequestIR) -> Result<crate::types::DecisionResponse, anyhow::Error> {
 		let adapter = self.resolve_for(&request.model, "decision", request.metadata.get("request_id").map(String::as_str))?;
 		request.model.model_id = adapter.resolve_adapter_model_id(&request.model.model_id, &request.model.provider.name);

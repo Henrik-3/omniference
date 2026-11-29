@@ -106,6 +106,8 @@ pub enum ModelOperation {
 	Rerank,
 	/// OpenAI decisions and System One.
 	Decision,
+	/// Document reading (Mistral OCR): pages of a PDF or an image as Markdown.
+	Ocr,
 }
 
 impl ModelOperation {
@@ -119,22 +121,24 @@ impl ModelOperation {
 			Self::TextToSpeech => "text to speech",
 			Self::Rerank => "rerank",
 			Self::Decision => "decisions",
+			Self::Ocr => "ocr",
 		}
 	}
 }
 
 /// `Decision` is not among them: like image generation, it is added to models that also chat (gpt-6-luna).
-const NON_CHAT_KINDS: [ModelCapabilities; 5] = [
+const NON_CHAT_KINDS: [ModelCapabilities; 6] = [
 	ModelCapabilities::Embeddings,
 	ModelCapabilities::SpeechToText,
 	ModelCapabilities::TextToSpeech,
 	ModelCapabilities::Rerank,
 	ModelCapabilities::SystemOne,
+	ModelCapabilities::Ocr,
 ];
 
 /// Values of [`DiscoveredModel::model_type`]: the models.dev `type` names, plus omniference's own
-/// `decision` and `systemone`.
-pub const MODEL_TYPES: [&str; 8] = ["chat", "embedding", "reranking", "transcription", "speech", "image", "decision", "systemone"];
+/// `decision`, `systemone` and `ocr`.
+pub const MODEL_TYPES: [&str; 9] = ["chat", "embedding", "reranking", "transcription", "speech", "image", "decision", "systemone", "ocr"];
 
 impl DiscoveredModel {
 	/// The model's primary kind, one of [`MODEL_TYPES`]. An image generator that also has tools or
@@ -151,6 +155,8 @@ impl DiscoveredModel {
 			"speech"
 		} else if has(ModelCapabilities::SystemOne) {
 			"systemone"
+		} else if has(ModelCapabilities::Ocr) {
+			"ocr"
 		} else if has(ModelCapabilities::Decision) && !has(ModelCapabilities::Tools) && !has(ModelCapabilities::Reasoning) {
 			"decision"
 		} else if has(ModelCapabilities::ImageGeneration)
@@ -181,6 +187,7 @@ impl DiscoveredModel {
 			ModelOperation::TextToSpeech => unknown || has(&ModelCapabilities::TextToSpeech),
 			ModelOperation::Rerank => unknown || has(&ModelCapabilities::Rerank),
 			ModelOperation::Decision => unknown || decision || has(&ModelCapabilities::SystemOne),
+			ModelOperation::Ocr => unknown || has(&ModelCapabilities::Ocr),
 		}
 	}
 }
@@ -242,6 +249,7 @@ pub enum ModelCapabilities {
 	Rerank,
 	Decision,
 	SystemOne,
+	Ocr,
 }
 
 impl ModelCapabilities {
@@ -267,6 +275,7 @@ impl ModelCapabilities {
 			Self::Rerank => "RERANK",
 			Self::Decision => "DECISION",
 			Self::SystemOne => "SYSTEM_ONE",
+			Self::Ocr => "OCR",
 		}
 	}
 	pub fn from_code(s: &str) -> Option<Self> {
@@ -291,6 +300,7 @@ impl ModelCapabilities {
 			"RERANK" => Some(Self::Rerank),
 			"DECISION" => Some(Self::Decision),
 			"SYSTEM_ONE" => Some(Self::SystemOne),
+			"OCR" => Some(Self::Ocr),
 			_ => None,
 		}
 	}

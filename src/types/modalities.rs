@@ -85,6 +85,46 @@ pub struct RerankResponse {
 	pub raw: serde_json::Value,
 }
 
+/// The document an OCR request reads: a PDF (or other document) or an image, each as a `data:` or
+/// HTTP(S) URL.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum OcrDocument {
+	Document { url: String },
+	Image { url: String },
+}
+
+/// An OCR request (Mistral `/v1/ocr` shape). `pages` are zero-based; `None` reads every page.
+/// `raw_request` holds provider-specific fields, forwarded like embeddings.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct OcrRequestIR {
+	pub model: ModelRef,
+	pub document: OcrDocument,
+	#[serde(default)]
+	pub pages: Option<Vec<u32>>,
+	#[serde(default)]
+	pub raw_request: Option<serde_json::Map<String, serde_json::Value>>,
+	#[serde(default)]
+	pub metadata: BTreeMap<String, String>,
+}
+
+/// One page read by OCR; `index` is zero-based in the document.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct OcrPage {
+	pub index: u32,
+	pub markdown: String,
+}
+
+/// `usage.pages` is what the provider billed; `raw` is the provider's JSON response.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct OcrResponse {
+	pub pages: Vec<OcrPage>,
+	pub usage: crate::catalog::UsageBreakdown,
+	#[serde(default)]
+	pub provider_cost: Option<f64>,
+	pub raw: serde_json::Value,
+}
+
 /// The wire protocol a decision request arrived in, or a decision response was produced in.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

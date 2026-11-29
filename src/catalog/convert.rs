@@ -23,6 +23,7 @@ pub fn raw_to_entry(raw: RawCatalogEntry) -> CatalogEntry {
 		Some("transcription") => capabilities.push(ModelCapabilities::SpeechToText),
 		Some("speech") => capabilities.push(ModelCapabilities::TextToSpeech),
 		Some("image") => capabilities.push(ModelCapabilities::ImageGeneration),
+		Some("ocr") => capabilities.push(ModelCapabilities::Ocr),
 		_ => {}
 	}
 
@@ -107,8 +108,9 @@ pub fn raw_to_entry(raw: RawCatalogEntry) -> CatalogEntry {
 }
 
 fn cost_to_pricing(cost: RawCost) -> Option<ModelPricing> {
-	let input = cost.input?;
-	let output = cost.output?;
+	let unit_only = [cost.per_audio_second, cost.per_character, cost.per_request, cost.per_search, cost.per_page].iter().any(Option::is_some);
+	let input = cost.input.or(unit_only.then_some(0.0))?;
+	let output = cost.output.or(unit_only.then_some(0.0))?;
 	Some(ModelPricing {
 		input,
 		output,
@@ -122,6 +124,7 @@ fn cost_to_pricing(cost: RawCost) -> Option<ModelPricing> {
 		per_character: cost.per_character,
 		per_request: cost.per_request,
 		per_search: cost.per_search,
+		per_page: cost.per_page,
 		tiers: context_tiers(cost.tiers, cost.context_over_200k),
 		..ModelPricing::default()
 	})

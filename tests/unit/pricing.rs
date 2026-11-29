@@ -618,6 +618,29 @@ fn unit_rates_resolve_through_layers_and_validate() {
 }
 
 #[test]
+fn pages_are_charged_per_page_and_need_a_page_rate() {
+	let usage = UsageBreakdown {
+		pages: 3,
+		requests: 1,
+		..UsageBreakdown::default()
+	};
+	let pricing = ModelPricing {
+		per_page: Some(0.002),
+		..ModelPricing::default()
+	};
+	assert!((compute(Some(&pricing), &usage, noon(), None).unwrap().total - 0.006).abs() < 1e-12);
+	assert_eq!(
+		compute(Some(&base()), &usage, noon(), None).unwrap_err(),
+		omniference::catalog::CostSkip::MissingRate { class: "per_page" }
+	);
+	let invalid = ModelPricing {
+		per_page: Some(f64::NAN),
+		..ModelPricing::default()
+	};
+	assert_eq!(invalid.validate(), Err(PricingError::InvalidRate("per_page")));
+}
+
+#[test]
 fn stored_pricing_and_usage_without_unit_fields_still_load() {
 	let pricing: ModelPricing = serde_json::from_str(r#"{"input":1.0,"output":2.0,"cache_read":null,"cache_write":null,"reasoning":null,"input_audio":null,"output_audio":null}"#).unwrap();
 	assert_eq!(pricing.per_request, None);

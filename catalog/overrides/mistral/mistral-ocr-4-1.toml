@@ -1,0 +1,15 @@
+provider = "mistral"
+id = "mistral-ocr-4-1"
+# models.dev lists Mistral OCR as a chat model without a price.
+type = "ocr"
+aliases = ["mistral-ocr-4", "mistral-ocr-latest"]
+
+# OCR returns Markdown; cropped figures are never requested.
+[modalities]
+output = ["text"]
+
+# USD per page read (Mistral bills per 1,000 pages); no tokens are billed.
+[cost]
+input = 0
+output = 0
+per_page = 0.004

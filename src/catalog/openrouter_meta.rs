@@ -282,6 +282,7 @@ pub fn endpoint_pricing(endpoint: &OpenRouterEndpoint, endpoints: &[OpenRouterEn
 					per_character: tier_pricing.per_character,
 					per_request: tier_pricing.per_request,
 					per_search: tier_pricing.per_search,
+					per_page: tier_pricing.per_page,
 				},
 				tiers: tier_pricing.tiers,
 			},

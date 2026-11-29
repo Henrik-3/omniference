@@ -54,7 +54,14 @@ async fn upstream() -> FakeUpstream {
 async fn server(kind: ProviderKind, base_url: String, security: ServerSecurityConfig) -> (OmniferenceServer, Arc<RecordingSink>) {
 	let sink = Arc::new(RecordingSink::default());
 	let service = OmniferenceService::with_cost_sink(sink.clone());
-	service.provider_manager().write().await.register_provider(ProviderConfig {
+	service.provider_manager().write().await.register_provider(provider(kind, base_url));
+	let report = service.discover_models_report().await.unwrap();
+	assert!(report.failures.is_empty(), "{:?}", report.failures);
+	(OmniferenceServer::with_service(service).with_security_config(security), sink)
+}
+
+fn provider(kind: ProviderKind, base_url: String) -> ProviderConfig {
+	ProviderConfig {
 		name: "up".to_string(),
 		endpoint: ProviderEndpoint {
 			kind,
@@ -68,10 +75,7 @@ async fn server(kind: ProviderKind, base_url: String, security: ServerSecurityCo
 		catalog_provider_slug: None,
 		profile: None,
 		resolved_profile: None,
-	});
-	let report = service.discover_models_report().await.unwrap();
-	assert!(report.failures.is_empty(), "{:?}", report.failures);
-	(OmniferenceServer::with_service(service).with_security_config(security), sink)
+	}
 }
 
 async fn send(app: &axum::Router, request: Request<Body>) -> (StatusCode, Value) {
@@ -188,6 +192,41 @@ async fn rerank_route_relays_upstream_json_and_records_catalog_cost() {
 	let (status, _) = send(&app, post_json("/api/openai/v1/rerank", json!({"model": "up/gpt-4o-mini", "documents": ["a"]}))).await;
 	assert_eq!(status, StatusCode::BAD_REQUEST);
 	assert_eq!(upstream.requests_to("/v1/rerank").len(), 1);
+}
+
+#[tokio::test]
+async fn ocr_prices_a_discovered_model_id_by_its_native_id() {
+	use omniference::catalog::ModelPricing;
+	use omniference::types::{ModelRef, OcrDocument, OcrRequestIR};
+	let mut upstream = FakeUpstream::start(|request| match request.path.as_str() {
+		"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "mistral-ocr-2512"}]})),
+		_ => Reply::json(json!({"pages": [{"index": 0, "markdown": "a"}], "usage_info": {"pages_processed": 3}})),
+	})
+	.await;
+	let (server, sink) = server(ProviderKind::OpenAICompat, upstream.base_url(), ServerSecurityConfig::default()).await;
+	let service = server.service();
+	let pricing = ModelPricing { per_page: Some(0.002), ..Default::default() };
+	service.catalog().set_pricing_override("up", "mistral-ocr-2512", pricing).await;
+	let provider = provider(ProviderKind::OpenAICompat, upstream.base_url());
+	let request = OcrRequestIR {
+		model: ModelRef {
+			alias: "up/mistral-ocr-2512".into(),
+			provider,
+			model_id: "up/mistral-ocr-2512".into(),
+			input_modalities: vec![],
+			output_modalities: vec![],
+		},
+		document: OcrDocument::Document { url: "data:application/pdf;base64,JVBE".into() },
+		pages: None,
+		raw_request: None,
+		metadata: BTreeMap::new(),
+	};
+	service.ocr(request).await.unwrap();
+
+	assert_eq!(upstream.requests_to("/v1/ocr")[0].json["model"], "mistral-ocr-2512");
+	let records = sink.records.lock().unwrap();
+	assert_eq!(records[0].usage.pages, 3);
+	assert!((records[0].cost.total - 0.006).abs() < 1e-12, "{}", records[0].cost.total);
 }
 
 #[tokio::test]
@@ -484,6 +523,10 @@ fn decision_capability_adds_to_chat_while_system_one_excludes_it() {
 	assert!(!jev.supports(ModelOperation::Chat) && jev.supports(ModelOperation::Decision));
 	assert_eq!(jev.model_type(), "systemone");
 	assert!(!model(vec![ModelCapabilities::Tools]).supports(ModelOperation::Decision));
+	let ocr = model(vec![ModelCapabilities::Ocr]);
+	assert!(ocr.supports(ModelOperation::Ocr) && !ocr.supports(ModelOperation::Chat) && !ocr.supports(ModelOperation::Embeddings));
+	assert_eq!(ocr.model_type(), "ocr");
+	assert!(!luna.supports(ModelOperation::Ocr));
 }
 
 mod audio {
