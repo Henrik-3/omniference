@@ -1649,6 +1649,19 @@ mod anthropic_wire_key_order {
 		let keys = sent_keys(request, upstream).await;
 		assert_eq!(keys, ["system", "tools", "max_tokens", "model", "messages"]);
 	}
+
+	#[tokio::test]
+	async fn raw_messages_body_drops_other_model_choices() {
+		let upstream = FakeUpstream::always(reply()).await;
+		let mut request = ir(upstream.base_url());
+		request.anthropic_messages_request = Some(Box::new(omniference::types::providers::anthropic::AnthropicWireRequest {
+			body: json!({"messages": [{"role": "user", "content": "Hello"}], "model": "model", "max_tokens": 16, "models": ["other"], "route": "fallback"}),
+			version: None,
+			beta: None,
+		}));
+		let keys = sent_keys(request, upstream).await;
+		assert_eq!(keys, ["max_tokens", "model", "messages"]);
+	}
 }
 
 #[cfg(test)]

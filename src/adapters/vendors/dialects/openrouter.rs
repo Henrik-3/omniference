@@ -14,9 +14,10 @@ impl ResponsesDialect for OpenRouterDialect {
 		true
 	}
 
-	/// Adds the OpenRouter request fields the base adapter does not send (reasoning `max_tokens`,
-	/// `provider` routing, `stop` and penalties) without overriding the client's own, and filters an
-	/// `allowed_tools` choice to the allowed tools, as the OpenRouter Chat path did.
+	/// Adds the OpenRouter request fields the base adapter does not send (reasoning `max_tokens`, `stop` and
+	/// penalties) without overriding the client's own, and filters an `allowed_tools` choice to the allowed
+	/// tools, as the OpenRouter Chat path did. The request's `provider` routing replaces the client's own
+	/// `only`, `order` and `allow_fallbacks`, so a raw body cannot route past the host's restriction.
 	fn patch_request(&self, request: &mut Value, ir: &ChatRequestIR) -> Result<(), AdapterError> {
 		allowed_tools_to_plain_choice(request);
 		let Some(object) = request.as_object_mut() else {
@@ -29,18 +30,22 @@ impl ResponsesDialect for OpenRouterDialect {
 			}
 		}
 		if let Some(routing) = &ir.provider_routing {
-			let mut provider = Map::new();
-			if let Some(order) = &routing.order {
-				provider.insert("order".to_string(), json!(order));
-			}
-			if let Some(only) = &routing.only {
-				provider.insert("only".to_string(), json!(only));
-			}
-			if let Some(allow_fallbacks) = routing.allow_fallbacks {
-				provider.insert("allow_fallbacks".to_string(), json!(allow_fallbacks));
-			}
-			if !provider.is_empty() {
-				object.entry("provider").or_insert(Value::Object(provider));
+			let fields = [
+				("order", routing.order.as_ref().map(|order| json!(order))),
+				("only", routing.only.as_ref().map(|only| json!(only))),
+				("allow_fallbacks", routing.allow_fallbacks.map(|allow| json!(allow))),
+			];
+			if fields.iter().any(|(_, value)| value.is_some()) {
+				object.retain(|key, value| !key.eq_ignore_ascii_case("provider") || value.is_object());
+				let provider = object.entry("provider").or_insert_with(|| Value::Object(Map::new()));
+				if let Some(provider) = provider.as_object_mut() {
+					for (name, value) in fields {
+						provider.retain(|key, _| !key.eq_ignore_ascii_case(name));
+						if let Some(value) = value {
+							provider.insert(name.to_string(), value);
+						}
+					}
+				}
 			}
 		}
 		if !ir.sampling.stop.is_empty() {

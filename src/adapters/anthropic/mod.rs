@@ -51,6 +51,7 @@ impl ChatAdapter for AnthropicAdapter {
 				let object = body
 					.as_object_mut()
 					.ok_or_else(|| AdapterError::invalid("Anthropic Messages request body must be a JSON object"))?;
+				object.retain(|key, _| !crate::adapters::common::extra_body::selects_other_models(key));
 				object.insert(
 					"model".to_string(),
 					serde_json::Value::String(self.resolve_adapter_model_id(&ir.model.model_id, &ir.model.provider.name)),

@@ -37,6 +37,7 @@ impl OpenAIAdapter {
 		crate::adapters::common::tools::reject_tool_references(ir, "OpenAI Chat Completions")?;
 		if let Some(original) = &ir.openai_chat_request {
 			let mut request = (**original).clone();
+			request.extra.retain(|key, _| !crate::adapters::common::extra_body::selects_other_models(key));
 			request.model = self.resolve_adapter_model_id(&ir.model.model_id, &ir.model.provider.name);
 			request.stream = Some(ir.stream);
 			return Ok(request);

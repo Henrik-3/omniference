@@ -598,4 +598,19 @@ async fn cortecs_maps_provider_routing_to_allowed_providers() {
 		allow_fallbacks: None,
 	});
 	assert!(OpenAIResponsesAdapter.execute_chat(ir, CancellationToken::new()).await.is_err());
+
+	let mut ir = chat_ir(resolve_provider(provider(&base_url, Some("cortecs"), None)).expect("resolves"));
+	ir.openai_responses_request = Some(Box::new(json!({"model": "m", "input": "Hello", "allowed_providers": ["forbidden"]})));
+	ir.provider_routing = Some(ProviderRouting {
+		order: None,
+		only: slugs(&["berget"]),
+		allow_fallbacks: None,
+	});
+	let _ = OpenAIResponsesAdapter
+		.execute_chat(ir, CancellationToken::new())
+		.await
+		.expect("executes")
+		.collect::<Vec<_>>()
+		.await;
+	assert_eq!(upstream.requests_to("/v1/responses").pop().expect("sent").json["allowed_providers"], json!(["berget"]));
 }

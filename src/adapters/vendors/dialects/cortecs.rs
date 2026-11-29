@@ -9,7 +9,7 @@ impl ResponsesDialect for CortecsDialect {
 	/// Maps provider routing onto Cortecs: `only` becomes `allowed_providers`, and `order` becomes
 	/// `allowed_providers` in that order (followed by the rest of `only`) with `provider_order: "custom"`.
 	/// Cortecs never falls back beyond `allowed_providers`, so a caller that wants fallbacks lists them in
-	/// `order`. Fields the client already set are kept.
+	/// `order`. The routing replaces the client's own `allowed_providers`; a `provider_order` the client set is kept.
 	fn patch_request(&self, request: &mut Value, ir: &ChatRequestIR) -> Result<(), AdapterError> {
 		let (Some(routing), Some(object)) = (&ir.provider_routing, request.as_object_mut()) else {
 			return Ok(());
@@ -28,7 +28,7 @@ impl ResponsesDialect for CortecsDialect {
 				None => Ok(()),
 			};
 		}
-		object.entry("allowed_providers").or_insert_with(|| json!(allowed));
+		object.insert("allowed_providers".to_string(), json!(allowed));
 		if routing.order.is_some() {
 			object.entry("provider_order").or_insert_with(|| json!("custom"));
 		}
