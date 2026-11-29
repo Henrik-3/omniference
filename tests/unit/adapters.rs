@@ -2886,6 +2886,11 @@ mod openai_rest_endpoints {
 				"include_image_base64": false
 			})
 		);
+
+		let document = OcrDocument::Document { url: "data:application/pdf;base64,JVBE".into() };
+		let response = OpenAIResponsesAdapter.execute_ocr(ocr_request(upstream.base_url(), document)).await.unwrap();
+		assert_eq!(response.usage.pages, 3);
+		assert_eq!(upstream.requests()[1].uri, "/v1/ocr");
 	}
 
 	#[tokio::test]
