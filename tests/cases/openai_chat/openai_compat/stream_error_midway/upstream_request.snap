@@ -26,7 +26,10 @@ input_file: tests/cases/openai_chat/openai_compat/stream_error_midway/client_req
           }
         ],
         "model": "gpt-4o",
-        "stream": true
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        }
       },
       "headers": {
         "accept": "*/*",

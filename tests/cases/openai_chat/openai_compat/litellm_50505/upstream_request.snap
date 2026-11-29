@@ -16,7 +16,10 @@ input_file: tests/cases/openai_chat/openai_compat/litellm_50505/client_request.j
         ],
         "model": "gpt-4o",
         "n": 2,
-        "stream": true
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        }
       },
       "headers": {
         "accept": "*/*",

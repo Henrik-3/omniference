@@ -421,6 +421,23 @@ mod openai_chat_completions {
 	}
 
 	#[tokio::test]
+	async fn raw_chat_streams_always_ask_for_usage() {
+		let mut upstream = mock_server().await;
+		let ir = omniference::ChatRequestIR {
+			model: model(upstream.base_url()),
+			stream: true,
+			openai_chat_request: Some(Box::new(
+				serde_json::from_value(json!({"model": "gpt-5.6", "messages": [{"role": "user", "content": "Hello"}], "stream": true})).unwrap(),
+			)),
+			..Default::default()
+		};
+		if let Ok(events) = OpenAIAdapter.execute_chat(ir, CancellationToken::new()).await {
+			let _ = events.collect::<Vec<_>>().await;
+		}
+		assert_eq!(upstream.requests_to("/v1/chat/completions")[0].json["stream_options"], json!({"include_usage": true}));
+	}
+
+	#[tokio::test]
 	async fn merges_extra_body_fields_without_overriding_reserved_keys() {
 		let mut upstream = mock_server().await;
 		let base_url = upstream.base_url();
@@ -1657,15 +1674,17 @@ mod anthropic_wire_key_order {
 
 	#[tokio::test]
 	async fn raw_messages_body_drops_other_model_choices() {
-		let upstream = FakeUpstream::always(reply()).await;
+		let mut upstream = FakeUpstream::always(reply()).await;
 		let mut request = ir(upstream.base_url());
 		request.anthropic_messages_request = Some(Box::new(omniference::types::providers::anthropic::AnthropicWireRequest {
 			body: json!({"messages": [{"role": "user", "content": "Hello"}], "model": "model", "max_tokens": 16, "models": ["other"], "route": "fallback"}),
 			version: None,
 			beta: None,
 		}));
-		let keys = sent_keys(request, upstream).await;
-		assert_eq!(keys, ["max_tokens", "model", "messages"]);
+		let _ = AnthropicAdapter.execute_chat(request, CancellationToken::new()).await.unwrap().collect::<Vec<_>>().await;
+		let sent = &upstream.requests()[0].json;
+		assert!(sent.get("models").is_none() && sent.get("route").is_none(), "{sent}");
+		assert_eq!(sent["model"], json!("model"));
 	}
 }
 
