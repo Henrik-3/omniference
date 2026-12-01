@@ -55,6 +55,9 @@ pub struct OmniferenceService {
 	provider_manager: Arc<RwLock<ProviderManager>>,
 	cancel_tokens: Arc<CancellationToken>,
 	middlewares: Arc<std::sync::RwLock<Vec<Arc<dyn Middleware>>>>,
+	/// Wraps the router directly, inside every registered middleware, so cost is recorded for the model, provider and
+	/// metadata a request is actually sent with.
+	cost: Arc<dyn Middleware>,
 	cost_sink: Arc<dyn crate::middleware::cost::CostSink>,
 	_catalog_refresh: Option<Arc<crate::catalog::refresh::CatalogRefreshRuntime>>,
 }
@@ -85,19 +88,19 @@ impl OmniferenceService {
 		}));
 		let catalog_refresh = crate::catalog::refresh::spawn_refresh_task(catalog.clone());
 		let cost_sink = cost_sink.unwrap_or_else(crate::middleware::cost::tracing_cost_sink);
+		let cost = Arc::new(crate::middleware::cost::CostMiddleware::with_sink(catalog.clone(), cost_sink.clone()));
 		let service = Self {
 			router: Arc::new(router),
 			catalog,
 			provider_manager: Arc::new(RwLock::new(ProviderManager::new())),
 			cancel_tokens: Arc::new(CancellationToken::new()),
 			middlewares: Arc::new(std::sync::RwLock::new(Vec::new())),
-			cost_sink: cost_sink.clone(),
+			cost,
+			cost_sink,
 			_catalog_refresh: catalog_refresh,
 		};
 
 		service.add_middleware(Arc::new(crate::middleware::logging::LoggingMiddleware::new()));
-		let cost_middleware = crate::middleware::cost::CostMiddleware::with_sink(service.catalog.clone(), cost_sink);
-		service.add_middleware(Arc::new(cost_middleware));
 
 		service
 	}
@@ -228,8 +231,8 @@ impl OmniferenceService {
 	}
 
 	async fn execute_chat(&self, request: crate::types::ChatRequestIR, cancel: CancellationToken) -> anyhow::Result<crate::middleware::ChatStream> {
-		// Start with the router as the leaf handler
-		let mut chain: Arc<dyn RequestHandler> = self.router.clone();
+		// Cost wraps the router, so a middleware that changes the model or answers by itself is accounted correctly.
+		let mut chain: Arc<dyn RequestHandler> = Arc::new(crate::middleware::MiddlewareChain::new(self.cost.clone(), self.router.clone()));
 
 		// Wrap in reverse so the first registered middleware remains outermost.
 		let middlewares = self.middlewares.read().expect("middleware registry lock poisoned").clone();
