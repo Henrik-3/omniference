@@ -725,3 +725,102 @@ mod middleware_integration {
 		assert_eq!(calls.load(Ordering::SeqCst), 1);
 	}
 }
+
+#[cfg(test)]
+mod cost_order {
+	use async_trait::async_trait;
+	use futures_util::StreamExt;
+	use omniference::adapter::{AdapterError, ChatAdapter};
+	use omniference::middleware::cost::{CostFinalization, CostRecord, CostSink};
+	use omniference::middleware::{ChatStream, Middleware, RequestHandler};
+	use omniference::router::{AdapterRegistry, Router};
+	use omniference::service::OmniferenceService;
+	use omniference::stream::{CostDetails, StreamEvent};
+	use omniference::types::{ChatRequestIR, ProviderKind};
+	use std::sync::{Arc, Mutex};
+	use tokio_util::sync::CancellationToken;
+
+	struct UsageAdapter;
+
+	#[async_trait]
+	impl ChatAdapter for UsageAdapter {
+		fn provider_kind(&self) -> ProviderKind {
+			ProviderKind::OpenAI
+		}
+
+		async fn execute_chat(
+			&self,
+			_request: ChatRequestIR,
+			_cancel: CancellationToken,
+		) -> Result<Box<dyn futures_util::Stream<Item = StreamEvent> + Send + Unpin>, AdapterError> {
+			Ok(Box::new(futures_util::stream::iter(vec![StreamEvent::Tokens { input: 10, output: 5 }, StreamEvent::Done])))
+		}
+	}
+
+	#[derive(Default)]
+	struct RecordingSink {
+		records: Mutex<Vec<CostRecord>>,
+	}
+
+	impl CostSink for RecordingSink {
+		fn record(&self, _provider: &str, _model: &str, _cost: &CostDetails, _finalization: CostFinalization) {}
+
+		fn record_with_context(&self, record: &CostRecord) {
+			self.records.lock().unwrap().push(record.clone());
+		}
+
+		fn record_usage(&self, record: &CostRecord) {
+			self.records.lock().unwrap().push(record.clone());
+		}
+	}
+
+	/// Sends every request to another model and tags it, as a fallback or reroute middleware would.
+	struct Reroute;
+
+	#[async_trait]
+	impl Middleware for Reroute {
+		async fn handle(&self, mut request: ChatRequestIR, cancel: CancellationToken, next: &dyn RequestHandler) -> anyhow::Result<ChatStream> {
+			request.model.model_id = "routed-model".to_string();
+			request.metadata.insert("routed".to_string(), "yes".to_string());
+			next.handle(request, cancel).await
+		}
+	}
+
+	/// Answers without sending anything upstream, as a cache would.
+	struct Cached;
+
+	#[async_trait]
+	impl Middleware for Cached {
+		async fn handle(&self, _request: ChatRequestIR, _cancel: CancellationToken, _next: &dyn RequestHandler) -> anyhow::Result<ChatStream> {
+			Ok(Box::new(futures_util::stream::iter(vec![StreamEvent::Tokens { input: 10, output: 5 }, StreamEvent::Done])))
+		}
+	}
+
+	async fn run(middleware: Arc<dyn Middleware>) -> Vec<CostRecord> {
+		let mut registry = AdapterRegistry::default();
+		registry.register(Arc::new(UsageAdapter));
+		let sink = Arc::new(RecordingSink::default());
+		let service = OmniferenceService::with_router_and_cost_sink(Router::new(registry), sink.clone());
+		service.add_middleware(middleware);
+		let mut request = ChatRequestIR::default();
+		request.model.model_id = "requested-model".to_string();
+		let stream = RequestHandler::handle(&service, request, CancellationToken::new()).await.unwrap();
+		stream.collect::<Vec<_>>().await;
+		let records = sink.records.lock().unwrap().clone();
+		records
+	}
+
+	#[tokio::test]
+	async fn cost_is_recorded_for_the_model_a_middleware_sends_the_request_to() {
+		let records = run(Arc::new(Reroute)).await;
+		assert_eq!(records.len(), 1);
+		assert_eq!(records[0].model, "routed-model");
+		assert_eq!(records[0].metadata.get("routed").map(String::as_str), Some("yes"));
+		assert_eq!((records[0].usage.input_tokens, records[0].usage.output_tokens), (10, 5));
+	}
+
+	#[tokio::test]
+	async fn a_middleware_that_answers_by_itself_records_no_cost() {
+		assert!(run(Arc::new(Cached)).await.is_empty());
+	}
+}
