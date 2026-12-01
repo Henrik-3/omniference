@@ -476,7 +476,7 @@ async fn forward(client: reqwest::Client, target: &str, request: CapturedRequest
 					yield Ok::<Bytes, std::io::Error>(bytes);
 				}
 				Err(error) => {
-					capture.responses = None;
+					capture.responses.take();
 					yield Err(std::io::Error::new(std::io::ErrorKind::ConnectionReset, error.to_string()));
 					return;
 				}
