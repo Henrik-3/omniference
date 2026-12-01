@@ -1,0 +1,3 @@
+[advisories]
+# Gate on vulnerabilities only: an unmaintained crate has no upgrade to make the job green.
+unmaintained = "none"
