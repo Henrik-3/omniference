@@ -96,10 +96,6 @@ impl ChatAdapter for OpenAIResponsesAdapter {
 		crate::adapters::openai::endpoints::transcription(request).await
 	}
 
-	async fn execute_decision(&self, request: DecisionRequestIR) -> Result<DecisionResponse, AdapterError> {
-		crate::adapters::openai::endpoints::decision(request).await
-	}
-
 	async fn execute_speech(&self, request: SpeechRequestIR) -> Result<ByteStreamResponse, AdapterError> {
 		crate::adapters::openai::endpoints::speech(request).await
 	}

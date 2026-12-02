@@ -16,8 +16,6 @@ pub enum ProviderKind {
 	OpenRouter,
 	Anthropic,
 	Google,
-	/// TypeSafe-style System One servers (`POST /v1/systemone`).
-	SystemOne,
 	Custom(String),
 }
 
@@ -25,15 +23,21 @@ pub use crate::catalog::providers::Protocol;
 
 impl ProviderKind {
 	/// The chat protocol the kind's own adapter speaks; `None` for kinds with a protocol of their own (Gemini,
-	/// System One, custom adapters).
+	/// custom adapters).
 	#[must_use]
 	pub fn chat_protocol(&self) -> Option<Protocol> {
 		match self {
 			Self::OpenAI | Self::OpenRouter => Some(Protocol::Responses),
 			Self::OpenAICompat => Some(Protocol::Chat),
 			Self::Anthropic => Some(Protocol::Messages),
-			Self::Google | Self::SystemOne | Self::Custom(_) => None,
+			Self::Google | Self::Custom(_) => None,
 		}
+	}
+
+	/// The decision protocol the kind serves without listing it: OpenAI's `decisions`.
+	#[must_use]
+	pub fn decision_protocol(&self) -> Option<Protocol> {
+		(*self == Self::OpenAI).then_some(Protocol::Decisions)
 	}
 }
 
@@ -62,6 +66,17 @@ impl ProviderEndpoint {
 	#[must_use]
 	pub fn speaks(&self, protocol: Protocol) -> bool {
 		crate::router::ChatRoute::plan(self, protocol).native
+	}
+
+	/// The protocol a decision request goes out in: its own when the endpoint serves it, else the first one the
+	/// endpoint serves. OpenAI serves `decisions` itself; every other endpoint lists the decision protocols it serves.
+	#[must_use]
+	pub fn decision_protocol(&self, requested: DecisionProtocol) -> Option<DecisionProtocol> {
+		let serves = |protocol: &DecisionProtocol| {
+			let wire = protocol.wire();
+			self.protocols.contains(&wire) || self.kind.decision_protocol() == Some(wire)
+		};
+		Some(requested).filter(serves).or_else(|| [DecisionProtocol::OpenAI, DecisionProtocol::SystemOne].into_iter().find(serves))
 	}
 }
 

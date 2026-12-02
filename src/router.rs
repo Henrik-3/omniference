@@ -29,7 +29,7 @@ impl ChatRoute {
 		Self::of(&endpoint.kind, &endpoint.protocols, inbound)
 	}
 
-	/// The route of every chat protocol; empty for a kind without chat (System One).
+	/// The route of every chat protocol.
 	#[must_use]
 	pub fn all(endpoint: &ProviderEndpoint) -> Vec<Self> {
 		Self::all_for(&endpoint.kind, &endpoint.protocols)
@@ -38,10 +38,7 @@ impl ChatRoute {
 	/// [`Self::all`] for a kind and its listed protocols, without the rest of an endpoint.
 	#[must_use]
 	pub fn all_for(kind: &ProviderKind, protocols: &[Protocol]) -> Vec<Self> {
-		if *kind == ProviderKind::SystemOne {
-			return Vec::new();
-		}
-		Protocol::ALL.iter().map(|inbound| Self::of(kind, protocols, *inbound)).collect()
+		Protocol::CHAT.iter().map(|inbound| Self::of(kind, protocols, *inbound)).collect()
 	}
 }
 
@@ -130,7 +127,7 @@ impl Router {
 			)));
 		}
 		// The skin built no neutral messages for a native protocol, so falling back to another adapter would send none.
-		self.registry.get(&protocol.adapter_kind()).map(Some).ok_or_else(|| {
+		protocol.adapter_kind().and_then(|kind| self.registry.get(&kind)).map(Some).ok_or_else(|| {
 			crate::adapters::AdapterError::internal(format!("no {protocol:?} adapter registered for provider {}", ir.model.provider.name))
 		})
 	}

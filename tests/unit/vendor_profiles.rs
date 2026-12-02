@@ -3,7 +3,7 @@ use futures_util::StreamExt;
 use omniference::{
 	ChatAdapter, ChatRequestIR,
 	adapters::{AnthropicAdapter, OpenAIAdapter, OpenAIResponsesAdapter, dialects, request_rules::CompiledRules},
-	catalog::providers::{Protocol, RequestRules, VendorProfile, builtin_profiles, resolve_provider, resolve_with, runtime_profiles},
+	catalog::providers::{RequestRules, VendorProfile, builtin_profiles, resolve_provider, resolve_with, runtime_profiles},
 	stream::StreamEvent,
 	types::{ContentPart, Message, Modality, ModelRef, ProviderConfig, ProviderEndpoint, ProviderKind, ProviderRouting, Role},
 };
@@ -61,8 +61,8 @@ fn builtin_profiles_are_valid() {
 		if let Some(name) = &profile.dialect {
 			assert!(dialects::lookup(name).is_some(), "{slug}: unknown dialect {name}");
 		}
-		for protocol in [Protocol::Chat, Protocol::Responses, Protocol::Messages] {
-			CompiledRules::compile(profile.request.get(protocol)).unwrap_or_else(|error| panic!("{slug}: {error}"));
+		for rules in [&profile.request.chat, &profile.request.responses, &profile.request.messages] {
+			CompiledRules::compile(rules).unwrap_or_else(|error| panic!("{slug}: {error}"));
 		}
 	}
 	for name in dialects::names() {

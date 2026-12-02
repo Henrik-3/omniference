@@ -1,119 +1,56 @@
-use crate::{
-	adapters::{{AdapterError, ChatAdapter}, common::http::{provider_request, provider_url, send_with_timeout, shared_http_client}},
-	catalog::UsageBreakdown,
-	stream::StreamEvent,
-	types::*,
-};
-use async_trait::async_trait;
+//! TypeSafe System One (`POST {base}/v1/systemone`, bearer auth), sent for endpoints that list the `systemone`
+//! protocol, so TypeSafe, DigitalOcean and self-hosted servers and gateways all work.
+
+use crate::{adapters::AdapterError, catalog::UsageBreakdown, types::*};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
-use tokio_util::sync::CancellationToken;
 
-/// TypeSafe-style System One servers: `POST {base}/v1/systemone` with bearer auth. The base URL is
-/// the provider's, so TypeSafe, DigitalOcean and self-hosted servers all work.
-pub struct SystemOneAdapter;
-
-#[async_trait]
-impl ChatAdapter for SystemOneAdapter {
-	fn provider_kind(&self) -> ProviderKind {
-		ProviderKind::SystemOne
-	}
-
-	async fn execute_chat(
-		&self,
-		_ir: ChatRequestIR,
-		_cancel: CancellationToken,
-	) -> Result<Box<dyn futures_util::Stream<Item = StreamEvent> + Send + Unpin>, AdapterError> {
-		Err(AdapterError::invalid("System One providers only answer decisions"))
-	}
-
-	/// `GET /v1/models` lists `{name, description, release_date}` entries, as a bare array or under
-	/// `models` (some servers use the OpenAI `data`/`id` shape instead).
-	async fn discover_models(&self, provider_name: &str, endpoint: &ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
-		let mut call = provider_request(shared_http_client().get(provider_url(&endpoint.base_url, "v1/models")), endpoint)?;
-		if let Some(api_key) = endpoint.api_key.as_deref() {
-			call = call.bearer_auth(api_key);
-		}
-		let response = send_with_timeout(call, None, false).await?;
-		if !response.status().is_success() {
-			return Err(crate::adapters::common::upstream::http_error(response, endpoint, provider_name).await);
-		}
-		let value: Value = response
-			.json()
-			.await
-			.map_err(|error| AdapterError::http(format!("Failed to parse models response: {error}")))?;
-		let entries = value
-			.get("models")
-			.or_else(|| value.get("data"))
-			.unwrap_or(&value)
-			.as_array()
-			.ok_or_else(|| AdapterError::http("models response did not contain a model list"))?;
-		Ok(entries
-			.iter()
-			.filter_map(|entry| entry.get("name").or_else(|| entry.get("id")).and_then(Value::as_str))
-			.map(|model| DiscoveredModel {
-				id: format!("{}/{model}", provider_name.to_lowercase()),
-				name: model.to_string(),
-				provider_name: provider_name.to_string(),
-				provider_kind: ProviderKind::SystemOne,
-				input_modalities: vec![Modality::Text, Modality::Image],
-				output_modalities: vec![Modality::Text],
-				capabilities: vec![ModelCapabilities::SystemOne],
-				context_length: None,
-				max_tokens: None,
-				pricing: None,
-				reasoning_budget: None,
+/// A System One request is relayed with only `model` rewritten; an OpenAI decisions request is
+/// rendered from the IR. Images and box questions need the `TypeSafe-Danger-Zone-Images` header.
+pub(crate) async fn decision(request: DecisionRequestIR) -> Result<DecisionResponse, AdapterError> {
+	let keys = question_keys(&request.questions)?;
+	let mut body = match request.raw_request.clone().filter(|_| request.protocol == DecisionProtocol::SystemOne) {
+		Some(raw) => raw,
+		None => request_body(&request, &keys)?,
+	};
+	body.insert("model".into(), json!(request.model.model_id));
+	let images = body.contains_key("assets") || request.questions.iter().any(|question| question.kind == DecisionQuestionKind::Box);
+	let (value, provider_cost) = crate::adapters::openai::endpoints::send(&request.model, "v1/systemone", |call| {
+		let call = call.json(&body);
+		if images { call.header("TypeSafe-Danger-Zone-Images", "true") } else { call }
+	})
+	.await?;
+	let answers = value
+		.get("answers")
+		.and_then(Value::as_object)
+		.ok_or_else(|| AdapterError::http("System One response did not contain answers"))?;
+	let answers = request
+		.questions
+		.iter()
+		.zip(&keys)
+		.map(|(question, key)| {
+			let answer = answers
+				.get(key)
+				.ok_or_else(|| AdapterError::http(format!("System One response has no answer for question `{key}`")))?;
+			Ok(DecisionAnswer {
+				id: question.id.clone(),
+				kind: answer_kind(question, answer)?,
 			})
-			.collect())
-	}
-
-	/// A System One request is relayed with only `model` rewritten; an OpenAI decisions request is
-	/// rendered from the IR. Images and box questions need the `TypeSafe-Danger-Zone-Images` header.
-	async fn execute_decision(&self, request: DecisionRequestIR) -> Result<DecisionResponse, AdapterError> {
-		let keys = question_keys(&request.questions)?;
-		let mut body = match request.raw_request.clone().filter(|_| request.protocol == DecisionProtocol::SystemOne) {
-			Some(raw) => raw,
-			None => request_body(&request, &keys)?,
-		};
-		body.insert("model".into(), json!(request.model.model_id));
-		let images = body.contains_key("assets") || request.questions.iter().any(|question| question.kind == DecisionQuestionKind::Box);
-		let (value, provider_cost) = crate::adapters::openai::endpoints::send(&request.model, "v1/systemone", |call| {
-			let call = call.json(&body);
-			if images { call.header("TypeSafe-Danger-Zone-Images", "true") } else { call }
 		})
-		.await?;
-		let answers = value
-			.get("answers")
-			.and_then(Value::as_object)
-			.ok_or_else(|| AdapterError::http("System One response did not contain answers"))?;
-		let answers = request
-			.questions
-			.iter()
-			.zip(&keys)
-			.map(|(question, key)| {
-				let answer = answers
-					.get(key)
-					.ok_or_else(|| AdapterError::http(format!("System One response has no answer for question `{key}`")))?;
-				Ok(DecisionAnswer {
-					id: question.id.clone(),
-					kind: answer_kind(question, answer)?,
-				})
-			})
-			.collect::<Result<Vec<_>, AdapterError>>()?;
-		let input_tokens = value.pointer("/usage/input_tokens").and_then(Value::as_u64).unwrap_or(0);
-		Ok(DecisionResponse {
-			model: value.get("model").and_then(Value::as_str).unwrap_or(&request.model.model_id).to_string(),
-			answers,
-			usage: UsageBreakdown {
-				input_tokens: u32::try_from(input_tokens).unwrap_or(u32::MAX),
-				requests: 1,
-				..UsageBreakdown::default()
-			},
-			provider_cost,
-			protocol: DecisionProtocol::SystemOne,
-			raw: value,
-		})
-	}
+		.collect::<Result<Vec<_>, AdapterError>>()?;
+	let input_tokens = value.pointer("/usage/input_tokens").and_then(Value::as_u64).unwrap_or(0);
+	Ok(DecisionResponse {
+		model: value.get("model").and_then(Value::as_str).unwrap_or(&request.model.model_id).to_string(),
+		answers,
+		usage: UsageBreakdown {
+			input_tokens: u32::try_from(input_tokens).unwrap_or(u32::MAX),
+			requests: 1,
+			..UsageBreakdown::default()
+		},
+		provider_cost,
+		protocol: DecisionProtocol::SystemOne,
+		raw: value,
+	})
 }
 
 /// The System One spelling of a choice value: strings as they are, booleans as `true`/`false`.

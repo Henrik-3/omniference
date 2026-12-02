@@ -127,7 +127,6 @@ impl OmniferenceService {
 		registry.register(std::sync::Arc::new(crate::adapters::OpenRouterAdapter));
 		registry.register(std::sync::Arc::new(crate::adapters::AnthropicAdapter));
 		registry.register(std::sync::Arc::new(crate::adapters::GeminiAdapter));
-		registry.register(std::sync::Arc::new(crate::adapters::SystemOneAdapter));
 
 		registry
 	}

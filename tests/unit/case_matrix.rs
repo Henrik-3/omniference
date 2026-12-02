@@ -16,7 +16,7 @@ use axum::{
 use futures_util::StreamExt;
 use omniference::{
 	adapter::ChatAdapter,
-	adapters::{AnthropicAdapter, GeminiAdapter, OpenAIAdapter, OpenAIResponsesAdapter, OpenRouterAdapter, SystemOneAdapter},
+	adapters::{AnthropicAdapter, GeminiAdapter, OpenAIAdapter, OpenAIResponsesAdapter, OpenRouterAdapter},
 	server::OmniferenceServer,
 	skins::{
 		AnthropicMessagesSkin, OpenAIAudioSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIImagesSkin, OpenAIRerankSkin, Skin, SystemOneSkin,
@@ -24,7 +24,7 @@ use omniference::{
 	},
 	stream::StreamEvent,
 	types::{
-		AudioInput, ByteStreamEvent, ChatRequestIR, ImageInput, ImageOperation, Modality, ModelRef, ProviderConfig, ProviderEndpoint, ProviderKind,
+		AudioInput, ByteStreamEvent, ChatRequestIR, ImageInput, ImageOperation, Modality, ModelRef, Protocol, ProviderConfig, ProviderEndpoint, ProviderKind,
 		TranscriptionOperation,
 	},
 };
@@ -292,7 +292,8 @@ pub(super) fn provider_kind(provider: &str) -> ProviderKind {
 		"openrouter" => ProviderKind::OpenRouter,
 		"anthropic" => ProviderKind::Anthropic,
 		"gemini" => ProviderKind::Google,
-		"system_one" => ProviderKind::SystemOne,
+		// An openai_compat endpoint that lists the `systemone` protocol (`provider_config`).
+		"system_one" => ProviderKind::Custom("system_one".into()),
 		other => panic!("unknown provider directory `{other}`"),
 	}
 }
@@ -304,7 +305,7 @@ fn adapter_for(kind: ProviderKind) -> Arc<dyn ChatAdapter> {
 		ProviderKind::OpenRouter => Arc::new(OpenRouterAdapter),
 		ProviderKind::Anthropic => Arc::new(AnthropicAdapter),
 		ProviderKind::Google => Arc::new(GeminiAdapter),
-		ProviderKind::SystemOne => Arc::new(SystemOneAdapter),
+		ProviderKind::Custom(name) if name == "system_one" => Arc::new(OpenAIAdapter),
 		other => panic!("no adapter for {other:?}"),
 	}
 }
@@ -344,7 +345,7 @@ pub(super) fn model_list(kind: ProviderKind, native: &str, page_token: Option<&s
 				"models": [{"name": format!("models/{native}"), "displayName": native, "supportedGenerationMethods": ["generateContent"]}]
 			}),
 		},
-		ProviderKind::SystemOne => json!({"models": [{"name": native, "description": native, "release_date": "2026-10-14"}]}),
+		ProviderKind::Custom(name) if name == "system_one" => json!({"models": [{"name": native, "description": native, "release_date": "2026-10-14"}]}),
 		_ => json!({"object": "list", "data": [{"id": native, "object": "model", "created": 1, "owned_by": "case"}]}),
 	}
 }
@@ -411,6 +412,10 @@ pub(super) async fn start_upstream(kind: ProviderKind, native: String, upstream:
 }
 
 fn provider_config(kind: ProviderKind, base_url: String, vendor: Option<String>) -> ProviderConfig {
+	let (kind, protocols) = match kind {
+		ProviderKind::Custom(name) if name == "system_one" => (ProviderKind::OpenAICompat, vec![Protocol::SystemOne]),
+		kind => (kind, Vec::new()),
+	};
 	let config = ProviderConfig {
 		name: PROVIDER_NAME.to_string(),
 		enabled: true,
@@ -421,7 +426,7 @@ fn provider_config(kind: ProviderKind, base_url: String, vendor: Option<String>)
 			extra_headers: BTreeMap::new(),
 			timeout: Some(10_000),
 			reported_cost: None,
-			protocols: Vec::new(),
+			protocols,
 		},
 		catalog_provider_slug: vendor,
 		profile: None,

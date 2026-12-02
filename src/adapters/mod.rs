@@ -20,7 +20,6 @@ pub use gemini::GeminiAdapter;
 pub use openai::chat::OpenAIAdapter;
 pub use openai::responses::OpenAIResponsesAdapter;
 pub use openrouter::OpenRouterAdapter;
-pub use system_one::SystemOneAdapter;
 pub use vendors::{dialects, request_rules};
 
 #[async_trait]
@@ -57,8 +56,14 @@ pub trait ChatAdapter: Send + Sync {
 		Err(AdapterError::invalid("text to speech is not supported by this provider"))
 	}
 
-	async fn execute_decision(&self, _request: crate::types::DecisionRequestIR) -> Result<crate::types::DecisionResponse, AdapterError> {
-		Err(AdapterError::invalid("decisions are not supported by this provider"))
+	/// Sent in the decision protocol the endpoint serves ([`crate::types::ProviderEndpoint::decision_protocol`]),
+	/// whatever the provider kind.
+	async fn execute_decision(&self, request: crate::types::DecisionRequestIR) -> Result<crate::types::DecisionResponse, AdapterError> {
+		match request.model.provider.endpoint.decision_protocol(request.protocol) {
+			Some(crate::types::DecisionProtocol::OpenAI) => openai::endpoints::decision(request).await,
+			Some(crate::types::DecisionProtocol::SystemOne) => system_one::decision(request).await,
+			None => Err(AdapterError::invalid("decisions are not supported by this provider")),
+		}
 	}
 
 	async fn execute_ocr(&self, _request: crate::types::OcrRequestIR) -> Result<crate::types::OcrResponse, AdapterError> {

@@ -693,7 +693,7 @@ async fn catalog_marks_decision_models() {
 
 	let mut typesafe = openai_provider();
 	typesafe.name = "typesafe".to_string();
-	typesafe.endpoint.kind = ProviderKind::SystemOne;
+	typesafe.catalog_provider_slug = Some("typesafe".to_string());
 	let jev = catalog.lookup(&typesafe, "jev-latest", None).await.unwrap();
 	assert_eq!(jev.capabilities, vec![ModelCapabilities::SystemOne]);
 	let pricing = jev.pricing.unwrap();

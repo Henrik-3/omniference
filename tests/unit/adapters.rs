@@ -3390,13 +3390,17 @@ mod openai_audio_endpoints {
 mod decision_endpoints {
 	use crate::common::upstream::{FakeUpstream, Reply};
 	use omniference::adapter::{AdapterError, ChatAdapter};
-	use omniference::adapters::{OpenAIResponsesAdapter, SystemOneAdapter};
+	use omniference::adapters::{OpenAIAdapter, OpenAIResponsesAdapter};
 	use omniference::skins::{OpenAIDecisionsSkin, SystemOneSkin};
 	use omniference::types::*;
 	use serde_json::{Value, json};
 	use std::collections::BTreeMap;
 
+	/// System One servers are openai_compat endpoints that list the `systemone` protocol.
+	const SYSTEM_ONE: ProviderKind = ProviderKind::OpenAICompat;
+
 	fn model(kind: ProviderKind, base_url: String, model_id: &str) -> ModelRef {
+		let protocols = if kind == SYSTEM_ONE { vec![Protocol::SystemOne] } else { Vec::new() };
 		ModelRef {
 			alias: format!("up/{model_id}"),
 			provider: ProviderConfig {
@@ -3408,7 +3412,7 @@ mod decision_endpoints {
 					extra_headers: BTreeMap::new(),
 					timeout: Some(5_000),
 					reported_cost: None,
-					protocols: Vec::new(),
+					protocols,
 				},
 				enabled: true,
 				catalog_provider_slug: None,
@@ -3593,8 +3597,8 @@ mod decision_endpoints {
 			"assets": {"door-photo": {"type": "image", "format": "png", "data_base64": "iVBORw0KGgo="}},
 			"questions": {"open": {"type": "noul", "instructions": "Is the door open?"}, "where": {"type": "box", "instructions": "the door"}}
 		});
-		let response = SystemOneAdapter
-			.execute_decision(systemone_request(ProviderKind::SystemOne, upstream.base_url(), body.clone()))
+		let response = OpenAIAdapter
+			.execute_decision(systemone_request(SYSTEM_ONE, upstream.base_url(), body.clone()))
 			.await
 			.unwrap();
 		let mut forwarded = body;
@@ -3619,8 +3623,8 @@ mod decision_endpoints {
 		assert_eq!((response.usage.input_tokens, response.usage.output_tokens), (30, 0));
 
 		let body = json!({"model": "up/jev-latest", "state": "text", "questions": {"open": {"type": "noul"}}});
-		SystemOneAdapter
-			.execute_decision(systemone_request(ProviderKind::SystemOne, upstream.base_url(), body))
+		OpenAIAdapter
+			.execute_decision(systemone_request(SYSTEM_ONE, upstream.base_url(), body))
 			.await
 			.unwrap();
 		assert_eq!(upstream.requests()[1].header("typesafe-danger-zone-images"), None);
@@ -3642,8 +3646,8 @@ mod decision_endpoints {
 			]}],
 			"questions": [{"type": "choice", "name": "fixable", "choices": [{"value": true, "description": "repairable"}, {"value": false}]}]
 		});
-		let response = SystemOneAdapter
-			.execute_decision(openai_request(ProviderKind::SystemOne, upstream.base_url(), body))
+		let response = OpenAIAdapter
+			.execute_decision(openai_request(SYSTEM_ONE, upstream.base_url(), body))
 			.await
 			.unwrap();
 		let request = upstream.requests()[0].clone();
@@ -3696,8 +3700,8 @@ mod decision_endpoints {
 			"questions": [{"type": "predicate", "name": "a", "instructions": "x"}, {"type": "predicate", "name": "a", "instructions": "y"}]
 		});
 		for body in [conversation, hosted_image, duplicate_names] {
-			let error = SystemOneAdapter
-				.execute_decision(openai_request(ProviderKind::SystemOne, upstream.base_url(), body))
+			let error = OpenAIAdapter
+				.execute_decision(openai_request(SYSTEM_ONE, upstream.base_url(), body))
 				.await
 				.unwrap_err();
 			assert!(matches!(error, AdapterError::Invalid(_)), "{error:?}");
@@ -3725,7 +3729,7 @@ mod decision_endpoints {
 		let body = nested.as_object().unwrap().clone();
 		let error = SystemOneSkin::external_to_ir(body.clone(), model(ProviderKind::OpenAI, "http://unused".into(), "gpt-6-luna")).unwrap_err();
 		assert!(matches!(error, omniference::skins::DecisionSkinError::Invalid(_)), "{error:?}");
-		assert!(SystemOneSkin::external_to_ir(body, model(ProviderKind::SystemOne, "http://unused".into(), "jev-latest")).is_ok());
+		assert!(SystemOneSkin::external_to_ir(body, model(SYSTEM_ONE, "http://unused".into(), "jev-latest")).is_ok());
 
 		// Question names and field names are not content, so they never count as nested references.
 		let whole = json!({
@@ -3746,15 +3750,40 @@ mod decision_endpoints {
 		assert!(matches!(error, omniference::skins::DecisionSkinError::Invalid(_)), "{error:?}");
 	}
 
+	#[test]
+	fn endpoints_send_the_request_protocol_they_serve_else_the_first_they_list() {
+		let mut openai = model(ProviderKind::OpenAI, "http://x".into(), "m").provider.endpoint;
+		assert_eq!(openai.decision_protocol(DecisionProtocol::SystemOne), Some(DecisionProtocol::OpenAI));
+		openai.protocols = vec![Protocol::SystemOne];
+		assert_eq!(openai.decision_protocol(DecisionProtocol::SystemOne), Some(DecisionProtocol::SystemOne));
+		assert_eq!(openai.decision_protocol(DecisionProtocol::OpenAI), Some(DecisionProtocol::OpenAI));
+
+		let mut compat = model(SYSTEM_ONE, "http://x".into(), "m").provider.endpoint;
+		assert_eq!(compat.decision_protocol(DecisionProtocol::OpenAI), Some(DecisionProtocol::SystemOne));
+		compat.protocols = vec![Protocol::Chat];
+		assert_eq!(compat.decision_protocol(DecisionProtocol::OpenAI), None);
+	}
+
 	#[tokio::test]
-	async fn system_one_discovers_models_in_either_list_shape() {
+	async fn endpoints_without_a_decision_protocol_refuse_decisions_before_sending() {
+		let mut upstream = FakeUpstream::always(Reply::json(json!({"answers": {"open": {"type": "noul", "noul": 0.8}}}))).await;
+		let body = json!({"model": "up/jev-latest", "state": "text", "questions": {"open": {"type": "noul"}}});
+		let mut request = systemone_request(SYSTEM_ONE, upstream.base_url(), body);
+		request.model.provider.endpoint.protocols.clear();
+		let error = OpenAIAdapter.execute_decision(request).await.unwrap_err();
+		assert!(matches!(error, AdapterError::Invalid(_)), "{error:?}");
+		assert!(upstream.requests().is_empty());
+	}
+
+	#[tokio::test]
+	async fn openai_compat_discovers_system_one_model_lists() {
 		for list in [
 			json!([{"name": "jev-latest", "description": "d", "release_date": "2026-10-14"}]),
 			json!({"models": [{"name": "jev-latest", "description": "d", "release_date": "2026-10-14"}]}),
 		] {
 			let mut upstream = FakeUpstream::always(Reply::json(list)).await;
-			let endpoint = model(ProviderKind::SystemOne, upstream.base_url(), "jev-latest").provider.endpoint;
-			let models = SystemOneAdapter.discover_models("TypeSafe", &endpoint).await.unwrap();
+			let endpoint = model(SYSTEM_ONE, upstream.base_url(), "jev-latest").provider.endpoint;
+			let models = OpenAIAdapter.discover_models("TypeSafe", &endpoint).await.unwrap();
 			assert_eq!(models.len(), 1);
 			assert_eq!(models[0].id, "typesafe/jev-latest");
 			assert_eq!(models[0].capabilities, vec![ModelCapabilities::SystemOne]);
