@@ -48,7 +48,7 @@ impl ChatAdapter for OpenAIAdapter {
 
 	async fn discover_models(&self, provider_name: &str, endpoint: &ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
 		let client = crate::adapters::common::http::shared_http_client().clone();
-		let url = format!("{}/v1/models", endpoint.base_url);
+		let url = endpoint.url("/v1/models");
 
 		let mut request = client.get(&url);
 
@@ -113,7 +113,7 @@ impl ChatAdapter for OpenAIAdapter {
 		}
 
 		let client = crate::adapters::common::http::shared_http_client().clone();
-		let url = format!("{}{}", ir.model.provider.endpoint.base_url, Protocol::Chat.path());
+		let url = ir.model.provider.endpoint.url(Protocol::Chat.path());
 
 		let mut request = client.post(&url).json(&payload);
 

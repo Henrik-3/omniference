@@ -23,6 +23,7 @@ pub fn create_endpoint_from_config(provider: &crate::config::TestProviderConfig)
 			timeout: provider.timeout.map(|t| t as u64),
 			reported_cost: None,
 			protocols: Vec::new(),
+			paths: Default::default(),
 		},
 		catalog_provider_slug: None,
 		profile: None,

@@ -59,9 +59,22 @@ pub struct ProviderEndpoint {
 	/// adapter with the client's body unchanged instead of being converted; see [`crate::router::ChatRoute`].
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub protocols: Vec<Protocol>,
+	/// Paths the endpoint serves a route under when it is not the usual one, keyed by the usual path:
+	/// `{"/v1/responses": "/openai/v1/responses"}`. See [`Self::url`].
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	pub paths: BTreeMap<String, String>,
 }
 
 impl ProviderEndpoint {
+	/// The URL of an upstream route: `path` (such as `/v1/responses`) after the base URL, or the path
+	/// [`Self::paths`] gives in its place.
+	#[must_use]
+	pub fn url(&self, path: &str) -> String {
+		let path = path.trim_start_matches('/');
+		let path = self.paths.get(&format!("/{path}")).map_or(path, |custom| custom.trim_start_matches('/'));
+		format!("{}/{}", self.base_url.trim_end_matches('/'), path)
+	}
+
 	/// Whether the endpoint takes requests of `protocol` unchanged.
 	#[must_use]
 	pub fn speaks(&self, protocol: Protocol) -> bool {
@@ -91,6 +104,7 @@ impl std::fmt::Debug for ProviderEndpoint {
 			.field("timeout", &self.timeout)
 			.field("reported_cost", &self.reported_cost)
 			.field("protocols", &self.protocols)
+			.field("paths", &self.paths)
 			.finish()
 	}
 }
@@ -1000,6 +1014,7 @@ impl Default for ChatRequestIR {
 						timeout: None,
 						reported_cost: None,
 						protocols: Vec::new(),
+						paths: Default::default(),
 					},
 					catalog_provider_slug: None,
 					profile: None,

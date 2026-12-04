@@ -27,6 +27,7 @@ fn endpoint(kind: ProviderKind, base_url: &str, protocols: Vec<Protocol>) -> Pro
 		timeout: Some(5_000),
 		reported_cost: None,
 		protocols,
+		paths: Default::default(),
 	}
 }
 

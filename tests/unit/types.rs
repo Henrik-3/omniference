@@ -24,6 +24,24 @@ mod provider_types {
 	}
 
 	#[test]
+	fn a_custom_path_replaces_the_usual_one() {
+		let endpoint = ProviderEndpoint {
+			kind: ProviderKind::OpenAICompat,
+			base_url: "https://gateway.example/".to_string(),
+			api_key: None,
+			extra_headers: BTreeMap::new(),
+			timeout: None,
+			reported_cost: None,
+			protocols: Vec::new(),
+			paths: BTreeMap::from([("/v1/responses".to_string(), "/openai/v1/responses".to_string())]),
+		};
+
+		assert_eq!(endpoint.url("/v1/responses"), "https://gateway.example/openai/v1/responses");
+		assert_eq!(endpoint.url("v1/responses"), "https://gateway.example/openai/v1/responses");
+		assert_eq!(endpoint.url("/v1/chat/completions"), "https://gateway.example/v1/chat/completions");
+	}
+
+	#[test]
 	fn test_provider_endpoint_creation() {
 		let endpoint = ProviderEndpoint {
 			kind: ProviderKind::OpenAICompat,
@@ -33,6 +51,7 @@ mod provider_types {
 			timeout: Some(30000),
 			reported_cost: None,
 			protocols: Vec::new(),
+			paths: Default::default(),
 		};
 
 		assert_eq!(endpoint.kind, ProviderKind::OpenAICompat);
@@ -54,6 +73,7 @@ mod provider_types {
 			timeout: Some(60000),
 			reported_cost: None,
 			protocols: Vec::new(),
+			paths: Default::default(),
 		};
 
 		assert_eq!(endpoint.extra_headers.len(), 1);
@@ -72,6 +92,7 @@ mod provider_types {
 				timeout: None,
 				reported_cost: None,
 				protocols: Vec::new(),
+				paths: Default::default(),
 			},
 			enabled: true,
 			catalog_provider_slug: None,
@@ -98,6 +119,7 @@ mod provider_secret_redaction {
 			timeout: None,
 			reported_cost: None,
 			protocols: Vec::new(),
+			paths: Default::default(),
 		};
 
 		let debug = format!("{endpoint:?}");

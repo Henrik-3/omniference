@@ -13,6 +13,7 @@ fn endpoint() -> ProviderEndpoint {
 		timeout: None,
 		reported_cost: None,
 		protocols: Vec::new(),
+		paths: Default::default(),
 	}
 }
 

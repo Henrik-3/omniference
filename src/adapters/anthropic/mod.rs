@@ -86,7 +86,7 @@ impl ChatAdapter for AnthropicAdapter {
 		}
 
 		let client = crate::adapters::common::http::shared_http_client().clone();
-		let url = format!("{}{}", ir.model.provider.endpoint.base_url, Protocol::Messages.path());
+		let url = ir.model.provider.endpoint.url(Protocol::Messages.path());
 
 		let mut request = client
 			.post(&url)
@@ -222,7 +222,7 @@ impl ChatAdapter for AnthropicAdapter {
 
 	async fn discover_models(&self, provider_name: &str, endpoint: &ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
 		let client = crate::adapters::common::http::shared_http_client().clone();
-		let url = format!("{}/v1/models", endpoint.base_url);
+		let url = endpoint.url("/v1/models");
 
 		let mut models = Vec::new();
 		let mut after_id: Option<String> = None;

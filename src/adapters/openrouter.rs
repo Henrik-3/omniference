@@ -1,6 +1,6 @@
 use crate::{
 	adapters::{AdapterError, ChatAdapter},
-	adapters::common::http::{provider_request, provider_url},
+	adapters::common::http::provider_request,
 	adapters::vendors::dialects::OpenRouterDialect,
 	adapters::common::image::{input_reference, response_from_openai},
 	stream::*,
@@ -53,7 +53,7 @@ impl ChatAdapter for OpenRouterAdapter {
 		let endpoint = &attributed(endpoint);
 		let client = crate::adapters::common::http::shared_http_client().clone();
 		// Use /api/v1/models/user to respect user settings
-		let url = format!("{}/v1/models/user", endpoint.base_url);
+		let url = endpoint.url("/v1/models/user");
 
 		let mut request = client.get(&url).query(&[("output_modalities", DISCOVERED_MODALITIES)]);
 
@@ -148,7 +148,7 @@ impl ChatAdapter for OpenRouterAdapter {
 			body["input_references"] = json!(request.input_images.iter().map(input_reference).collect::<Vec<_>>());
 		}
 		let response = provider_request(
-			crate::adapters::common::http::shared_http_client().post(provider_url(&endpoint_config.base_url, "v1/images")),
+			crate::adapters::common::http::shared_http_client().post(endpoint_config.url("v1/images")),
 			endpoint_config,
 		)?
 		.bearer_auth(api_key)
@@ -172,7 +172,7 @@ impl ChatAdapter for OpenRouterAdapter {
 	async fn discover_image_models(&self, provider_name: &str, endpoint_config: &ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
 		let endpoint_config = &attributed(endpoint_config);
 		let mut call = provider_request(
-			crate::adapters::common::http::shared_http_client().get(provider_url(&endpoint_config.base_url, "v1/images/models")),
+			crate::adapters::common::http::shared_http_client().get(endpoint_config.url("v1/images/models")),
 			endpoint_config,
 		)?;
 		if let Some(api_key) = &endpoint_config.api_key {

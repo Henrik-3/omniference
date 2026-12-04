@@ -427,6 +427,7 @@ fn provider_config(kind: ProviderKind, base_url: String, vendor: Option<String>)
 			timeout: Some(10_000),
 			reported_cost: None,
 			protocols,
+			paths: Default::default(),
 		},
 		catalog_provider_slug: vendor,
 		profile: None,

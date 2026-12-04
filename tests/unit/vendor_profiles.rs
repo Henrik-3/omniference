@@ -23,6 +23,7 @@ fn provider(base_url: &str, slug: Option<&str>, profile: Option<VendorProfile>) 
 			timeout: Some(5_000),
 			reported_cost: None,
 			protocols: Vec::new(),
+			paths: Default::default(),
 		},
 		catalog_provider_slug: slug.map(str::to_string),
 		profile,
