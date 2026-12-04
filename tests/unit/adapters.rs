@@ -3727,6 +3727,7 @@ mod decision_endpoints {
 	fn skins_reject_images_the_model_or_target_protocol_cannot_take() {
 		let mut text_only = model(ProviderKind::OpenAICompat, "http://unused".into(), "gpt-6-luna");
 		text_only.input_modalities = vec![Modality::Text];
+		text_only.provider.endpoint.protocols = vec![Protocol::Decisions];
 		let image_body = json!({
 			"model": "up/gpt-6-luna",
 			"input": [{"role": "user", "content": [{"type": "input_image", "image_url": "data:image/png;base64,AA=="}]}],
@@ -3767,15 +3768,18 @@ mod decision_endpoints {
 
 	#[test]
 	fn endpoints_send_the_request_protocol_they_serve_else_the_first_they_list() {
-		let mut openai = model(ProviderKind::OpenAI, "http://x".into(), "m").provider.endpoint;
+		let mut openai = model(ProviderKind::OpenAI, "http://x".into(), "m").provider;
 		assert_eq!(openai.decision_protocol(DecisionProtocol::SystemOne), Some(DecisionProtocol::OpenAI));
-		openai.protocols = vec![Protocol::SystemOne];
+		openai.catalog_provider_slug = Some("mistral".into());
+		assert_eq!(openai.decision_protocol(DecisionProtocol::OpenAI), None, "Mistral behind the OpenAI kind has no decisions");
+		openai.catalog_provider_slug = None;
+		openai.endpoint.protocols = vec![Protocol::SystemOne];
 		assert_eq!(openai.decision_protocol(DecisionProtocol::SystemOne), Some(DecisionProtocol::SystemOne));
 		assert_eq!(openai.decision_protocol(DecisionProtocol::OpenAI), Some(DecisionProtocol::OpenAI));
 
-		let mut compat = model(SYSTEM_ONE, "http://x".into(), "m").provider.endpoint;
+		let mut compat = model(SYSTEM_ONE, "http://x".into(), "m").provider;
 		assert_eq!(compat.decision_protocol(DecisionProtocol::OpenAI), Some(DecisionProtocol::SystemOne));
-		compat.protocols = vec![Protocol::Chat];
+		compat.endpoint.protocols = vec![Protocol::Chat];
 		assert_eq!(compat.decision_protocol(DecisionProtocol::OpenAI), None);
 	}
 
@@ -3806,5 +3810,45 @@ mod decision_endpoints {
 			assert_eq!(upstream.requests()[0].uri, "/v1/models");
 			assert_eq!(upstream.requests()[0].header("authorization"), Some("Bearer sk-test"));
 		}
+	}
+
+	#[tokio::test]
+	async fn openai_compat_discovery_fails_on_a_list_entry_without_an_id() {
+		for list in [json!({"data": [{"id": "a"}, {"id": null}]}), json!({"data": [{"name": "a"}]}), json!({"models": [{"name": 1}]})] {
+			let upstream = FakeUpstream::always(Reply::json(list.clone())).await;
+			let endpoint = model(SYSTEM_ONE, upstream.base_url(), "m").provider.endpoint;
+			let error = OpenAIAdapter.discover_models("Up", &endpoint).await.unwrap_err();
+			assert!(matches!(error, AdapterError::Http(_)), "{list}: {error:?}");
+		}
+	}
+
+	#[tokio::test]
+	async fn openai_compat_discovery_takes_ids_from_data_and_names_from_system_one_lists() {
+		for (list, expected) in [
+			(json!({"data": [{"id": "model-id", "name": "Display"}]}), "up/model-id"),
+			(json!({"models": [{"id": "uuid-1", "name": "jev-latest"}]}), "up/jev-latest"),
+		] {
+			let upstream = FakeUpstream::always(Reply::json(list)).await;
+			let endpoint = model(SYSTEM_ONE, upstream.base_url(), "m").provider.endpoint;
+			let models = OpenAIAdapter.discover_models("Up", &endpoint).await.unwrap();
+			assert_eq!(models[0].id, expected);
+		}
+	}
+
+	#[test]
+	fn image_decisions_sent_as_system_one_are_not_refused_for_a_text_only_model() {
+		let body = json!({
+			"model": "up/custom-jev",
+			"state": "photo",
+			"assets": {"photo": {"type": "image", "format": "png", "data_base64": "AA=="}},
+			"questions": {"open": {"type": "noul"}}
+		});
+		let mut text_only = model(SYSTEM_ONE, "http://unused".into(), "custom-jev");
+		text_only.input_modalities = vec![Modality::Text];
+		assert!(SystemOneSkin::external_to_ir(body.as_object().unwrap().clone(), text_only.clone()).is_ok());
+
+		text_only.provider.endpoint.protocols = vec![Protocol::Decisions];
+		let error = SystemOneSkin::external_to_ir(body.as_object().unwrap().clone(), text_only).unwrap_err();
+		assert!(matches!(&error, omniference::skins::DecisionSkinError::Invalid(message) if message.contains("does not accept images")), "{error:?}");
 	}
 }

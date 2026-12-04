@@ -68,18 +68,24 @@ impl ChatAdapter for OpenAIAdapter {
 
 		let list: serde_json::Value = resp.json().await.map_err(|e| AdapterError::Http(format!("Failed to parse models response: {}", e)))?;
 		// System One servers list `{name, ...}` entries, as a bare array or under `models`; those models answer System One
-		// decisions only.
-		let system_one = endpoint.protocols.contains(&crate::types::Protocol::SystemOne) && list.get("data").is_none();
-		let entries = list
-			.get("data")
-			.or_else(|| list.get("models"))
-			.unwrap_or(&list)
+		// decisions only. An OpenAI `data` list keeps its `id`s.
+		let (entries, key, fallback) = match list.get("data") {
+			Some(data) => (data, "id", "id"),
+			None => (list.get("models").unwrap_or(&list), "name", "id"),
+		};
+		let system_one = key == "name" && endpoint.protocols.contains(&crate::types::Protocol::SystemOne);
+		let entries = entries
 			.as_array()
 			.ok_or_else(|| AdapterError::Http("models response did not contain a model list".into()))?;
-
-		let discovered_models: Vec<DiscoveredModel> = entries
+		// One unreadable entry fails discovery, so the provider keeps the models it had.
+		let ids = entries
 			.iter()
-			.filter_map(|entry| entry.get("id").or_else(|| entry.get("name")).and_then(serde_json::Value::as_str))
+			.map(|entry| entry.get(key).or_else(|| entry.get(fallback)).and_then(serde_json::Value::as_str))
+			.collect::<Option<Vec<_>>>()
+			.ok_or_else(|| AdapterError::Http(format!("models response has an entry without a string `{key}`")))?;
+
+		let discovered_models: Vec<DiscoveredModel> = ids
+			.into_iter()
 			.map(|model| DiscoveredModel {
 				id: format!("{}/{}", provider_name.to_lowercase(), model),
 				name: model.to_string(),

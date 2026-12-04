@@ -56,10 +56,10 @@ pub trait ChatAdapter: Send + Sync {
 		Err(AdapterError::invalid("text to speech is not supported by this provider"))
 	}
 
-	/// Sent in the decision protocol the endpoint serves ([`crate::types::ProviderEndpoint::decision_protocol`]),
+	/// Sent in the decision protocol the endpoint serves ([`crate::types::ProviderConfig::decision_protocol`]),
 	/// whatever the provider kind.
 	async fn execute_decision(&self, request: crate::types::DecisionRequestIR) -> Result<crate::types::DecisionResponse, AdapterError> {
-		match request.model.provider.endpoint.decision_protocol(request.protocol) {
+		match request.model.provider.decision_protocol(request.protocol) {
 			Some(crate::types::DecisionProtocol::OpenAI) => openai::endpoints::decision(request).await,
 			Some(crate::types::DecisionProtocol::SystemOne) => system_one::decision(request).await,
 			None => Err(AdapterError::invalid("decisions are not supported by this provider")),

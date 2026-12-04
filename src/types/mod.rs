@@ -34,7 +34,8 @@ impl ProviderKind {
 		}
 	}
 
-	/// The decision protocol the kind serves without listing it: OpenAI's `decisions`.
+	/// The decision protocol the kind serves without listing it: OpenAI's `decisions` (see
+	/// [`ProviderConfig::decision_protocol`] for vendors behind the OpenAI kind).
 	#[must_use]
 	pub fn decision_protocol(&self) -> Option<Protocol> {
 		(*self == Self::OpenAI).then_some(Protocol::Decisions)
@@ -81,16 +82,6 @@ impl ProviderEndpoint {
 		crate::router::ChatRoute::plan(self, protocol).native
 	}
 
-	/// The protocol a decision request goes out in: its own when the endpoint serves it, else the first one the
-	/// endpoint serves. OpenAI serves `decisions` itself; every other endpoint lists the decision protocols it serves.
-	#[must_use]
-	pub fn decision_protocol(&self, requested: DecisionProtocol) -> Option<DecisionProtocol> {
-		let serves = |protocol: &DecisionProtocol| {
-			let wire = protocol.wire();
-			self.protocols.contains(&wire) || self.kind.decision_protocol() == Some(wire)
-		};
-		Some(requested).filter(serves).or_else(|| [DecisionProtocol::OpenAI, DecisionProtocol::SystemOne].into_iter().find(serves))
-	}
 }
 
 impl std::fmt::Debug for ProviderEndpoint {
@@ -132,6 +123,19 @@ impl ProviderConfig {
 		self.catalog_provider_slug
 			.as_deref()
 			.or_else(|| self.resolved_profile.as_ref().and_then(|profile| profile.slug.as_deref()))
+	}
+
+	/// The protocol a decision request goes out in: its own when the provider serves it, else the first one it
+	/// serves. The OpenAI kind serves `decisions` itself unless another vendor (Mistral, Cortecs) is behind it;
+	/// every other provider lists the decision protocols it serves.
+	#[must_use]
+	pub fn decision_protocol(&self, requested: DecisionProtocol) -> Option<DecisionProtocol> {
+		let own = self.endpoint.kind.decision_protocol().filter(|_| self.vendor_slug().is_none_or(|vendor| vendor == "openai"));
+		let serves = |protocol: &DecisionProtocol| {
+			let wire = protocol.wire();
+			self.endpoint.protocols.contains(&wire) || own == Some(wire)
+		};
+		Some(requested).filter(serves).or_else(|| [DecisionProtocol::OpenAI, DecisionProtocol::SystemOne].into_iter().find(serves))
 	}
 }
 
