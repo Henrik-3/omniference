@@ -673,7 +673,7 @@ async fn send_live_request(harness: &mut LiveHarness, inbound: &str, request_bod
 		.body(Body::from(request_body.to_string()))
 		.expect("request");
 	let exchange = async {
-		let response = app.oneshot(request).await.map_err(|error| error.to_string())?;
+		let Ok(response) = app.oneshot(request).await;
 		let status = response.status().as_u16();
 		let retry_after = response.headers().get("retry-after").and_then(|value| value.to_str().ok()).map(str::to_string);
 		let content_type = response
