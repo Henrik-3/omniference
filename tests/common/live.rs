@@ -188,6 +188,7 @@ pub fn provider_config(target: &LiveTarget, proxy_url: String, api_key: String) 
 			timeout: Some(REQUEST_TIMEOUT_MS),
 			reported_cost: None,
 			protocols: Vec::new(),
+			paths: Default::default(),
 		},
 		catalog_provider_slug: target.vendor.clone(),
 		profile: None,

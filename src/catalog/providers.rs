@@ -53,7 +53,8 @@ impl RequestRules {
 	}
 }
 
-/// The chat protocols: one per adapter body shape, each with its own profile request rules.
+/// The wire protocols an endpoint can serve: the chat protocols, one per adapter body shape, each with its own
+/// profile request rules, and the decision protocols.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Protocol {
@@ -63,10 +64,17 @@ pub enum Protocol {
 	Responses,
 	/// Anthropic Messages (`/v1/messages`).
 	Messages,
+	/// OpenAI decisions (`/v1/decisions`).
+	Decisions,
+	/// TypeSafe System One (`/v1/systemone`).
+	#[serde(rename = "systemone")]
+	SystemOne,
 }
 
 impl Protocol {
-	pub const ALL: [Self; 3] = [Self::Chat, Self::Responses, Self::Messages];
+	pub const CHAT: [Self; 3] = [Self::Chat, Self::Responses, Self::Messages];
+	/// In the order an endpoint that does not serve a request's own decision protocol picks one.
+	pub const DECISIONS: [Self; 2] = [Self::Decisions, Self::SystemOne];
 
 	/// The path the protocol's adapter appends to a provider's base URL.
 	#[must_use]
@@ -75,16 +83,20 @@ impl Protocol {
 			Self::Chat => "/v1/chat/completions",
 			Self::Responses => "/v1/responses",
 			Self::Messages => "/v1/messages",
+			Self::Decisions => "/v1/decisions",
+			Self::SystemOne => "/v1/systemone",
 		}
 	}
 
-	/// The provider kind whose built-in adapter speaks the protocol.
+	/// The provider kind whose built-in adapter speaks the chat protocol; `None` for the decision protocols, which
+	/// every adapter sends ([`crate::adapters::ChatAdapter::execute_decision`]).
 	#[must_use]
-	pub fn adapter_kind(self) -> crate::types::ProviderKind {
+	pub fn adapter_kind(self) -> Option<crate::types::ProviderKind> {
 		match self {
-			Self::Chat => crate::types::ProviderKind::OpenAICompat,
-			Self::Responses => crate::types::ProviderKind::OpenAI,
-			Self::Messages => crate::types::ProviderKind::Anthropic,
+			Self::Chat => Some(crate::types::ProviderKind::OpenAICompat),
+			Self::Responses => Some(crate::types::ProviderKind::OpenAI),
+			Self::Messages => Some(crate::types::ProviderKind::Anthropic),
+			Self::Decisions | Self::SystemOne => None,
 		}
 	}
 }
@@ -103,14 +115,6 @@ pub struct ProtocolRules {
 }
 
 impl ProtocolRules {
-	pub fn get(&self, protocol: Protocol) -> &RequestRules {
-		match protocol {
-			Protocol::Chat => &self.chat,
-			Protocol::Responses => &self.responses,
-			Protocol::Messages => &self.messages,
-		}
-	}
-
 	fn is_empty(&self) -> bool {
 		*self == ProtocolRules::default()
 	}
@@ -225,12 +229,13 @@ impl ResolvedProfile {
 		self.dialect.is_some_and(|dialect| dialect.routing.contains(&protocol))
 	}
 
-	/// The request rules of one protocol; an adapter applies only its own.
+	/// The request rules of one protocol; an adapter applies only its own. Decision bodies have none.
 	pub fn rules_for(&self, protocol: Protocol) -> &CompiledRules {
 		match protocol {
 			Protocol::Chat => &self.chat_rules,
 			Protocol::Responses => &self.responses_rules,
 			Protocol::Messages => &self.messages_rules,
+			Protocol::Decisions | Protocol::SystemOne => &crate::adapters::request_rules::NO_RULES,
 		}
 	}
 
@@ -342,8 +347,9 @@ pub fn resolve_with(config: &ProviderConfig, builtin: &[VendorProfile], runtime:
 		Some(name) => Some(dialects::lookup(name).ok_or_else(|| format!("unknown dialect `{name}`"))?),
 		None => None,
 	};
-	let compile = |protocol| CompiledRules::compile(profile.request.get(protocol));
-	let (chat_rules, responses_rules, messages_rules) = (compile(Protocol::Chat)?, compile(Protocol::Responses)?, compile(Protocol::Messages)?);
+	let request = &profile.request;
+	let (chat_rules, responses_rules, messages_rules) =
+		(CompiledRules::compile(&request.chat)?, CompiledRules::compile(&request.responses)?, CompiledRules::compile(&request.messages)?);
 
 	tracing::info!(
 		provider = %config.name,

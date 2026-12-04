@@ -50,6 +50,7 @@ fn ir(base_url: &str, messages: Vec<Message>) -> ChatRequestIR {
 					timeout: Some(5_000),
 					reported_cost: None,
 					protocols: Vec::new(),
+					paths: Default::default(),
 				},
 				catalog_provider_slug: None,
 				profile: None,
@@ -342,6 +343,7 @@ mod discovery {
 			timeout: Some(5_000),
 			reported_cost: None,
 			protocols: Vec::new(),
+			paths: Default::default(),
 		}
 	}
 

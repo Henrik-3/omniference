@@ -135,6 +135,17 @@ pub enum DecisionProtocol {
 	SystemOne,
 }
 
+impl DecisionProtocol {
+	/// The endpoint protocol that serves it.
+	#[must_use]
+	pub fn wire(self) -> crate::types::Protocol {
+		match self {
+			Self::OpenAI => crate::types::Protocol::Decisions,
+			Self::SystemOne => crate::types::Protocol::SystemOne,
+		}
+	}
+}
+
 /// A piece of decision input or question instructions.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]

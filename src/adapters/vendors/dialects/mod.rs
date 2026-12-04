@@ -98,7 +98,7 @@ static DIALECTS: &[(&str, Dialect)] = &[
 			chat: Some(&CortecsDialect),
 			responses: Some(&CortecsDialect),
 			messages: Some(&CortecsDialect),
-			routing: &Protocol::ALL,
+			routing: &Protocol::CHAT,
 		},
 	),
 	(
@@ -116,7 +116,7 @@ static DIALECTS: &[(&str, Dialect)] = &[
 			chat: Some(&OpenRouterDialect),
 			responses: Some(&OpenRouterDialect),
 			messages: Some(&OpenRouterDialect),
-			routing: &Protocol::ALL,
+			routing: &Protocol::CHAT,
 		},
 	),
 ];

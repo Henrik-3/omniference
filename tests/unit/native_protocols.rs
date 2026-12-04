@@ -27,6 +27,7 @@ fn endpoint(kind: ProviderKind, base_url: &str, protocols: Vec<Protocol>) -> Pro
 		timeout: Some(5_000),
 		reported_cost: None,
 		protocols,
+		paths: Default::default(),
 	}
 }
 
@@ -138,14 +139,13 @@ fn routes_follow_the_listed_protocols() {
 
 	let gemini = ChatRoute::plan(&endpoint(ProviderKind::Google, "http://x", Vec::new()), Protocol::Chat);
 	assert_eq!((gemini.outbound, gemini.native), (None, false));
-	assert!(ChatRoute::all(&endpoint(ProviderKind::SystemOne, "http://x", Vec::new())).is_empty());
 }
 
 #[test]
 fn protocols_round_trip_in_snake_case_and_default_to_none() {
-	let endpoint: ProviderEndpoint = serde_json::from_value(json!({"kind": "OpenRouter", "base_url": "http://x", "timeout": null, "protocols": ["chat", "messages"]})).expect("parses");
-	assert_eq!(endpoint.protocols, [Protocol::Chat, Protocol::Messages]);
-	assert_eq!(serde_json::to_value(&endpoint).expect("serializes")["protocols"], json!(["chat", "messages"]));
+	let endpoint: ProviderEndpoint = serde_json::from_value(json!({"kind": "OpenRouter", "base_url": "http://x", "timeout": null, "protocols": ["chat", "messages", "decisions", "systemone"]})).expect("parses");
+	assert_eq!(endpoint.protocols, [Protocol::Chat, Protocol::Messages, Protocol::Decisions, Protocol::SystemOne]);
+	assert_eq!(serde_json::to_value(&endpoint).expect("serializes")["protocols"], json!(["chat", "messages", "decisions", "systemone"]));
 	let endpoint: ProviderEndpoint = serde_json::from_value(json!({"kind": "OpenAI", "base_url": "http://x", "timeout": null})).expect("parses");
 	assert!(endpoint.protocols.is_empty());
 }

@@ -81,6 +81,7 @@ async fn main() -> anyhow::Result<()> {
 					timeout: Some(30000),
 					reported_cost: None,
 					protocols: Vec::new(),
+					paths: Default::default(),
 				},
 				enabled: true,
 				catalog_provider_slug: None,

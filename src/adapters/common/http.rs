@@ -119,10 +119,6 @@ pub(crate) fn vendor_and_endpoint_headers(mut request: reqwest::RequestBuilder, 
 	request
 }
 
-pub(crate) fn provider_url(base: &str, suffix: &str) -> String {
-	format!("{}/{}", base.trim_end_matches('/'), suffix.trim_start_matches('/'))
-}
-
 pub fn shared_http_client() -> &'static reqwest::Client {
 	static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 	CLIENT.get_or_init(|| {

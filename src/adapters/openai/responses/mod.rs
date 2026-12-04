@@ -39,7 +39,7 @@ impl ChatAdapter for OpenAIResponsesAdapter {
 
 	async fn discover_models(&self, provider_name: &str, endpoint: &ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
 		let client = crate::adapters::common::http::shared_http_client().clone();
-		let url = format!("{}/v1/models", endpoint.base_url);
+		let url = endpoint.url("/v1/models");
 
 		let mut request = client.get(&url);
 
@@ -94,10 +94,6 @@ impl ChatAdapter for OpenAIResponsesAdapter {
 
 	async fn execute_transcription(&self, request: TranscriptionRequestIR) -> Result<ByteStreamResponse, AdapterError> {
 		crate::adapters::openai::endpoints::transcription(request).await
-	}
-
-	async fn execute_decision(&self, request: DecisionRequestIR) -> Result<DecisionResponse, AdapterError> {
-		crate::adapters::openai::endpoints::decision(request).await
 	}
 
 	async fn execute_speech(&self, request: SpeechRequestIR) -> Result<ByteStreamResponse, AdapterError> {
@@ -180,7 +176,7 @@ impl OpenAIResponsesAdapter {
 		}
 
 		let client = crate::adapters::common::http::shared_http_client().clone();
-		let url = format!("{}{}", ir.model.provider.endpoint.base_url, Protocol::Responses.path());
+		let url = ir.model.provider.endpoint.url(Protocol::Responses.path());
 
 		let mut request = client.post(&url).json(&payload);
 

@@ -71,6 +71,7 @@ fn provider(kind: ProviderKind, base_url: String) -> ProviderConfig {
 			timeout: Some(5_000),
 			reported_cost: None,
 			protocols: Vec::new(),
+			paths: Default::default(),
 		},
 		enabled: true,
 		catalog_provider_slug: None,

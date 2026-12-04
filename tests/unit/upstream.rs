@@ -17,6 +17,7 @@ fn endpoint(base_url: String) -> ProviderEndpoint {
 		timeout: None,
 		reported_cost: None,
 		protocols: Vec::new(),
+		paths: Default::default(),
 	}
 }
 

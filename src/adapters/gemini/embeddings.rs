@@ -4,7 +4,7 @@
 use super::GeminiAdapter;
 use crate::adapters::{
 	AdapterError, ChatAdapter,
-	common::http::{provider_request, provider_url, send_with_timeout, shared_http_client},
+	common::http::{provider_request, send_with_timeout, shared_http_client},
 };
 use crate::catalog::UsageBreakdown;
 use crate::types::{Embedding, EmbeddingInput, EmbeddingRequestIR, EmbeddingResponse, EmbeddingVector};
@@ -57,7 +57,7 @@ pub(super) async fn embeddings(adapter: &GeminiAdapter, request: EmbeddingReques
 		.collect();
 
 	let endpoint = &request.model.provider.endpoint;
-	let url = provider_url(&endpoint.base_url, &format!("v1/{model_path}:batchEmbedContents"));
+	let url = endpoint.url(&format!("v1/{model_path}:batchEmbedContents"));
 	let mut call = provider_request(shared_http_client().post(url), endpoint)?.json(&json!({ "requests": requests }));
 	if let Some(api_key) = &endpoint.api_key {
 		call = call.header("x-goog-api-key", api_key);

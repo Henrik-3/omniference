@@ -42,17 +42,13 @@ impl ChatAdapter for OpenAIAdapter {
 		crate::adapters::openai::endpoints::transcription(request).await
 	}
 
-	async fn execute_decision(&self, request: DecisionRequestIR) -> Result<DecisionResponse, AdapterError> {
-		crate::adapters::openai::endpoints::decision(request).await
-	}
-
 	async fn execute_speech(&self, request: SpeechRequestIR) -> Result<ByteStreamResponse, AdapterError> {
 		crate::adapters::openai::endpoints::speech(request).await
 	}
 
 	async fn discover_models(&self, provider_name: &str, endpoint: &ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
 		let client = crate::adapters::common::http::shared_http_client().clone();
-		let url = format!("{}/v1/models", endpoint.base_url);
+		let url = endpoint.url("/v1/models");
 
 		let mut request = client.get(&url);
 
@@ -70,19 +66,34 @@ impl ChatAdapter for OpenAIAdapter {
 			return Err(crate::adapters::common::upstream::http_error(resp, endpoint, provider_name).await);
 		}
 
-		let models_response: OpenAIModelsResponse = resp.json().await.map_err(|e| AdapterError::Http(format!("Failed to parse models response: {}", e)))?;
+		let list: serde_json::Value = resp.json().await.map_err(|e| AdapterError::Http(format!("Failed to parse models response: {}", e)))?;
+		// System One servers list `{name, ...}` entries, as a bare array or under `models`; those models answer System One
+		// decisions only. An OpenAI `data` list keeps its `id`s.
+		let (entries, key, fallback) = match list.get("data") {
+			Some(data) => (data, "id", "id"),
+			None => (list.get("models").unwrap_or(&list), "name", "id"),
+		};
+		let system_one = key == "name" && endpoint.protocols.contains(&crate::types::Protocol::SystemOne);
+		let entries = entries
+			.as_array()
+			.ok_or_else(|| AdapterError::Http("models response did not contain a model list".into()))?;
+		// One unreadable entry fails discovery, so the provider keeps the models it had.
+		let ids = entries
+			.iter()
+			.map(|entry| entry.get(key).and_then(serde_json::Value::as_str).or_else(|| entry.get(fallback).and_then(serde_json::Value::as_str)))
+			.collect::<Option<Vec<_>>>()
+			.ok_or_else(|| AdapterError::Http(format!("models response has an entry without a string `{key}`")))?;
 
-		let discovered_models: Vec<DiscoveredModel> = models_response
-			.data
+		let discovered_models: Vec<DiscoveredModel> = ids
 			.into_iter()
 			.map(|model| DiscoveredModel {
-				id: format!("{}/{}", provider_name.to_lowercase(), model.id),
-				name: model.id,
+				id: format!("{}/{}", provider_name.to_lowercase(), model),
+				name: model.to_string(),
 				provider_name: provider_name.to_string(),
 				provider_kind: ProviderKind::OpenAICompat,
-				input_modalities: vec![Modality::Text],
+				input_modalities: if system_one { vec![Modality::Text, Modality::Image] } else { vec![Modality::Text] },
 				output_modalities: vec![Modality::Text],
-				capabilities: Vec::new(),
+				capabilities: if system_one { vec![ModelCapabilities::SystemOne] } else { Vec::new() },
 				context_length: None,
 				max_tokens: None,
 				pricing: None,
@@ -108,7 +119,7 @@ impl ChatAdapter for OpenAIAdapter {
 		}
 
 		let client = crate::adapters::common::http::shared_http_client().clone();
-		let url = format!("{}{}", ir.model.provider.endpoint.base_url, Protocol::Chat.path());
+		let url = ir.model.provider.endpoint.url(Protocol::Chat.path());
 
 		let mut request = client.post(&url).json(&payload);
 

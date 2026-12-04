@@ -88,6 +88,8 @@ pub struct CompiledRules {
 	default: Vec<(FieldPath, Value)>,
 }
 
+pub(crate) static NO_RULES: CompiledRules = CompiledRules { reject: Vec::new(), rename: Vec::new(), drop: Vec::new(), default: Vec::new() };
+
 impl CompiledRules {
 	pub fn compile(rules: &RequestRules) -> Result<Self, String> {
 		let paths = |list: &Option<Vec<String>>| list.iter().flatten().map(|path| FieldPath::parse(path)).collect::<Result<Vec<_>, _>>();

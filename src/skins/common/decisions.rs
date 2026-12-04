@@ -2,7 +2,7 @@
 
 use super::context::{Metadata, SkinContext, request_metadata};
 use crate::skins::openai::errors::invalid_body;
-use crate::types::{DecisionInput, DecisionPart, DecisionQuestion, DecisionRequestIR, DecisionResponse, Modality, ModelOperation, ModelRef};
+use crate::types::{DecisionInput, DecisionProtocol, DecisionPart, DecisionQuestion, DecisionRequestIR, DecisionResponse, Modality, ModelOperation, ModelRef};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value};
 
@@ -43,8 +43,12 @@ pub(crate) async fn handle(
 	}
 }
 
-/// Refuses images for a model that does not take them.
+/// Refuses images for a model that does not take them. System One always carries images as assets, so a request
+/// sent as System One is left to the server.
 pub(crate) fn check_images(request: &DecisionRequestIR) -> Result<(), DecisionSkinError> {
+	if request.model.provider.decision_protocol(request.protocol) == Some(DecisionProtocol::SystemOne) {
+		return Ok(());
+	}
 	let image = |parts: &[DecisionPart]| parts.iter().any(|part| matches!(part, DecisionPart::Image { .. }));
 	let has_images = match &request.input {
 		DecisionInput::Content(parts) => image(parts),

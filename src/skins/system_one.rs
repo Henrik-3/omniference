@@ -1,11 +1,11 @@
-//! `POST /v1/systemone`: the client side of the System One decision protocol ([`crate::adapters::SystemOneAdapter`]).
+//! `POST /v1/systemone`: the client side of the System One decision protocol ([`crate::adapters::system_one`]).
 
 use crate::adapters::system_one::option_key;
 use crate::skins::common::context::{Metadata, SkinContext};
 use crate::skins::common::decisions::{DecisionSkinError, check_images, handle};
 use crate::types::{
 	DecisionAnswerKind, DecisionInput, DecisionLevel, DecisionOption, DecisionPart, DecisionProtocol, DecisionQuestion, DecisionQuestionKind, DecisionRequestIR,
-	DecisionResponse, ModelRef, ProviderKind,
+	DecisionResponse, ModelRef,
 };
 use axum::extract::State;
 use axum::response::Response;
@@ -145,7 +145,7 @@ impl SystemOneSkin {
 			metadata: BTreeMap::new(),
 			model,
 		};
-		if request.model.provider.endpoint.kind != ProviderKind::SystemOne && nests_references(&request, &images) {
+		if request.model.provider.decision_protocol(DecisionProtocol::SystemOne) != Some(DecisionProtocol::SystemOne) && nests_references(&request, &images) {
 			return Err(DecisionSkinError::Invalid(
 				"Assets used inside longer strings, objects or criteria can only be sent to System One providers.".into(),
 			));

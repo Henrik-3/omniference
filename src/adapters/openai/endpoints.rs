@@ -1,4 +1,4 @@
-use crate::adapters::{AdapterError, common::http::{endpoint_timeout, next_chunk, provider_headers, provider_request, provider_url, send_with_timeout, shared_http_client}};
+use crate::adapters::{AdapterError, common::http::{endpoint_timeout, next_chunk, provider_headers, provider_request, send_with_timeout, shared_http_client}};
 use crate::catalog::UsageBreakdown;
 use crate::types::{
 	ByteStreamEvent, ByteStreamResponse, DecisionAnswer, DecisionAnswerKind, DecisionInput, DecisionPart, DecisionProbability, DecisionProtocol, DecisionQuestion,
@@ -412,7 +412,7 @@ async fn open(
 	streaming: bool,
 ) -> Result<(reqwest::Response, Option<f64>), AdapterError> {
 	let endpoint = &model.provider.endpoint;
-	let builder = shared_http_client().post(provider_url(&endpoint.base_url, path));
+	let builder = shared_http_client().post(endpoint.url(path));
 	let mut call = if streaming {
 		provider_headers(builder, endpoint)?
 	} else {

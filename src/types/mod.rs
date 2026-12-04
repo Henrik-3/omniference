@@ -16,8 +16,6 @@ pub enum ProviderKind {
 	OpenRouter,
 	Anthropic,
 	Google,
-	/// TypeSafe-style System One servers (`POST /v1/systemone`).
-	SystemOne,
 	Custom(String),
 }
 
@@ -25,15 +23,22 @@ pub use crate::catalog::providers::Protocol;
 
 impl ProviderKind {
 	/// The chat protocol the kind's own adapter speaks; `None` for kinds with a protocol of their own (Gemini,
-	/// System One, custom adapters).
+	/// custom adapters).
 	#[must_use]
 	pub fn chat_protocol(&self) -> Option<Protocol> {
 		match self {
 			Self::OpenAI | Self::OpenRouter => Some(Protocol::Responses),
 			Self::OpenAICompat => Some(Protocol::Chat),
 			Self::Anthropic => Some(Protocol::Messages),
-			Self::Google | Self::SystemOne | Self::Custom(_) => None,
+			Self::Google | Self::Custom(_) => None,
 		}
+	}
+
+	/// The decision protocol the kind serves without listing it: OpenAI's `decisions` (see
+	/// [`ProviderConfig::decision_protocol`] for vendors behind the OpenAI kind).
+	#[must_use]
+	pub fn decision_protocol(&self) -> Option<Protocol> {
+		(*self == Self::OpenAI).then_some(Protocol::Decisions)
 	}
 }
 
@@ -55,14 +60,28 @@ pub struct ProviderEndpoint {
 	/// adapter with the client's body unchanged instead of being converted; see [`crate::router::ChatRoute`].
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub protocols: Vec<Protocol>,
+	/// Paths the endpoint serves a route under when it is not the usual one, keyed by the usual path:
+	/// `{"/v1/responses": "/openai/v1/responses"}`. See [`Self::url`].
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	pub paths: BTreeMap<String, String>,
 }
 
 impl ProviderEndpoint {
+	/// The URL of an upstream route: `path` (such as `/v1/responses`) after the base URL, or the path
+	/// [`Self::paths`] gives in its place.
+	#[must_use]
+	pub fn url(&self, path: &str) -> String {
+		let path = path.trim_start_matches('/');
+		let path = self.paths.get(&format!("/{path}")).map_or(path, |custom| custom.trim_start_matches('/'));
+		format!("{}/{}", self.base_url.trim_end_matches('/'), path)
+	}
+
 	/// Whether the endpoint takes requests of `protocol` unchanged.
 	#[must_use]
 	pub fn speaks(&self, protocol: Protocol) -> bool {
 		crate::router::ChatRoute::plan(self, protocol).native
 	}
+
 }
 
 impl std::fmt::Debug for ProviderEndpoint {
@@ -76,6 +95,7 @@ impl std::fmt::Debug for ProviderEndpoint {
 			.field("timeout", &self.timeout)
 			.field("reported_cost", &self.reported_cost)
 			.field("protocols", &self.protocols)
+			.field("paths", &self.paths)
 			.finish()
 	}
 }
@@ -103,6 +123,19 @@ impl ProviderConfig {
 		self.catalog_provider_slug
 			.as_deref()
 			.or_else(|| self.resolved_profile.as_ref().and_then(|profile| profile.slug.as_deref()))
+	}
+
+	/// The protocol a decision request goes out in: its own when the provider serves it, else the first one it
+	/// serves. The OpenAI kind serves `decisions` itself unless another vendor (Mistral, Cortecs) is behind it;
+	/// every other provider lists the decision protocols it serves.
+	#[must_use]
+	pub fn decision_protocol(&self, requested: DecisionProtocol) -> Option<DecisionProtocol> {
+		let own = self.endpoint.kind.decision_protocol().filter(|_| self.vendor_slug().is_none_or(|vendor| vendor == "openai"));
+		let serves = |protocol: &DecisionProtocol| {
+			let wire = protocol.wire();
+			self.endpoint.protocols.contains(&wire) || own == Some(wire)
+		};
+		Some(requested).filter(serves).or_else(|| [DecisionProtocol::OpenAI, DecisionProtocol::SystemOne].into_iter().find(serves))
 	}
 }
 
@@ -985,6 +1018,7 @@ impl Default for ChatRequestIR {
 						timeout: None,
 						reported_cost: None,
 						protocols: Vec::new(),
+						paths: Default::default(),
 					},
 					catalog_provider_slug: None,
 					profile: None,

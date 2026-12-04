@@ -26,12 +26,11 @@ impl ChatAdapter for GeminiAdapter {
 
 	async fn discover_models(&self, provider_name: &str, endpoint: &ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
 		let client = crate::adapters::common::http::shared_http_client().clone();
-		let base_url = endpoint.base_url.trim_end_matches('/');
 		let mut page_token: Option<String> = None;
 		let mut models = Vec::new();
 
 		loop {
-			let url = format!("{base_url}/v1/models");
+			let url = endpoint.url("/v1/models");
 			let mut request = client.get(url);
 			if let Some(token) = &page_token {
 				request = request.query(&[("pageToken", token)]);
@@ -120,7 +119,7 @@ impl ChatAdapter for GeminiAdapter {
 		};
 
 		let client = crate::adapters::common::http::shared_http_client().clone();
-		let mut call = client.post(format!("{}/v1/interactions", endpoint.base_url.trim_end_matches('/'))).json(&payload);
+		let mut call = client.post(endpoint.url("/v1/interactions")).json(&payload);
 		call = Self::configure_request(call, endpoint);
 		let response = crate::adapters::common::http::send_with_timeout(call, crate::adapters::common::http::endpoint_timeout(endpoint), false).await?;
 		if !response.status().is_success() {
@@ -163,7 +162,7 @@ impl ChatAdapter for GeminiAdapter {
 		let payload = crate::adapters::common::extra_body::merge_extra_body(&self.build_interaction_request(&ir)?, &ir.extra_body)?;
 		let endpoint = &ir.model.provider.endpoint;
 		let client = crate::adapters::common::http::shared_http_client().clone();
-		let mut request = client.post(format!("{}/v1/interactions", endpoint.base_url.trim_end_matches('/'))).json(&payload);
+		let mut request = client.post(endpoint.url("/v1/interactions")).json(&payload);
 		request = Self::configure_request(request, endpoint);
 		let timeout = crate::adapters::common::http::endpoint_timeout(endpoint);
 		let response = crate::adapters::common::http::send_with_timeout(request, timeout, ir.stream).await?;
