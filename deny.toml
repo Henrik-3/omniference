@@ -1,0 +1,12 @@
+[advisories]
+# Gate on vulnerabilities only: an unmaintained crate has no upgrade to make the job green.
+unmaintained = "none"
+ignore = [
+    { id = "RUSTSEC-2026-0049", reason = "rustls 0.22 / rustls-webpki 0.102 only come in through serenity 0.12.5 (latest) behind the optional discord feature" },
+    { id = "RUSTSEC-2026-0098", reason = "rustls 0.22 / rustls-webpki 0.102 only come in through serenity 0.12.5 (latest) behind the optional discord feature" },
+    { id = "RUSTSEC-2026-0099", reason = "rustls 0.22 / rustls-webpki 0.102 only come in through serenity 0.12.5 (latest) behind the optional discord feature" },
+    { id = "RUSTSEC-2026-0104", reason = "rustls 0.22 / rustls-webpki 0.102 only come in through serenity 0.12.5 (latest) behind the optional discord feature" },
+    { id = "RUSTSEC-2026-0346", reason = "rustls 0.22 / rustls-webpki 0.102 only come in through serenity 0.12.5 (latest) behind the optional discord feature" },
+    { id = "RUSTSEC-2026-0349", reason = "rustls 0.22 / rustls-webpki 0.102 only come in through serenity 0.12.5 (latest) behind the optional discord feature" },
+    { id = "RUSTSEC-2026-0382", reason = "rustls 0.22 / rustls-webpki 0.102 only come in through serenity 0.12.5 (latest) behind the optional discord feature" },
+]

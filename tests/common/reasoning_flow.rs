@@ -141,7 +141,7 @@ async fn post(harness: &mut LiveHarness, route: &str, body: &Value, turn: u8) ->
 		.body(Body::from(body.to_string()))
 		.expect("request");
 	let exchange = async {
-		let response = app.oneshot(request).await.map_err(|error| error.to_string())?;
+		let Ok(response) = app.oneshot(request).await;
 		let status = response.status().as_u16();
 		let bytes = to_bytes(response.into_body(), usize::MAX).await.map_err(|error| error.to_string())?;
 		Ok::<_, String>(Reply { status, body: bytes.to_vec() })
