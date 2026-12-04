@@ -80,7 +80,7 @@ impl ChatAdapter for OpenAIAdapter {
 		// One unreadable entry fails discovery, so the provider keeps the models it had.
 		let ids = entries
 			.iter()
-			.map(|entry| entry.get(key).or_else(|| entry.get(fallback)).and_then(serde_json::Value::as_str))
+			.map(|entry| entry.get(key).and_then(serde_json::Value::as_str).or_else(|| entry.get(fallback).and_then(serde_json::Value::as_str)))
 			.collect::<Option<Vec<_>>>()
 			.ok_or_else(|| AdapterError::Http(format!("models response has an entry without a string `{key}`")))?;
 

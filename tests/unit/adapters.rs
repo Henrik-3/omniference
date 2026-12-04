@@ -3827,6 +3827,7 @@ mod decision_endpoints {
 		for (list, expected) in [
 			(json!({"data": [{"id": "model-id", "name": "Display"}]}), "up/model-id"),
 			(json!({"models": [{"id": "uuid-1", "name": "jev-latest"}]}), "up/jev-latest"),
+			(json!({"models": [{"id": "jev-latest", "name": null}]}), "up/jev-latest"),
 		] {
 			let upstream = FakeUpstream::always(Reply::json(list)).await;
 			let endpoint = model(SYSTEM_ONE, upstream.base_url(), "m").provider.endpoint;
