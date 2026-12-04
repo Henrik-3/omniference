@@ -85,6 +85,7 @@ impl OpenAIChatSkin {
 
 			axum::response::Sse::new(sse_stream).keep_alive(axum::response::sse::KeepAlive::new()).into_response()
 		} else {
+			#[allow(clippy::result_large_err, reason = "the error is the HTTP response handlers return as is")]
 			async fn run_once(
 				ctx: &SkinContext,
 				ir: crate::ChatRequestIR,
