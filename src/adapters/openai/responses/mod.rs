@@ -88,6 +88,10 @@ impl ChatAdapter for OpenAIResponsesAdapter {
 		crate::adapters::openai::endpoints::embeddings(request).await
 	}
 
+	async fn execute_rerank(&self, request: crate::types::RerankRequestIR) -> Result<crate::types::RerankResponse, AdapterError> {
+		crate::adapters::openai::endpoints::rerank(request).await
+	}
+
 	async fn execute_ocr(&self, request: OcrRequestIR) -> Result<OcrResponse, AdapterError> {
 		crate::adapters::openai::endpoints::ocr(request).await
 	}

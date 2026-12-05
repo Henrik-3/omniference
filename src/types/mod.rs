@@ -34,25 +34,42 @@ impl ProviderKind {
 		}
 	}
 
-	/// The protocols every endpoint of the kind serves 1:1 without listing them. Behind the OpenAI kind only OpenAI
-	/// itself (`vendor` unset or `openai`) serves more than Responses, and an OpenAI-compatible server serves only Chat:
-	/// the other routes of such hosts differ from server to server, so their endpoints list them.
+	/// The protocols every endpoint of the kind serves 1:1 without listing them, from the vendors' API references.
+	/// Behind the OpenAI kind it depends on the vendor (OpenAI itself when `vendor` is unset, Mistral, Cortecs; any
+	/// other vendor serves only Responses), and an OpenAI-compatible server serves only Chat: the other routes of such
+	/// hosts differ from server to server, so their endpoints list them. Chat protocols besides the kind's own stay
+	/// listed per endpoint, since serving them natively changes how requests are converted.
 	#[must_use]
 	pub fn own_protocols(&self, vendor: Option<&str>) -> &'static [Protocol] {
 		match self {
-			Self::OpenAI if vendor.is_none_or(|vendor| vendor == "openai") => &[
-				Protocol::Responses,
-				Protocol::Decisions,
-				Protocol::Embeddings,
-				Protocol::Images,
-				Protocol::ImageEdits,
-				Protocol::Transcriptions,
-				Protocol::Translations,
-				Protocol::Speech,
-			],
-			Self::OpenAI => &[Protocol::Responses],
+			Self::OpenAI => match vendor {
+				None | Some("openai") => &[
+					Protocol::Responses,
+					Protocol::Decisions,
+					Protocol::Embeddings,
+					Protocol::Images,
+					Protocol::ImageEdits,
+					Protocol::Transcriptions,
+					Protocol::Translations,
+					Protocol::Speech,
+				],
+				Some("mistral") => &[Protocol::Responses, Protocol::Embeddings, Protocol::Transcriptions, Protocol::Speech, Protocol::Ocr],
+				Some("cortecs") => &[
+					Protocol::Responses,
+					Protocol::Decisions,
+					Protocol::SystemOne,
+					Protocol::Embeddings,
+					Protocol::Rerank,
+					Protocol::Images,
+					Protocol::ImageEdits,
+					Protocol::Transcriptions,
+					Protocol::Speech,
+					Protocol::Ocr,
+				],
+				Some(_) => &[Protocol::Responses],
+			},
 			Self::OpenAICompat => &[Protocol::Chat],
-			Self::OpenRouter => &[Protocol::Responses, Protocol::Embeddings, Protocol::Rerank],
+			Self::OpenRouter => &[Protocol::Responses, Protocol::SystemOne, Protocol::Embeddings, Protocol::Rerank, Protocol::Transcriptions, Protocol::Speech],
 			Self::Anthropic => &[Protocol::Messages],
 			Self::Google | Self::Custom(_) => &[],
 		}

@@ -111,6 +111,16 @@ impl ChatAdapter for OpenRouterAdapter {
 		Ok(response)
 	}
 
+	async fn execute_transcription(&self, mut request: crate::types::TranscriptionRequestIR) -> Result<crate::types::ByteStreamResponse, AdapterError> {
+		add_attribution(&mut request.model.provider.endpoint.extra_headers, None);
+		crate::adapters::openai::endpoints::transcription(request).await
+	}
+
+	async fn execute_speech(&self, mut request: crate::types::SpeechRequestIR) -> Result<crate::types::ByteStreamResponse, AdapterError> {
+		add_attribution(&mut request.model.provider.endpoint.extra_headers, None);
+		crate::adapters::openai::endpoints::speech(request).await
+	}
+
 	async fn execute_image(&self, mut request: ImageRequestIR) -> Result<ImageResponse, AdapterError> {
 		crate::adapters::common::image::require_single_unmasked(&request)?;
 		add_attribution(&mut request.model.provider.endpoint.extra_headers, None);
