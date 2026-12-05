@@ -34,11 +34,38 @@ impl ProviderKind {
 		}
 	}
 
-	/// The decision protocol the kind serves without listing it: OpenAI's `decisions` (see
-	/// [`ProviderConfig::decision_protocol`] for vendors behind the OpenAI kind).
+	/// The protocols every endpoint of the kind serves 1:1 without listing them. Behind the OpenAI kind only OpenAI
+	/// itself (`vendor` unset or `openai`) serves more than Responses, and an OpenAI-compatible server serves only Chat:
+	/// the other routes of such hosts differ from server to server, so their endpoints list them.
 	#[must_use]
-	pub fn decision_protocol(&self) -> Option<Protocol> {
-		(*self == Self::OpenAI).then_some(Protocol::Decisions)
+	pub fn own_protocols(&self, vendor: Option<&str>) -> &'static [Protocol] {
+		match self {
+			Self::OpenAI if vendor.is_none_or(|vendor| vendor == "openai") => &[
+				Protocol::Responses,
+				Protocol::Decisions,
+				Protocol::Embeddings,
+				Protocol::Images,
+				Protocol::ImageEdits,
+				Protocol::Transcriptions,
+				Protocol::Translations,
+				Protocol::Speech,
+			],
+			Self::OpenAI => &[Protocol::Responses],
+			Self::OpenAICompat => &[Protocol::Chat],
+			Self::OpenRouter => &[Protocol::Responses, Protocol::Embeddings, Protocol::Rerank],
+			Self::Anthropic => &[Protocol::Messages],
+			Self::Google | Self::Custom(_) => &[],
+		}
+	}
+
+	/// The routes besides chat the kind's adapter serves through an API of its own instead of the OpenAI shape.
+	#[must_use]
+	pub fn own_api(&self) -> &'static [Protocol] {
+		match self {
+			Self::OpenRouter => &[Protocol::Images, Protocol::ImageEdits],
+			Self::Google => &[Protocol::Embeddings, Protocol::Images, Protocol::ImageEdits],
+			_ => &[],
+		}
 	}
 }
 
@@ -55,9 +82,10 @@ pub struct ProviderEndpoint {
 	/// as [`crate::stream::StreamEvent::Cost`]. `None` ignores reported costs, so catalog pricing applies.
 	#[serde(default)]
 	pub reported_cost: Option<crate::reported_cost::ReportedCost>,
-	/// Chat protocols the endpoint serves natively besides its kind's own ([`ProviderKind::chat_protocol`]), such as a
-	/// router that takes Chat, Responses and Messages. A request arriving in one of them goes through that protocol's
-	/// adapter with the client's body unchanged instead of being converted; see [`crate::router::ChatRoute`].
+	/// Protocols the endpoint serves 1:1 besides its kind's own ([`ProviderKind::own_protocols`]), such as a router that
+	/// takes Chat, Responses and Messages or an OpenAI-compatible server with embeddings. A chat request arriving in one
+	/// of them goes through that protocol's adapter with the client's body unchanged instead of being converted, and
+	/// another route goes out in the OpenAI shape; see [`crate::router::Route`].
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub protocols: Vec<Protocol>,
 	/// Paths the endpoint serves a route under when it is not the usual one, keyed by the usual path:
@@ -79,7 +107,7 @@ impl ProviderEndpoint {
 	/// Whether the endpoint takes requests of `protocol` unchanged.
 	#[must_use]
 	pub fn speaks(&self, protocol: Protocol) -> bool {
-		crate::router::ChatRoute::plan(self, protocol).native
+		self.kind.chat_protocol() == Some(protocol) || self.protocols.contains(&protocol)
 	}
 
 }
@@ -125,15 +153,26 @@ impl ProviderConfig {
 			.or_else(|| self.resolved_profile.as_ref().and_then(|profile| profile.slug.as_deref()))
 	}
 
+	/// The protocols the provider serves 1:1 without listing them ([`ProviderKind::own_protocols`]).
+	#[must_use]
+	pub fn own_protocols(&self) -> &'static [Protocol] {
+		self.endpoint.kind.own_protocols(self.vendor_slug())
+	}
+
+	/// How a request arriving in `inbound` reaches the provider; `None` when the provider does not serve it.
+	#[must_use]
+	pub fn route(&self, inbound: Protocol) -> Option<crate::router::Route> {
+		crate::router::Route::of(&self.endpoint.kind, self.vendor_slug(), &self.endpoint.protocols, inbound)
+	}
+
 	/// The protocol a decision request goes out in: its own when the provider serves it, else the first one it
 	/// serves. The OpenAI kind serves `decisions` itself unless another vendor (Mistral, Cortecs) is behind it;
 	/// every other provider lists the decision protocols it serves.
 	#[must_use]
 	pub fn decision_protocol(&self, requested: DecisionProtocol) -> Option<DecisionProtocol> {
-		let own = self.endpoint.kind.decision_protocol().filter(|_| self.vendor_slug().is_none_or(|vendor| vendor == "openai"));
 		let serves = |protocol: &DecisionProtocol| {
 			let wire = protocol.wire();
-			self.endpoint.protocols.contains(&wire) || own == Some(wire)
+			self.endpoint.protocols.contains(&wire) || self.own_protocols().contains(&wire)
 		};
 		Some(requested).filter(serves).or_else(|| [DecisionProtocol::OpenAI, DecisionProtocol::SystemOne].into_iter().find(serves))
 	}

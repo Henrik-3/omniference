@@ -414,6 +414,7 @@ pub(super) async fn start_upstream(kind: ProviderKind, native: String, upstream:
 fn provider_config(kind: ProviderKind, base_url: String, vendor: Option<String>) -> ProviderConfig {
 	let (kind, protocols) = match kind {
 		ProviderKind::Custom(name) if name == "system_one" => (ProviderKind::OpenAICompat, vec![Protocol::SystemOne]),
+		ProviderKind::OpenAICompat => (ProviderKind::OpenAICompat, Protocol::MEDIA.to_vec()),
 		kind => (kind, Vec::new()),
 	};
 	let config = ProviderConfig {
