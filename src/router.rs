@@ -1,44 +1,44 @@
 use crate::adapters::ChatAdapter;
 use crate::middleware::{ChatStream, RequestHandler};
-use crate::types::{ChatRequestIR, Protocol, ProviderEndpoint, ProviderKind};
+use crate::types::{ChatRequestIR, Protocol, ProviderKind};
 use std::{collections::HashMap, sync::Arc};
 
-/// How a chat request that arrives in one protocol reaches a provider: forwarded unchanged through the adapter of
-/// the same protocol when the endpoint speaks it ([`ProviderEndpoint::speaks`]), otherwise converted to the kind's
-/// own protocol.
+/// How a request that arrives in one protocol reaches a provider: forwarded 1:1 when the provider serves that
+/// protocol (its kind's own, [`crate::types::ProviderKind::own_protocols`], or listed on the endpoint), otherwise
+/// converted: a chat request to the kind's chat protocol, a decision request to another decision protocol the
+/// provider serves, and another route to the kind's own API ([`crate::types::ProviderKind::own_api`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ChatRoute {
+pub struct Route {
 	pub inbound: Protocol,
-	/// The protocol sent upstream; `None` for a kind with a protocol of its own (Gemini, custom adapters).
+	/// The protocol sent upstream; `None` for an API of the kind's own (Gemini, OpenRouter images, custom adapters).
 	pub outbound: Option<Protocol>,
 	pub native: bool,
 }
 
-impl ChatRoute {
-	fn of(kind: &ProviderKind, protocols: &[Protocol], inbound: Protocol) -> Self {
-		let native = kind.chat_protocol() == Some(inbound) || protocols.contains(&inbound);
-		Self {
-			inbound,
-			outbound: if native { Some(inbound) } else { kind.chat_protocol() },
-			native,
+impl Route {
+	/// The route of `inbound` to an endpoint of `kind` for `vendor` that lists `protocols`; `None` when it is
+	/// served in no way.
+	#[must_use]
+	pub fn of(kind: &ProviderKind, vendor: Option<&str>, protocols: &[Protocol], inbound: Protocol) -> Option<Self> {
+		let serves = |protocol: &Protocol| kind.own_protocols(vendor).contains(protocol) || protocols.contains(protocol);
+		let converted = |outbound| Some(Self { inbound, outbound, native: false });
+		if serves(&inbound) {
+			Some(Self { inbound, outbound: Some(inbound), native: true })
+		} else if Protocol::CHAT.contains(&inbound) {
+			converted(kind.chat_protocol())
+		} else if Protocol::DECISIONS.contains(&inbound) {
+			Protocol::DECISIONS.into_iter().find(serves).and_then(|outbound| converted(Some(outbound)))
+		} else if kind.own_api().contains(&inbound) {
+			converted(None)
+		} else {
+			None
 		}
 	}
 
+	/// The routes of the `inbounds` the endpoint serves, such as [`Protocol::for_model_type`] of a model.
 	#[must_use]
-	pub fn plan(endpoint: &ProviderEndpoint, inbound: Protocol) -> Self {
-		Self::of(&endpoint.kind, &endpoint.protocols, inbound)
-	}
-
-	/// The route of every chat protocol.
-	#[must_use]
-	pub fn all(endpoint: &ProviderEndpoint) -> Vec<Self> {
-		Self::all_for(&endpoint.kind, &endpoint.protocols)
-	}
-
-	/// [`Self::all`] for a kind and its listed protocols, without the rest of an endpoint.
-	#[must_use]
-	pub fn all_for(kind: &ProviderKind, protocols: &[Protocol]) -> Vec<Self> {
-		Protocol::CHAT.iter().map(|inbound| Self::of(kind, protocols, *inbound)).collect()
+	pub fn all_for(kind: &ProviderKind, vendor: Option<&str>, protocols: &[Protocol], inbounds: &[Protocol]) -> Vec<Self> {
+		inbounds.iter().filter_map(|inbound| Self::of(kind, vendor, protocols, *inbound)).collect()
 	}
 }
 
@@ -55,6 +55,11 @@ impl AdapterRegistry {
 
 	pub fn register_for_provider(&mut self, provider_name: impl AsRef<str>, adapter: Arc<dyn ChatAdapter>) {
 		self.by_provider.insert(provider_name.as_ref().to_ascii_lowercase(), adapter);
+	}
+
+	/// The adapter a host registered for this one provider.
+	pub fn for_provider(&self, provider_name: &str) -> Option<Arc<dyn ChatAdapter>> {
+		self.by_provider.get(&provider_name.to_ascii_lowercase()).cloned()
 	}
 
 	pub fn get(&self, kind: &ProviderKind) -> Option<Arc<dyn ChatAdapter>> {
@@ -133,25 +138,25 @@ impl Router {
 	}
 
 	pub async fn route_image(&self, mut request: crate::types::ImageRequestIR) -> Result<crate::types::ImageResponse, anyhow::Error> {
-		let adapter = self.resolve_for(&request.model, "image", request.request_id.as_deref())?;
+		let adapter = self.resolve_route(&request.model, image_protocol(&request.operation), request.request_id.as_deref())?;
 		request.model.model_id = adapter.resolve_adapter_model_id(&request.model.model_id, &request.model.provider.name);
 		adapter.execute_image(request).await.map_err(Into::into)
 	}
 
 	pub async fn route_embeddings(&self, mut request: crate::types::EmbeddingRequestIR) -> Result<crate::types::EmbeddingResponse, anyhow::Error> {
-		let adapter = self.resolve_for(&request.model, "embeddings", request.metadata.get("request_id").map(String::as_str))?;
+		let adapter = self.resolve_route(&request.model, Protocol::Embeddings, request.metadata.get("request_id").map(String::as_str))?;
 		request.model.model_id = adapter.resolve_adapter_model_id(&request.model.model_id, &request.model.provider.name);
 		adapter.execute_embeddings(request).await.map_err(Into::into)
 	}
 
 	pub async fn route_rerank(&self, mut request: crate::types::RerankRequestIR) -> Result<crate::types::RerankResponse, anyhow::Error> {
-		let adapter = self.resolve_for(&request.model, "rerank", request.metadata.get("request_id").map(String::as_str))?;
+		let adapter = self.resolve_route(&request.model, Protocol::Rerank, request.metadata.get("request_id").map(String::as_str))?;
 		request.model.model_id = adapter.resolve_adapter_model_id(&request.model.model_id, &request.model.provider.name);
 		adapter.execute_rerank(request).await.map_err(Into::into)
 	}
 
 	pub async fn route_ocr(&self, mut request: crate::types::OcrRequestIR) -> Result<crate::types::OcrResponse, anyhow::Error> {
-		let adapter = self.resolve_for(&request.model, "ocr", request.metadata.get("request_id").map(String::as_str))?;
+		let adapter = self.resolve_route(&request.model, Protocol::Ocr, request.metadata.get("request_id").map(String::as_str))?;
 		request.model.model_id = adapter.resolve_adapter_model_id(&request.model.model_id, &request.model.provider.name);
 		adapter.execute_ocr(request).await.map_err(Into::into)
 	}
@@ -163,15 +168,34 @@ impl Router {
 	}
 
 	pub async fn route_transcription(&self, mut request: crate::types::TranscriptionRequestIR) -> Result<crate::types::ByteStreamResponse, anyhow::Error> {
-		let adapter = self.resolve_for(&request.model, "transcription", request.metadata.get("request_id").map(String::as_str))?;
+		let adapter = self.resolve_route(&request.model, transcription_protocol(request.operation), request.metadata.get("request_id").map(String::as_str))?;
 		request.model.model_id = adapter.resolve_adapter_model_id(&request.model.model_id, &request.model.provider.name);
 		adapter.execute_transcription(request).await.map_err(Into::into)
 	}
 
 	pub async fn route_speech(&self, mut request: crate::types::SpeechRequestIR) -> Result<crate::types::ByteStreamResponse, anyhow::Error> {
-		let adapter = self.resolve_for(&request.model, "speech", request.metadata.get("request_id").map(String::as_str))?;
+		let adapter = self.resolve_route(&request.model, Protocol::Speech, request.metadata.get("request_id").map(String::as_str))?;
 		request.model.model_id = adapter.resolve_adapter_model_id(&request.model.model_id, &request.model.provider.name);
 		adapter.execute_speech(request).await.map_err(Into::into)
+	}
+
+	/// The adapter of a route other than chat and decisions: a host's own adapter for the provider decides itself, a
+	/// protocol the endpoint lists goes out in the OpenAI shape through the OpenAI-compatible adapter, and a route the
+	/// provider does not serve is refused before anything is sent.
+	fn resolve_route(&self, model: &crate::types::ModelRef, protocol: Protocol, request_id: Option<&str>) -> Result<Arc<dyn ChatAdapter>, crate::adapters::AdapterError> {
+		let provider = &model.provider;
+		if let Some(adapter) = self.registry.for_provider(&provider.name) {
+			return Ok(adapter);
+		}
+		if provider.route(protocol).is_none() {
+			return Err(crate::adapters::AdapterError::invalid(format!("provider {} does not serve {}", provider.name, protocol.path())));
+		}
+		if provider.own_protocols().contains(&protocol) || !provider.endpoint.protocols.contains(&protocol) {
+			return self.resolve_for(model, protocol.path(), request_id);
+		}
+		self.registry
+			.get(&ProviderKind::OpenAICompat)
+			.ok_or_else(|| crate::adapters::AdapterError::internal(format!("no OpenAI-compatible adapter registered for provider {}", provider.name)))
 	}
 
 	fn resolve_for(&self, model: &crate::types::ModelRef, operation: &str, request_id: Option<&str>) -> Result<Arc<dyn ChatAdapter>, crate::adapters::AdapterError> {
@@ -186,6 +210,20 @@ impl Router {
 		self.registry
 			.resolve(&model.provider.name, kind)
 			.ok_or_else(|| crate::adapters::AdapterError::internal(format!("no adapter for provider {} ({:?})", model.provider.name, kind)))
+	}
+}
+
+fn image_protocol(operation: &crate::types::ImageOperation) -> Protocol {
+	match operation {
+		crate::types::ImageOperation::Generate => Protocol::Images,
+		crate::types::ImageOperation::Edit => Protocol::ImageEdits,
+	}
+}
+
+fn transcription_protocol(operation: crate::types::TranscriptionOperation) -> Protocol {
+	match operation {
+		crate::types::TranscriptionOperation::Transcribe => Protocol::Transcriptions,
+		crate::types::TranscriptionOperation::Translate => Protocol::Translations,
 	}
 }
 

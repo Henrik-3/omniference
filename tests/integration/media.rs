@@ -6,7 +6,7 @@ use omniference::middleware::cost::{CostFinalization, CostRecord, CostSink};
 use omniference::server::{OmniferenceServer, ServerSecurityConfig};
 use omniference::service::OmniferenceService;
 use omniference::stream::CostDetails;
-use omniference::types::{ProviderConfig, ProviderEndpoint, ProviderKind};
+use omniference::types::{Protocol, ProviderConfig, ProviderEndpoint, ProviderKind};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -61,6 +61,7 @@ async fn server(kind: ProviderKind, base_url: String, security: ServerSecurityCo
 }
 
 fn provider(kind: ProviderKind, base_url: String) -> ProviderConfig {
+	let protocols = if kind == ProviderKind::OpenAICompat { Protocol::MEDIA.to_vec() } else { Vec::new() };
 	ProviderConfig {
 		name: "up".to_string(),
 		endpoint: ProviderEndpoint {
@@ -70,7 +71,7 @@ fn provider(kind: ProviderKind, base_url: String) -> ProviderConfig {
 			extra_headers: BTreeMap::new(),
 			timeout: Some(5_000),
 			reported_cost: None,
-			protocols: Vec::new(),
+			protocols,
 			paths: Default::default(),
 		},
 		enabled: true,

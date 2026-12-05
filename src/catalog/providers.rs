@@ -53,8 +53,8 @@ impl RequestRules {
 	}
 }
 
-/// The wire protocols an endpoint can serve: the chat protocols, one per adapter body shape, each with its own
-/// profile request rules, and the decision protocols.
+/// The wire protocols an endpoint can serve, one per upstream route: the chat protocols, one per adapter body shape,
+/// each with its own profile request rules, the decision protocols, and one OpenAI-shaped protocol per other route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Protocol {
@@ -69,12 +69,70 @@ pub enum Protocol {
 	/// TypeSafe System One (`/v1/systemone`).
 	#[serde(rename = "systemone")]
 	SystemOne,
+	/// OpenAI embeddings (`/v1/embeddings`).
+	Embeddings,
+	/// Jina, Cohere v1 and vLLM rerank (`/v1/rerank`).
+	Rerank,
+	/// OpenAI image generation (`/v1/images/generations`).
+	Images,
+	/// OpenAI image editing (`/v1/images/edits`).
+	ImageEdits,
+	/// OpenAI speech to text (`/v1/audio/transcriptions`).
+	Transcriptions,
+	/// OpenAI speech to English text (`/v1/audio/translations`).
+	Translations,
+	/// OpenAI text to speech (`/v1/audio/speech`).
+	Speech,
+	/// Mistral document reading (`/v1/ocr`).
+	Ocr,
 }
 
 impl Protocol {
 	pub const CHAT: [Self; 3] = [Self::Chat, Self::Responses, Self::Messages];
 	/// In the order an endpoint that does not serve a request's own decision protocol picks one.
 	pub const DECISIONS: [Self; 2] = [Self::Decisions, Self::SystemOne];
+	/// The routes besides chat and decisions; each has one wire format.
+	pub const MEDIA: [Self; 8] = [
+		Self::Embeddings,
+		Self::Rerank,
+		Self::Images,
+		Self::ImageEdits,
+		Self::Transcriptions,
+		Self::Translations,
+		Self::Speech,
+		Self::Ocr,
+	];
+	pub const ALL: [Self; 13] = [
+		Self::Chat,
+		Self::Responses,
+		Self::Messages,
+		Self::Decisions,
+		Self::SystemOne,
+		Self::Embeddings,
+		Self::Rerank,
+		Self::Images,
+		Self::ImageEdits,
+		Self::Transcriptions,
+		Self::Translations,
+		Self::Speech,
+		Self::Ocr,
+	];
+
+	/// The protocols a model of `model_type` ([`crate::types::DiscoveredModel::model_type`]) is reached through.
+	#[must_use]
+	pub fn for_model_type(model_type: &str) -> &'static [Self] {
+		match model_type {
+			"chat" => &Self::CHAT,
+			"decision" | "systemone" => &Self::DECISIONS,
+			"embedding" => &[Self::Embeddings],
+			"reranking" => &[Self::Rerank],
+			"image" => &[Self::Images, Self::ImageEdits],
+			"transcription" => &[Self::Transcriptions, Self::Translations],
+			"speech" => &[Self::Speech],
+			"ocr" => &[Self::Ocr],
+			_ => &[],
+		}
+	}
 
 	/// The path the protocol's adapter appends to a provider's base URL.
 	#[must_use]
@@ -85,18 +143,27 @@ impl Protocol {
 			Self::Messages => "/v1/messages",
 			Self::Decisions => "/v1/decisions",
 			Self::SystemOne => "/v1/systemone",
+			Self::Embeddings => "/v1/embeddings",
+			Self::Rerank => "/v1/rerank",
+			Self::Images => "/v1/images/generations",
+			Self::ImageEdits => "/v1/images/edits",
+			Self::Transcriptions => "/v1/audio/transcriptions",
+			Self::Translations => "/v1/audio/translations",
+			Self::Speech => "/v1/audio/speech",
+			Self::Ocr => "/v1/ocr",
 		}
 	}
 
 	/// The provider kind whose built-in adapter speaks the chat protocol; `None` for the decision protocols, which
-	/// every adapter sends ([`crate::adapters::ChatAdapter::execute_decision`]).
+	/// every adapter sends ([`crate::adapters::ChatAdapter::execute_decision`]), and the other routes, which a listed
+	/// endpoint sends through the OpenAI-compatible adapter ([`crate::router::Router`]).
 	#[must_use]
 	pub fn adapter_kind(self) -> Option<crate::types::ProviderKind> {
 		match self {
 			Self::Chat => Some(crate::types::ProviderKind::OpenAICompat),
 			Self::Responses => Some(crate::types::ProviderKind::OpenAI),
 			Self::Messages => Some(crate::types::ProviderKind::Anthropic),
-			Self::Decisions | Self::SystemOne => None,
+			_ => None,
 		}
 	}
 }
@@ -235,7 +302,7 @@ impl ResolvedProfile {
 			Protocol::Chat => &self.chat_rules,
 			Protocol::Responses => &self.responses_rules,
 			Protocol::Messages => &self.messages_rules,
-			Protocol::Decisions | Protocol::SystemOne => &crate::adapters::request_rules::NO_RULES,
+			_ => &crate::adapters::request_rules::NO_RULES,
 		}
 	}
 
