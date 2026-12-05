@@ -2879,7 +2879,7 @@ mod openai_rest_endpoints {
 			.execute_rerank(rerank_request(ProviderKind::OpenAI, upstream.base_url(), None))
 			.await
 			.unwrap_err();
-		assert!(matches!(error, AdapterError::Invalid(_)), "{error:?}");
+		assert!(matches!(error, AdapterError::Http(_)), "{error:?}");
 	}
 
 	fn ocr_request(base_url: String, document: OcrDocument) -> OcrRequestIR {
