@@ -269,10 +269,14 @@ impl crate::skins::Skin for AnthropicMessagesSkin {
 		metadata.insert("request_id".to_string(), uuid::Uuid::new_v4().to_string());
 
 		// Providers that speak Messages get the raw body, so nothing in it is rejected here; the IR only
-		// describes what it can read.
+		// describes what it can read, so middleware can still read the conversation or send it to another provider.
 		let (messages, tools, tool_choice, sampling) = if anthropic_provider {
 			let tool_choice = convert_tool_choice(req.get("tool_choice")).unwrap_or(ToolChoice::Auto);
-			(Vec::new(), Vec::new(), tool_choice, raw_sampling(&req, parallel_tool_calls))
+			let (messages, tools) = MessagesRequest::deserialize(&req)
+				.ok()
+				.and_then(|parsed| Some((convert_messages(parsed.system, parsed.messages).ok()?, convert_tools(parsed.tools.unwrap_or_default()).ok()?)))
+				.unwrap_or_default();
+			(messages, tools, tool_choice, raw_sampling(&req, parallel_tool_calls))
 		} else {
 			let parsed = MessagesRequest::deserialize(&req).map_err(|error| anyhow::anyhow!("invalid Messages request: {error}"))?;
 			let sampling = Sampling {
