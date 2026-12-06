@@ -5,7 +5,7 @@ use omniference::{
 	catalog::providers::resolve_provider,
 	router::{AdapterRegistry, Route, Router},
 	skins::{
-		Skin,
+		AnthropicMessagesSkin, Skin,
 		openai::{OpenAIChatSkin, OpenAIResponsesSkin},
 	},
 	stream::StreamEvent,
@@ -314,4 +314,21 @@ async fn cortecs_routes_natively_on_chat_and_messages() {
 	let mut request = chat_ir(cortecs);
 	request.provider_routing = Some(ProviderRouting { order: None, only: Some(Vec::new()), allow_fallbacks: None });
 	assert!(router().route_chat(request, CancellationToken::new()).await.is_err());
+}
+
+#[test]
+fn a_raw_messages_request_still_carries_its_conversation_in_the_ir() {
+	let endpoint = endpoint(ProviderKind::Anthropic, "http://unused", Vec::new());
+	let model = ir(provider(endpoint, "anthropic")).model;
+	let body = json!({
+		"model": "m",
+		"max_tokens": 16,
+		"system": "Be brief.",
+		"messages": [{"role": "user", "content": "Hello"}],
+		"tools": [{"name": "find", "input_schema": {"type": "object"}}]
+	});
+	let ir = AnthropicMessagesSkin::external_to_ir(body, model).expect("converts");
+	assert!(ir.anthropic_messages_request.is_some(), "the raw body is still sent");
+	assert_eq!(ir.messages.iter().map(|message| message.role.clone()).collect::<Vec<_>>(), [Role::System, Role::User]);
+	assert_eq!(ir.tools.len(), 1);
 }
