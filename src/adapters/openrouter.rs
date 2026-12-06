@@ -1,8 +1,8 @@
 use crate::{
-	adapters::{AdapterError, ChatAdapter},
 	adapters::common::http::provider_request,
-	adapters::vendors::dialects::OpenRouterDialect,
 	adapters::common::image::{input_reference, response_from_openai},
+	adapters::vendors::dialects::OpenRouterDialect,
+	adapters::{AdapterError, ChatAdapter},
 	stream::*,
 	types::*,
 };
@@ -33,9 +33,9 @@ fn attributed(endpoint: &ProviderEndpoint) -> ProviderEndpoint {
 	endpoint
 }
 
-/// Output modalities listed by discovery: `/models/user` returns text models only by default.
-/// Image models come from `/v1/images/models` instead.
-const DISCOVERED_MODALITIES: &str = "text,embeddings,rerank";
+/// Output modalities listed by discovery: `/models/user` returns text models only by default. OpenRouter serves
+/// decision (System One), transcription and speech models itself. Image models come from `/v1/images/models` instead.
+const DISCOVERED_MODALITIES: &str = "text,embeddings,rerank,decisions,transcription,speech";
 
 fn usage_cost(value: &Value) -> Option<f64> {
 	value.pointer("/usage/cost").and_then(Value::as_f64)
@@ -109,6 +109,16 @@ impl ChatAdapter for OpenRouterAdapter {
 		let mut response = crate::adapters::openai::endpoints::rerank(request).await?;
 		response.provider_cost = response.provider_cost.or_else(|| usage_cost(&response.raw));
 		Ok(response)
+	}
+
+	async fn execute_transcription(&self, mut request: crate::types::TranscriptionRequestIR) -> Result<crate::types::ByteStreamResponse, AdapterError> {
+		add_attribution(&mut request.model.provider.endpoint.extra_headers, None);
+		crate::adapters::openai::endpoints::transcription(request).await
+	}
+
+	async fn execute_speech(&self, mut request: crate::types::SpeechRequestIR) -> Result<crate::types::ByteStreamResponse, AdapterError> {
+		add_attribution(&mut request.model.provider.endpoint.extra_headers, None);
+		crate::adapters::openai::endpoints::speech(request).await
 	}
 
 	async fn execute_image(&self, mut request: ImageRequestIR) -> Result<ImageResponse, AdapterError> {
@@ -274,6 +284,15 @@ impl OpenRouterAdapter {
 				"audio" => capabilities.output_modalities.push(Modality::Audio),
 				"embeddings" => capabilities.output_modalities.push(Modality::Embeddings),
 				"rerank" => capabilities.capabilities.push(ModelCapabilities::Rerank),
+				"decisions" => capabilities.capabilities.push(ModelCapabilities::Decision),
+				"transcription" => {
+					capabilities.capabilities.push(ModelCapabilities::SpeechToText);
+					capabilities.output_modalities.push(Modality::Text);
+				}
+				"speech" => {
+					capabilities.capabilities.push(ModelCapabilities::TextToSpeech);
+					capabilities.output_modalities.push(Modality::Audio);
+				}
 				_ => {}
 			}
 		}
