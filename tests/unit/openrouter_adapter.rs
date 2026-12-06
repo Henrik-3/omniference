@@ -330,7 +330,7 @@ mod discovery {
 	use crate::common::upstream::{FakeUpstream, Reply};
 	use omniference::adapter::ChatAdapter;
 	use omniference::adapters::openrouter::OpenRouterAdapter;
-	use omniference::types::{Modality, ModelCapabilities, ProviderEndpoint, ProviderKind};
+	use omniference::types::{Modality, ModelCapabilities, ModelOperation, ProviderEndpoint, ProviderKind};
 	use serde_json::json;
 	use std::collections::BTreeMap;
 
@@ -395,7 +395,10 @@ mod discovery {
 		);
 		assert_eq!(models[1].capabilities, vec![ModelCapabilities::Reasoning]);
 		assert!(models[2].capabilities.is_empty());
-		assert_eq!(upstream.requests()[0].uri, "/v1/models/user?output_modalities=text%2Cembeddings%2Crerank");
+		assert_eq!(
+			upstream.requests()[0].uri,
+			"/v1/models/user?output_modalities=text%2Cembeddings%2Crerank%2Cdecisions%2Ctranscription%2Cspeech"
+		);
 		assert_eq!(upstream.requests()[0].header("x-title"), Some("Omniference"));
 		assert_eq!(upstream.requests()[0].header("http-referer"), Some("https://github.com/Henrik-3/omniference"));
 	}
@@ -426,6 +429,20 @@ mod discovery {
 		assert_eq!(models[0].output_modalities, vec![Modality::Embeddings]);
 		assert_eq!(models[1].capabilities, vec![ModelCapabilities::Rerank]);
 		assert_eq!(models[1].model_type(), "reranking");
+	}
+
+	#[tokio::test]
+	async fn decision_and_audio_models_get_their_kind() {
+		let model = |id: &str, input: &str, output: &str| json!({"id": id, "name": id, "pricing": {"prompt": "0", "completion": "0"}, "architecture": {"input_modalities": [input], "output_modalities": [output]}, "supported_parameters": []});
+		let upstream = FakeUpstream::sequence(vec![Reply::json(json!({
+			"data": [model("liquid/d1.2", "text", "decisions"), model("x-ai/grok-stt-2.0", "audio", "transcription"), model("qwen/qwen3-tts-1.7b", "text", "speech")]
+		}))])
+		.await;
+		let models = OpenRouterAdapter.discover_models("openrouter", &endpoint(upstream.base_url())).await.unwrap();
+
+		let types: Vec<_> = models.iter().map(|model| model.model_type()).collect();
+		assert_eq!(types, ["decision", "transcription", "speech"]);
+		assert!(!models[0].supports(ModelOperation::Chat));
 	}
 }
 
