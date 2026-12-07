@@ -6,6 +6,13 @@ use omniference::catalog::{Catalog, CatalogEntry, ContextTier, ModelPricing, nor
 use omniference::types::{Modality, ModelCapabilities, ProviderConfig, ProviderEndpoint, ProviderKind, ReasoningBudget};
 use std::time::SystemTime;
 
+fn utc(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> SystemTime {
+	chrono::NaiveDate::from_ymd_opt(year, month, day)
+		.and_then(|date| date.and_hms_opt(hour, minute, 0))
+		.map(|time| SystemTime::from(time.and_utc()))
+		.expect("valid time")
+}
+
 fn openai_provider() -> ProviderConfig {
 	ProviderConfig {
 		name: "openai".to_string(),
@@ -502,6 +509,8 @@ fn models_dev_v2_entries_read_into_the_catalog_shape() {
 	assert_eq!(pricing.per_search, Some(0.01));
 	let tiers: Vec<_> = pricing.tiers.iter().map(|tier| (tier.min_context_tokens, tier.input, tier.cache_read, tier.output)).collect();
 	assert_eq!(tiers, vec![(200001, Some(2.0), Some(0.2), None), (300000, None, None, Some(9.0))], "service tier overrides are not context tiers");
+	assert!(pricing.windows.is_empty(), "service tier overrides are not time windows");
+	assert_eq!(pricing.service_tier("flex").and_then(|flex| flex.rates.input), Some(0.5));
 
 	let explicit = entries["explicit"].pricing.as_ref().unwrap();
 	assert_eq!((explicit.cache_read, explicit.cache_write), (Some(0.05), Some(1.5)));
@@ -513,6 +522,133 @@ fn models_dev_v2_entries_read_into_the_catalog_shape() {
 	assert!((whisper.per_audio_second.unwrap() - 0.0001).abs() < 1e-12);
 	assert_eq!(entries["tts"].pricing.as_ref().unwrap().per_character, Some(0.000015));
 	assert_eq!(entries["painter"].pricing.as_ref().unwrap().output, 32.0, "image models bill image output tokens");
+}
+
+#[test]
+fn models_dev_v2_time_conditions_become_time_windows() {
+	let peak = r#"{"utc_days": {"in": ["mon","tue","wed","thu","fri"]}, "not": {"holiday": {"equals": "CN"}},
+		"any": [{"all": [{"utc_hours": {"gte": "01:00"}}, {"utc_hours": {"lt": "04:00"}}]}, {"all": [{"utc_hours": {"gte": "06:00"}}, {"utc_hours": {"lt": "10:00"}}]}]}"#;
+	let json = format!(
+		r#"{{"vendor": {{"models": {{
+		"peak": {{"cost": {{"text": {{"input": {{"price": 1}}, "output": {{"price": 4}}}}, "multipliers": [{{"when": {peak}, "factor": 2}}]}}}},
+		"off_peak": {{"cost": {{"text": {{"input": {{"price": 1}}, "output": {{"price": 4}}}}, "multipliers": [{{"when": {{"not": {peak}}}, "factor": {{"text": 0.5}}}}]}}}},
+		"hourly": {{"cost": {{"text": {{
+			"input": {{"price": 2, "overrides": [{{"when": {{"utc_hours": {{"gte": "16:00"}}}}, "price": 1, "cache": {{"read": 0.1}}}}]}},
+			"output": {{"price": 8, "overrides": [{{"when": {{"utc_hours": {{"gte": "16:00"}}}}, "price": 4}}]}}}}}}}},
+		"weekend": {{"cost": {{"text": {{"input": {{"price": 1}}, "output": {{"price": 4}}}}, "multipliers": [{{"factor": 0.5, "when": {{"any": [
+			{{"utc_days": {{"in": ["fri","sat"]}}}}, {{"all": [{{"utc_days": {{"in": ["thu"]}}}}, {{"utc_hours": {{"gte": "23:00"}}}}]}}, {{"all": [{{"utc_days": {{"in": ["sun"]}}}}, {{"utc_hours": {{"lt": "23:00"}}}}]}}]}}}}]}}}},
+		"ordered": {{"cost": {{"text": {{
+			"input": {{"price": 2, "overrides": [{{"when": {{"utc_hours": {{"gte": "16:00"}}}}, "price": 1}}]}},
+			"output": {{"price": 8, "overrides": [{{"when": {{"utc_hours": {{"gte": "12:00"}}}}, "price": 4}}, {{"when": {{"utc_hours": {{"gte": "16:00"}}}}, "price": 8}}]}}}}}}}},
+		"dated": {{"cost": {{"text": {{"input": {{"price": 1}}, "output": {{"price": 4}}}}, "audio": {{"input": {{"price": 3}}}}, "web_search": {{"price": 10}}, "multipliers": [
+			{{"when": {{"date": {{"gte": "2028-01-01"}}}}, "factor": {{"text": 2}}}},
+			{{"when": {{"date": {{"lt": "2026-12-01"}}}}, "factor": 0.5}},
+			{{"when": {{"date": {{"gte": "2027-01-01"}}}}, "factor": {{"text": 2, "audio": 2}}}},
+			{{"when": {{"batch": {{"equals": true}}}}, "factor": 0.5}},
+			{{"when": {{"service_tier": {{"equals": "ultrafast"}}, "date": {{"lt": "2027-03-01"}}}}, "factor": 3}},
+			{{"when": {{"utc_hours": {{"gte": "10:00"}}}}, "factor": {{"text": {{"input": 0.7, "output": 0.8}}}}}}]}}}}
+	}}}}}}"#
+	);
+	let entries: std::collections::HashMap<String, ModelPricing> =
+		modelsdev::parse_v2_json(&json).unwrap().into_iter().filter_map(|(_, model, entry)| Some((model, entry.pricing?))).collect();
+	let input = |model: &str, at: SystemTime| entries[model].resolve(1, at, None).input;
+
+	assert_eq!(entries["peak"].windows.len(), 2, "the same hours on five days are one window each");
+	assert_eq!(input("peak", utc(2026, 12, 7, 2, 0)), 2.0, "Monday 02:00 is peak");
+	assert_eq!(input("peak", utc(2026, 12, 7, 5, 0)), 1.0);
+	assert_eq!(input("peak", utc(2026, 12, 12, 2, 0)), 1.0, "Saturday is never peak");
+
+	assert_eq!(input("off_peak", utc(2026, 12, 7, 2, 0)), 1.0);
+	assert_eq!(input("off_peak", utc(2026, 12, 7, 5, 0)), 0.5);
+	assert_eq!(input("off_peak", utc(2026, 12, 12, 2, 0)), 0.5);
+
+	let hourly = entries["hourly"].resolve(1, utc(2026, 12, 7, 17, 0), None);
+	assert_eq!((hourly.input, hourly.output, hourly.cache_read), (1.0, 4.0, Some(0.1)));
+	assert_eq!(entries["hourly"].windows.len(), 2, "every override is a window of its own");
+	assert_eq!(entries["ordered"].resolve(1, utc(2026, 12, 7, 17, 0), None).output, 8.0, "overlapping output overrides resolve in their listed order");
+	assert_eq!(input("hourly", utc(2026, 12, 7, 15, 59)), 2.0);
+
+	assert_eq!(input("weekend", utc(2026, 12, 10, 22, 59)), 1.0, "Thursday before 23:00");
+	assert_eq!(input("weekend", utc(2026, 12, 10, 23, 0)), 0.5);
+	assert_eq!(input("weekend", utc(2026, 12, 12, 12, 0)), 0.5);
+	assert_eq!(input("weekend", utc(2026, 12, 13, 23, 0)), 1.0, "Sunday from 23:00");
+
+	assert_eq!(entries["dated"].windows.len(), 3, "batch, service tier and per-direction factors are not read");
+	assert_eq!(input("dated", utc(2026, 11, 30, 12, 0)), 0.5);
+	assert_eq!(input("dated", utc(2026, 12, 15, 12, 0)), 1.0);
+	let doubled = entries["dated"].resolve(1, utc(2027, 1, 1, 0, 0), None);
+	assert_eq!((doubled.input, doubled.input_audio, doubled.per_search), (2.0, Some(6.0), Some(0.01)), "a factor naming modalities leaves search prices alone");
+	let text_only = entries["dated"].resolve(1, utc(2028, 1, 1, 0, 0), None);
+	assert_eq!((text_only.input, text_only.input_audio), (4.0, Some(6.0)), "a text factor leaves audio prices alone");
+}
+
+#[test]
+fn models_dev_v2_service_tiers_come_from_overrides_and_multipliers() {
+	let json = r#"{"vendor": {"models": {
+		"factored": {"cost": {
+			"text": {"input": {"price": 2, "cache": {"read": 0.2}, "overrides": [{"when": {"context": {"gt": 272000}}, "price": 4}]}, "output": {"price": 8}},
+			"web_search": {"price": 10},
+			"multipliers": [
+				{"when": {"service_tier": {"equals": "priority"}}, "factor": {"text": 2.5}},
+				{"when": {"service_tier": {"equals": "flex"}}, "factor": 0.5},
+				{"when": {"service_tier": {"equals": "ultrafast"}, "date": {"lt": "2027-03-01"}}, "factor": 3}]}},
+		"nested": {"cost": {"text": {"input": {"price": 2, "cache": {"read": 0.2}}, "output": {"price": 8}}, "audio": {"input": {"price": 4}}, "multipliers": [
+			{"when": {"service_tier": {"equals": "flex"}}, "factor": {"audio": {"input": {"price": 0.5}}, "text": {"input": {"price": 0.5}, "output": {"price": 0.5}}}},
+			{"when": {"service_tier": {"equals": "priority"}}, "factor": {"text": {"input": {"price": 2}, "output": {"price": 3}}}},
+			{"when": {"service_tier": {"equals": "scale"}}, "factor": {"text": {"input": {"cache": {"read": 0.5}}}}}]}},
+		"split": {"cost": {"text": {
+			"input": {"price": 1, "overrides": [{"when": {"context": {"gt": 100}, "service_tier": {"equals": "priority"}}, "price": 4}]},
+			"output": {"price": 2, "overrides": [
+				{"when": {"context": {"gte": 0}, "service_tier": {"equals": "priority"}}, "price": 3},
+				{"when": {"context": {"gt": 200}, "service_tier": {"equals": "priority"}}, "price": 20}]}}}},
+		"priced": {"cost": {"text": {
+			"input": {"price": 0.2, "overrides": [
+				{"when": {"context": {"gt": 272000}}, "price": 0.4},
+				{"when": {"service_tier": {"equals": "priority"}}, "price": 0.4, "cache": {"read": 0.04, "write": {"5m": 0.5, "1h": 0.8}}},
+				{"when": {"context": {"gt": 4294967295}, "service_tier": {"equals": "priority"}}, "price": 99},
+				{"when": {"context": {"gt": 272000}, "service_tier": {"equals": "priority"}}, "price": 0.8}]},
+			"output": {"price": 1.2, "overrides": [
+				{"when": {"service_tier": {"equals": "priority"}}, "price": 2.4},
+				{"when": {"context": {"gt": 272000}, "service_tier": {"equals": "priority"}}, "price": 3.6}]}}}}
+	}}}"#;
+	let entries: std::collections::HashMap<String, ModelPricing> =
+		modelsdev::parse_v2_json(json).unwrap().into_iter().filter_map(|(_, model, entry)| Some((model, entry.pricing?))).collect();
+	let rates = |model: &str, tokens: u32, tier: Option<&str>| {
+		let rates = entries[model].resolve(tokens, SystemTime::now(), tier);
+		(rates.input, rates.output, rates.cache_read, rates.per_search)
+	};
+
+	assert_eq!(rates("factored", 1, Some("priority")), (5.0, 20.0, Some(0.5), Some(0.01)), "per-unit rates keep the base price");
+	assert_eq!(rates("factored", 300_000, Some("priority")).0, 10.0, "the factor applies to context tiers too");
+	assert_eq!(rates("factored", 1, Some("flex")).0, 1.0);
+	assert_eq!(rates("factored", 1, Some("ultrafast")).0, 2.0, "a service tier limited to dates is not read");
+	assert!(entries["factored"].service_tier("ultrafast").is_none());
+
+	assert_eq!(rates("nested", 1, Some("flex")).0, 1.0, "one factor for every named price is read");
+	assert!(entries["nested"].service_tier("priority").is_none(), "factors that differ by direction are not read");
+	assert!(entries["nested"].service_tier("scale").is_none(), "a factor that leaves the input price out is not read");
+
+	assert_eq!(rates("split", 0, Some("priority")).1, 3.0, "gte 0 holds for an empty prompt");
+	assert_eq!(rates("split", 201, Some("priority")).0, 4.0, "a tier keeps the rates of the tiers below it");
+	assert_eq!(rates("split", 201, Some("priority")).1, 20.0);
+
+	assert_eq!(rates("priced", 1, Some("priority")), (0.4, 2.4, Some(0.04), None));
+	assert_eq!(entries["priced"].resolve(1, SystemTime::now(), Some("priority")).cache_write_1h, Some(0.8));
+	assert_eq!(rates("priced", 300_000, Some("priority")).0, 0.8);
+	assert_eq!(rates("priced", 300_000, Some("priority")).1, 3.6);
+	assert_eq!(rates("priced", 300_000, None).0, 0.4);
+}
+
+#[test]
+fn the_snapshot_bills_deepseek_peak_hours_double() {
+	let entries = modelsdev::parse_v2_json(omniference::catalog::snapshot::API_V2_JSON).expect("snapshot parses");
+	let pricing = entries
+		.into_iter()
+		.find_map(|(provider, model, entry)| (provider == "deepseek" && model == "deepseek-v4-pro").then_some(entry.pricing).flatten())
+		.expect("deepseek-v4-pro has a price");
+	let peak = pricing.resolve(1, utc(2026, 12, 8, 7, 0), None).input;
+	let off_peak = pricing.resolve(1, utc(2026, 12, 8, 12, 0), None).input;
+	assert!((peak - 2.0 * off_peak).abs() < 1e-9);
 }
 
 #[tokio::test]

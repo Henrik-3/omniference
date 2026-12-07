@@ -124,6 +124,12 @@ pub enum Weekday {
 /// `start` is inclusive and `end` exclusive, both `HH:MM` local time in `timezone` (`UTC` or an
 /// IANA name); `end` may be `24:00`. When `end <= start` the window wraps past midnight, and
 /// `days` names the day the window starts on. Empty `days` means every day.
+///
+/// `from` (inclusive) and `until` (exclusive), `YYYY-MM-DDTHH:MM` local time in `timezone`,
+/// limit the window to a date range, such as a promotion; either may be left open.
+///
+/// A window with a `multiplier` sets no rates of its own: it multiplies the rates every other layer
+/// resolved, after all windows with rates, so overlapping discounts stack.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct TimeWindow {
 	#[serde(default)]
@@ -132,6 +138,16 @@ pub struct TimeWindow {
 	pub end: String,
 	#[serde(default = "utc_timezone")]
 	pub timezone: String,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub from: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub until: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub multiplier: Option<f64>,
+	/// The modalities a `multiplier` scales: `TEXT` text tokens and characters, `AUDIO` audio tokens
+	/// and seconds, `IMAGE` input and output tokens. Empty scales every rate.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub modalities: Vec<Modality>,
 	#[serde(default)]
 	pub rates: PricingRates,
 }
