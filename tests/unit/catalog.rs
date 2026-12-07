@@ -592,6 +592,15 @@ fn models_dev_v2_service_tiers_come_from_overrides_and_multipliers() {
 				{"when": {"service_tier": {"equals": "priority"}}, "factor": {"text": 2.5}},
 				{"when": {"service_tier": {"equals": "flex"}}, "factor": 0.5},
 				{"when": {"service_tier": {"equals": "ultrafast"}, "date": {"lt": "2027-03-01"}}, "factor": 3}]}},
+		"nested": {"cost": {"text": {"input": {"price": 2, "cache": {"read": 0.2}}, "output": {"price": 8}}, "audio": {"input": {"price": 4}}, "multipliers": [
+			{"when": {"service_tier": {"equals": "flex"}}, "factor": {"audio": {"input": {"price": 0.5}}, "text": {"input": {"price": 0.5}, "output": {"price": 0.5}}}},
+			{"when": {"service_tier": {"equals": "priority"}}, "factor": {"text": {"input": {"price": 2}, "output": {"price": 3}}}},
+			{"when": {"service_tier": {"equals": "scale"}}, "factor": {"text": {"input": {"cache": {"read": 0.5}}}}}]}},
+		"split": {"cost": {"text": {
+			"input": {"price": 1, "overrides": [{"when": {"context": {"gt": 100}, "service_tier": {"equals": "priority"}}, "price": 4}]},
+			"output": {"price": 2, "overrides": [
+				{"when": {"context": {"gte": 0}, "service_tier": {"equals": "priority"}}, "price": 3},
+				{"when": {"context": {"gt": 200}, "service_tier": {"equals": "priority"}}, "price": 20}]}}}},
 		"priced": {"cost": {"text": {
 			"input": {"price": 0.2, "overrides": [
 				{"when": {"context": {"gt": 272000}}, "price": 0.4},
@@ -614,6 +623,14 @@ fn models_dev_v2_service_tiers_come_from_overrides_and_multipliers() {
 	assert_eq!(rates("factored", 1, Some("flex")).0, 1.0);
 	assert_eq!(rates("factored", 1, Some("ultrafast")).0, 2.0, "a service tier limited to dates is not read");
 	assert!(entries["factored"].service_tier("ultrafast").is_none());
+
+	assert_eq!(rates("nested", 1, Some("flex")).0, 1.0, "one factor for every named price is read");
+	assert!(entries["nested"].service_tier("priority").is_none(), "factors that differ by direction are not read");
+	assert!(entries["nested"].service_tier("scale").is_none(), "a factor that leaves the input price out is not read");
+
+	assert_eq!(rates("split", 0, Some("priority")).1, 3.0, "gte 0 holds for an empty prompt");
+	assert_eq!(rates("split", 201, Some("priority")).0, 4.0, "a tier keeps the rates of the tiers below it");
+	assert_eq!(rates("split", 201, Some("priority")).1, 20.0);
 
 	assert_eq!(rates("priced", 1, Some("priority")), (0.4, 2.4, Some(0.04), None));
 	assert_eq!(entries["priced"].resolve(1, SystemTime::now(), Some("priority")).cache_write_1h, Some(0.8));

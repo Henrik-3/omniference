@@ -216,6 +216,15 @@ fn context_bound(condition: &Value) -> Option<u32> {
 	bound("gt").or_else(|| bound("gte").map(|size| size.saturating_sub(1)))
 }
 
+/// The first token count a context condition holds for (`gt N` as `N + 1`, `gte N` as `N`).
+fn context_start(condition: &Value) -> Option<u32> {
+	let bound = |key: &str| condition.get(key).and_then(Value::as_u64).and_then(|value| u32::try_from(value).ok());
+	match bound("gt") {
+		Some(size) => size.checked_add(1),
+		None => bound("gte"),
+	}
+}
+
 /// The service tier a condition names when it names nothing else but, optionally, a context size
 /// (as the token count its context tier starts at; none when no count can start above it).
 fn service_tier_of(when: &Value) -> Option<(&str, Option<u32>)> {
@@ -223,7 +232,7 @@ fn service_tier_of(when: &Value) -> Option<(&str, Option<u32>)> {
 	let tier = when.get("service_tier")?.get("equals")?.as_str()?;
 	match when.len() {
 		1 => Some((tier, None)),
-		2 => Some((tier, Some(context_bound(when.get("context")?)?.checked_add(1)?))),
+		2 => Some((tier, Some(context_start(when.get("context")?)?))),
 		_ => None,
 	}
 }
@@ -244,7 +253,7 @@ fn service_tier_factors(cost: &Value) -> BTreeMap<String, f64> {
 }
 
 /// Service tier prices from `overrides` naming a service tier, alone or with a context size (the
-/// tier's own context tiers).
+/// tier's own context tiers, each keeping the rates of the tiers below that it does not set).
 fn service_tier_prices(cost: &Value) -> BTreeMap<String, ServiceTierPricing> {
 	let mut tiers: BTreeMap<String, ServiceTierPricing> = BTreeMap::new();
 	for pointer in ["/text/input", "/text/output", "/audio/input", "/audio/output"] {
@@ -294,6 +303,20 @@ fn service_tier_prices(cost: &Value) -> BTreeMap<String, ServiceTierPricing> {
 					tier.tiers.sort_by_key(|tier| tier.min_context_tokens);
 				}
 			}
+		}
+	}
+	for service in tiers.values_mut() {
+		let mut below = PricingRates::default();
+		for tier in &mut service.tiers {
+			tier.input = tier.input.or(below.input);
+			tier.output = tier.output.or(below.output);
+			tier.cache_read = tier.cache_read.or(below.cache_read);
+			tier.cache_write = tier.cache_write.or(below.cache_write);
+			tier.cache_write_1h = tier.cache_write_1h.or(below.cache_write_1h);
+			tier.reasoning = tier.reasoning.or(below.reasoning);
+			tier.input_audio = tier.input_audio.or(below.input_audio);
+			tier.output_audio = tier.output_audio.or(below.output_audio);
+			below = tier.rates();
 		}
 	}
 	tiers
@@ -385,10 +408,31 @@ fn modality_factor(factor: &Value) -> Option<(f64, Vec<Modality>)> {
 	match factor {
 		Value::Number(number) => Some((number.as_f64()?, Vec::new())),
 		Value::Object(parts) => {
-			let parts: Vec<(f64, Modality)> = parts.iter().map(|(name, factor)| Some((factor.as_f64()?, priced_modality(name)?))).collect::<Option<_>>()?;
+			let parts: Vec<(f64, Modality)> = parts.iter().map(|(name, factor)| Some((modality_part(factor)?, priced_modality(name)?))).collect::<Option<_>>()?;
 			let first = parts.first()?.0;
 			parts.iter().all(|(factor, _)| (factor - first).abs() < 1e-12).then(|| (first, parts.into_iter().map(|(_, modality)| modality).collect()))
 		}
+		_ => None,
+	}
+}
+
+/// The factor of one modality: a number, or one number for every price it names, its input price among them.
+// shortcut: rates a nested factor leaves out (such as cache reads) are scaled with the rest; read factors per rate if that matters.
+fn modality_part(factor: &Value) -> Option<f64> {
+	if let Some(number) = factor.as_f64() {
+		return Some(number);
+	}
+	let input = factor.get("input")?;
+	input.as_f64().or_else(|| input.get("price")?.as_f64())?;
+	let leaves = factor_leaves(factor)?;
+	let first = *leaves.first()?;
+	leaves.iter().all(|leaf| (leaf - first).abs() < 1e-12).then_some(first)
+}
+
+fn factor_leaves(factor: &Value) -> Option<Vec<f64>> {
+	match factor {
+		Value::Number(number) => Some(vec![number.as_f64()?]),
+		Value::Object(parts) => parts.values().map(factor_leaves).collect::<Option<Vec<_>>>().map(|leaves| leaves.concat()),
 		_ => None,
 	}
 }
