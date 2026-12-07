@@ -1,5 +1,6 @@
 use super::schema::{ContextTier, ModelPricing, PricingRates, ServiceTierPricing, TimeWindow, Weekday};
 use crate::stream::CostDetails;
+use crate::types::Modality;
 use chrono::{DateTime, Datelike, NaiveDateTime, Timelike, Utc};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
@@ -76,22 +77,25 @@ impl ResolvedRates {
 		self.per_page = rates.per_page.or(self.per_page);
 	}
 
-	fn scale(&mut self, factor: f64) {
-		self.input *= factor;
-		self.output *= factor;
-		for rate in [
-			&mut self.cache_read,
-			&mut self.cache_write,
-			&mut self.cache_write_1h,
-			&mut self.reasoning,
-			&mut self.input_audio,
-			&mut self.output_audio,
-			&mut self.per_audio_second,
-			&mut self.per_character,
-			&mut self.per_request,
-			&mut self.per_search,
-			&mut self.per_page,
-		] {
+	fn scale(&mut self, factor: f64, modalities: &[Modality]) {
+		let all = modalities.is_empty();
+		let text = all || modalities.contains(&Modality::Text);
+		let audio = all || modalities.contains(&Modality::Audio);
+		if text || modalities.contains(&Modality::Image) {
+			self.input *= factor;
+			self.output *= factor;
+		}
+		let mut rates: Vec<&mut Option<f64>> = Vec::new();
+		if text {
+			rates.extend([&mut self.cache_read, &mut self.cache_write, &mut self.cache_write_1h, &mut self.reasoning, &mut self.per_character]);
+		}
+		if audio {
+			rates.extend([&mut self.input_audio, &mut self.output_audio, &mut self.per_audio_second]);
+		}
+		if all {
+			rates.extend([&mut self.per_request, &mut self.per_search, &mut self.per_page]);
+		}
+		for rate in rates {
 			*rate = rate.map(|rate| rate * factor);
 		}
 	}
@@ -151,9 +155,9 @@ impl ModelPricing {
 		}
 		let (factors, fixed): (Vec<&TimeWindow>, Vec<&TimeWindow>) = self.windows.iter().partition(|window| window.multiplier.is_some());
 		for window in fixed.into_iter().chain(factors) {
-			match window.contains(started_at) {
+			match window.validate().and_then(|()| window.contains(started_at)) {
 				Ok(true) => match window.multiplier {
-					Some(factor) => rates.scale(factor),
+					Some(factor) => rates.scale(factor, &window.modalities),
 					None => rates.apply(&window.rates),
 				},
 				Ok(false) => {}

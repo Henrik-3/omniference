@@ -537,7 +537,11 @@ fn models_dev_v2_time_conditions_become_time_windows() {
 			"output": {{"price": 8, "overrides": [{{"when": {{"utc_hours": {{"gte": "16:00"}}}}, "price": 4}}]}}}}}}}},
 		"weekend": {{"cost": {{"text": {{"input": {{"price": 1}}, "output": {{"price": 4}}}}, "multipliers": [{{"factor": 0.5, "when": {{"any": [
 			{{"utc_days": {{"in": ["fri","sat"]}}}}, {{"all": [{{"utc_days": {{"in": ["thu"]}}}}, {{"utc_hours": {{"gte": "23:00"}}}}]}}, {{"all": [{{"utc_days": {{"in": ["sun"]}}}}, {{"utc_hours": {{"lt": "23:00"}}}}]}}]}}}}]}}}},
-		"dated": {{"cost": {{"text": {{"input": {{"price": 1}}, "output": {{"price": 4}}}}, "multipliers": [
+		"ordered": {{"cost": {{"text": {{
+			"input": {{"price": 2, "overrides": [{{"when": {{"utc_hours": {{"gte": "16:00"}}}}, "price": 1}}]}},
+			"output": {{"price": 8, "overrides": [{{"when": {{"utc_hours": {{"gte": "12:00"}}}}, "price": 4}}, {{"when": {{"utc_hours": {{"gte": "16:00"}}}}, "price": 8}}]}}}}}}}},
+		"dated": {{"cost": {{"text": {{"input": {{"price": 1}}, "output": {{"price": 4}}}}, "audio": {{"input": {{"price": 3}}}}, "web_search": {{"price": 10}}, "multipliers": [
+			{{"when": {{"date": {{"gte": "2028-01-01"}}}}, "factor": {{"text": 2}}}},
 			{{"when": {{"date": {{"lt": "2026-12-01"}}}}, "factor": 0.5}},
 			{{"when": {{"date": {{"gte": "2027-01-01"}}}}, "factor": {{"text": 2, "audio": 2}}}},
 			{{"when": {{"batch": {{"equals": true}}}}, "factor": 0.5}},
@@ -560,7 +564,8 @@ fn models_dev_v2_time_conditions_become_time_windows() {
 
 	let hourly = entries["hourly"].resolve(1, utc(2026, 12, 7, 17, 0), None);
 	assert_eq!((hourly.input, hourly.output, hourly.cache_read), (1.0, 4.0, Some(0.1)));
-	assert_eq!(entries["hourly"].windows.len(), 1, "input and output overrides of one condition share a window");
+	assert_eq!(entries["hourly"].windows.len(), 2, "every override is a window of its own");
+	assert_eq!(entries["ordered"].resolve(1, utc(2026, 12, 7, 17, 0), None).output, 8.0, "overlapping output overrides resolve in their listed order");
 	assert_eq!(input("hourly", utc(2026, 12, 7, 15, 59)), 2.0);
 
 	assert_eq!(input("weekend", utc(2026, 12, 10, 22, 59)), 1.0, "Thursday before 23:00");
@@ -568,10 +573,13 @@ fn models_dev_v2_time_conditions_become_time_windows() {
 	assert_eq!(input("weekend", utc(2026, 12, 12, 12, 0)), 0.5);
 	assert_eq!(input("weekend", utc(2026, 12, 13, 23, 0)), 1.0, "Sunday from 23:00");
 
-	assert_eq!(entries["dated"].windows.len(), 2, "batch, service tier and per-direction factors are not read");
+	assert_eq!(entries["dated"].windows.len(), 3, "batch, service tier and per-direction factors are not read");
 	assert_eq!(input("dated", utc(2026, 11, 30, 12, 0)), 0.5);
 	assert_eq!(input("dated", utc(2026, 12, 15, 12, 0)), 1.0);
-	assert_eq!(input("dated", utc(2027, 1, 1, 0, 0)), 2.0);
+	let doubled = entries["dated"].resolve(1, utc(2027, 1, 1, 0, 0), None);
+	assert_eq!((doubled.input, doubled.input_audio, doubled.per_search), (2.0, Some(6.0), Some(0.01)), "a factor naming modalities leaves search prices alone");
+	let text_only = entries["dated"].resolve(1, utc(2028, 1, 1, 0, 0), None);
+	assert_eq!((text_only.input, text_only.input_audio), (4.0, Some(6.0)), "a text factor leaves audio prices alone");
 }
 
 #[test]
@@ -587,7 +595,8 @@ fn models_dev_v2_service_tiers_come_from_overrides_and_multipliers() {
 		"priced": {"cost": {"text": {
 			"input": {"price": 0.2, "overrides": [
 				{"when": {"context": {"gt": 272000}}, "price": 0.4},
-				{"when": {"service_tier": {"equals": "priority"}}, "price": 0.4, "cache": {"read": 0.04}},
+				{"when": {"service_tier": {"equals": "priority"}}, "price": 0.4, "cache": {"read": 0.04, "write": {"5m": 0.5, "1h": 0.8}}},
+				{"when": {"context": {"gt": 4294967295}, "service_tier": {"equals": "priority"}}, "price": 99},
 				{"when": {"context": {"gt": 272000}, "service_tier": {"equals": "priority"}}, "price": 0.8}]},
 			"output": {"price": 1.2, "overrides": [
 				{"when": {"service_tier": {"equals": "priority"}}, "price": 2.4},
@@ -607,6 +616,7 @@ fn models_dev_v2_service_tiers_come_from_overrides_and_multipliers() {
 	assert!(entries["factored"].service_tier("ultrafast").is_none());
 
 	assert_eq!(rates("priced", 1, Some("priority")), (0.4, 2.4, Some(0.04), None));
+	assert_eq!(entries["priced"].resolve(1, SystemTime::now(), Some("priority")).cache_write_1h, Some(0.8));
 	assert_eq!(rates("priced", 300_000, Some("priority")).0, 0.8);
 	assert_eq!(rates("priced", 300_000, Some("priority")).1, 3.6);
 	assert_eq!(rates("priced", 300_000, None).0, 0.4);

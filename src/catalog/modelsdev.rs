@@ -1,7 +1,7 @@
 use super::convert::raw_to_entry;
 use super::raw::{RawCatalogEntry, RawCost, RawCostTier, RawModalities, RawProvider, RawReasoningOption, RawTierSelector};
 use super::schema::{CatalogEntry, ContextTier, PricingRates, ServiceTierPricing, TimeWindow, Weekday};
-use crate::types::ProviderKind;
+use crate::types::{Modality, ProviderKind};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
@@ -123,7 +123,7 @@ fn v2_cost(cost: &Value) -> RawCost {
 		output: price(side("/image/output")).or(price(text_output)),
 		cache_read: text_input.and_then(cache_read),
 		cache_write: text_input.and_then(cache_write),
-		cache_write_1h: text_input.and_then(|prices| cache_price(prices, "write")?.get("1h")?.as_f64()),
+		cache_write_1h: text_input.and_then(cache_write_1h),
 		reasoning: text_output.and_then(|output| output.get("reasoning")).and_then(Value::as_f64),
 		input_audio: price(side("/audio/input")),
 		output_audio: price(side("/audio/output")),
@@ -164,6 +164,10 @@ fn cache_write(prices: &Value) -> Option<f64> {
 	}
 }
 
+fn cache_write_1h(prices: &Value) -> Option<f64> {
+	cache_price(prices, "write")?.get("1h")?.as_f64()
+}
+
 /// Overrides that apply above a context size become context tiers (`gt N` is v1's `size: N`).
 fn context_tiers(cost: &Value) -> Vec<RawCostTier> {
 	let mut tiers: BTreeMap<u32, RawCostTier> = BTreeMap::new();
@@ -188,7 +192,7 @@ fn context_tiers(cost: &Value) -> Vec<RawCostTier> {
 					tier.input = price;
 					tier.cache_read = cache_read(over);
 					tier.cache_write = cache_write(over);
-					tier.cache_write_1h = cache_price(over, "write").and_then(|write| write.get("1h")).and_then(Value::as_f64);
+					tier.cache_write_1h = cache_write_1h(over);
 				}
 				"/text/output" => {
 					tier.output = price;
@@ -212,13 +216,14 @@ fn context_bound(condition: &Value) -> Option<u32> {
 	bound("gt").or_else(|| bound("gte").map(|size| size.saturating_sub(1)))
 }
 
-/// The service tier a condition names when it names nothing else but, optionally, a context size.
+/// The service tier a condition names when it names nothing else but, optionally, a context size
+/// (as the token count its context tier starts at; none when no count can start above it).
 fn service_tier_of(when: &Value) -> Option<(&str, Option<u32>)> {
 	let when = when.as_object()?;
 	let tier = when.get("service_tier")?.get("equals")?.as_str()?;
 	match when.len() {
 		1 => Some((tier, None)),
-		2 => Some((tier, Some(context_bound(when.get("context")?)?))),
+		2 => Some((tier, Some(context_bound(when.get("context")?)?.checked_add(1)?))),
 		_ => None,
 	}
 }
@@ -233,7 +238,7 @@ fn service_tier_factors(cost: &Value) -> BTreeMap<String, f64> {
 			let (tier, None) = service_tier_of(multiplier.get("when")?)? else {
 				return None;
 			};
-			Some((tier.to_string(), multiplier.get("factor").and_then(single_factor)?))
+			Some((tier.to_string(), multiplier.get("factor").and_then(modality_factor)?.0))
 		})
 		.collect()
 }
@@ -253,7 +258,7 @@ fn service_tier_prices(cost: &Value) -> BTreeMap<String, ServiceTierPricing> {
 			let tier = tiers.entry(name.to_string()).or_default();
 			let mut rates = match context {
 				None => tier.rates.clone(),
-				Some(size) => tier.tiers.iter().find(|tier| tier.min_context_tokens == size + 1).map(ContextTier::rates).unwrap_or_default(),
+				Some(size) => tier.tiers.iter().find(|tier| tier.min_context_tokens == size).map(ContextTier::rates).unwrap_or_default(),
 			};
 			let price = over.get("price").and_then(Value::as_f64);
 			match pointer {
@@ -261,6 +266,7 @@ fn service_tier_prices(cost: &Value) -> BTreeMap<String, ServiceTierPricing> {
 					rates.input = price;
 					rates.cache_read = cache_read(over);
 					rates.cache_write = cache_write(over);
+					rates.cache_write_1h = cache_write_1h(over);
 				}
 				"/text/output" => {
 					rates.output = price;
@@ -272,13 +278,14 @@ fn service_tier_prices(cost: &Value) -> BTreeMap<String, ServiceTierPricing> {
 			match context {
 				None => tier.rates = rates,
 				Some(size) => {
-					tier.tiers.retain(|tier| tier.min_context_tokens != size + 1);
+					tier.tiers.retain(|tier| tier.min_context_tokens != size);
 					tier.tiers.push(ContextTier {
-						min_context_tokens: size + 1,
+						min_context_tokens: size,
 						input: rates.input,
 						output: rates.output,
 						cache_read: rates.cache_read,
 						cache_write: rates.cache_write,
+						cache_write_1h: rates.cache_write_1h,
 						reasoning: rates.reasoning,
 						input_audio: rates.input_audio,
 						output_audio: rates.output_audio,
@@ -334,35 +341,30 @@ impl TimeSet {
 }
 
 /// Time windows for the `multipliers` and the price `overrides` whose condition is only about the
-/// UTC time of day, weekday and date.
+/// UTC time of day, weekday and date. Each override becomes windows of its own, in the order its
+/// side lists them, so overlapping overrides of one side resolve in that order.
 fn time_windows(cost: &Value) -> Vec<TimeWindow> {
 	let mut windows = Vec::new();
 	for multiplier in cost.get("multipliers").and_then(Value::as_array).into_iter().flatten() {
-		let factor = multiplier.get("factor").and_then(single_factor);
-		if let (Some(factor), Some(time)) = (factor, multiplier.get("when").and_then(time_set)) {
-			windows.extend(windows_for(&time, None, Some(factor)));
+		let factor = multiplier.get("factor").and_then(modality_factor);
+		if let (Some((factor, modalities)), Some(time)) = (factor, multiplier.get("when").and_then(time_set)) {
+			windows.extend(windows_for(&time, None, Some(factor), &modalities));
 		}
 	}
-	let mut overrides: Vec<(String, TimeSet, PricingRates)> = Vec::new();
 	for pointer in ["/text/input", "/text/output", "/audio/input", "/audio/output"] {
 		let Some(side) = cost.pointer(pointer).filter(|side| side.get("unit").is_none()) else {
 			continue;
 		};
 		for over in side.get("overrides").and_then(Value::as_array).into_iter().flatten() {
-			let Some(when) = over.get("when") else { continue };
-			let Some(time) = time_set(when) else { continue };
-			let key = when.to_string();
-			let index = overrides.iter().position(|(seen, ..)| *seen == key).unwrap_or_else(|| {
-				overrides.push((key, time, PricingRates::default()));
-				overrides.len() - 1
-			});
-			let rates = &mut overrides[index].2;
+			let Some(time) = over.get("when").and_then(time_set) else { continue };
+			let mut rates = PricingRates::default();
 			let price = over.get("price").and_then(Value::as_f64);
 			match pointer {
 				"/text/input" => {
 					rates.input = price;
 					rates.cache_read = cache_read(over);
 					rates.cache_write = cache_write(over);
+					rates.cache_write_1h = cache_write_1h(over);
 				}
 				"/text/output" => {
 					rates.output = price;
@@ -371,23 +373,31 @@ fn time_windows(cost: &Value) -> Vec<TimeWindow> {
 				"/audio/input" => rates.input_audio = price,
 				_ => rates.output_audio = price,
 			}
+			windows.extend(windows_for(&time, Some(rates), None, &[]));
 		}
-	}
-	for (_, time, rates) in overrides {
-		windows.extend(windows_for(&time, Some(rates), None));
 	}
 	windows
 }
 
-/// One factor for every rate; a factor that differs by modality or direction is not read.
-fn single_factor(factor: &Value) -> Option<f64> {
+/// One factor and the modalities it scales (none: every rate). An object factor names modalities
+/// with one number each; one that differs by modality, or by direction inside a modality, is not read.
+fn modality_factor(factor: &Value) -> Option<(f64, Vec<Modality>)> {
 	match factor {
-		Value::Number(number) => number.as_f64(),
+		Value::Number(number) => Some((number.as_f64()?, Vec::new())),
 		Value::Object(parts) => {
-			let factors: Vec<f64> = parts.values().map(single_factor).collect::<Option<_>>()?;
-			let first = *factors.first()?;
-			factors.iter().all(|factor| (factor - first).abs() < 1e-12).then_some(first)
+			let parts: Vec<(f64, Modality)> = parts.iter().map(|(name, factor)| Some((factor.as_f64()?, priced_modality(name)?))).collect::<Option<_>>()?;
+			let first = parts.first()?.0;
+			parts.iter().all(|(factor, _)| (factor - first).abs() < 1e-12).then(|| (first, parts.into_iter().map(|(_, modality)| modality).collect()))
 		}
+		_ => None,
+	}
+}
+
+fn priced_modality(name: &str) -> Option<Modality> {
+	match name {
+		"text" => Some(Modality::Text),
+		"audio" => Some(Modality::Audio),
+		"image" => Some(Modality::Image),
 		_ => None,
 	}
 }
@@ -456,7 +466,7 @@ fn clock(minute: usize) -> String {
 
 /// The windows covering a time set: one per run of minutes inside a day, runs at the same time of
 /// day joined over their weekdays.
-fn windows_for(time: &TimeSet, rates: Option<PricingRates>, multiplier: Option<f64>) -> Vec<TimeWindow> {
+fn windows_for(time: &TimeSet, rates: Option<PricingRates>, multiplier: Option<f64>, modalities: &[Modality]) -> Vec<TimeWindow> {
 	if time.from.as_ref().zip(time.until.as_ref()).is_some_and(|(from, until)| from >= until) {
 		return Vec::new();
 	}
@@ -464,8 +474,7 @@ fn windows_for(time: &TimeSet, rates: Option<PricingRates>, multiplier: Option<f
 	for (day, (_, weekday)) in WEEKDAYS.iter().enumerate() {
 		let minutes = &time.week[day * DAY..(day + 1) * DAY];
 		let mut start = None;
-		for minute in 0..=DAY {
-			let holds = minute < DAY && minutes[minute];
+		for (minute, holds) in minutes.iter().copied().chain([false]).enumerate() {
 			match (holds, start) {
 				(true, None) => start = Some(minute),
 				(false, Some(from)) => {
@@ -489,6 +498,7 @@ fn windows_for(time: &TimeSet, rates: Option<PricingRates>, multiplier: Option<f
 			from: time.from.clone(),
 			until: time.until.clone(),
 			multiplier,
+			modalities: modalities.to_vec(),
 			rates: rates.clone().unwrap_or_default(),
 		})
 		.collect()

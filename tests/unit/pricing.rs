@@ -11,7 +11,7 @@ use omniference::catalog::{
 use omniference::middleware::cost::{CostFinalization, CostMiddleware, CostRecord, CostSink};
 use omniference::middleware::{ChatStream, Middleware, RequestHandler};
 use omniference::stream::{CostDetails, StreamEvent};
-use omniference::types::ChatRequestIR;
+use omniference::types::{ChatRequestIR, Modality};
 use std::sync::Arc;
 use std::time::SystemTime;
 use tokio_util::sync::CancellationToken;
@@ -50,6 +50,7 @@ fn window(days: Vec<Weekday>, start: &str, end: &str, timezone: &str) -> TimeWin
 		from: None,
 		until: None,
 		multiplier: None,
+		modalities: Vec::new(),
 		rates: rates(0.5, 0.5),
 	}
 }
@@ -376,6 +377,42 @@ fn multiplier_windows_stack_on_every_other_layer_in_any_order() {
 	assert_eq!(pricing.resolve(1, at(2026, 12, 2, 19, 30), None).input, 0.125);
 	assert_eq!(pricing.resolve(1, at(2026, 12, 9, 18, 30), None).input, 1.0);
 	assert_eq!(pricing.resolve(1, at(2026, 12, 9, 12, 0), None).input, 2.0);
+}
+
+#[test]
+fn invalid_windows_never_apply() {
+	let negative = TimeWindow {
+		multiplier: Some(-1.0),
+		rates: PricingRates::default(),
+		..window(Vec::new(), "00:00", "24:00", "UTC")
+	};
+	let both = TimeWindow {
+		multiplier: Some(0.5),
+		..window(Vec::new(), "00:00", "24:00", "UTC")
+	};
+	let pricing = ModelPricing {
+		windows: vec![negative, both],
+		..base()
+	};
+	assert_eq!(pricing.resolve(1, noon(), None).input, base().input);
+}
+
+#[test]
+fn a_multiplier_scales_only_the_modalities_it_names() {
+	let text = TimeWindow {
+		multiplier: Some(2.0),
+		modalities: vec![Modality::Text],
+		rates: PricingRates::default(),
+		..window(Vec::new(), "00:00", "24:00", "UTC")
+	};
+	let pricing = ModelPricing {
+		input_audio: Some(4.0),
+		per_search: Some(0.01),
+		windows: vec![text],
+		..base()
+	};
+	let resolved = pricing.resolve(1, noon(), None);
+	assert_eq!((resolved.input, resolved.input_audio, resolved.per_search), (base().input * 2.0, Some(4.0), Some(0.01)));
 }
 
 #[test]
