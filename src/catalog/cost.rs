@@ -1,6 +1,6 @@
 use super::schema::{ContextTier, ModelPricing, PricingRates, ServiceTierPricing, TimeWindow, Weekday};
 use crate::stream::CostDetails;
-use chrono::{DateTime, Datelike, Timelike, Utc};
+use chrono::{DateTime, Datelike, NaiveDateTime, Timelike, Utc};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use std::time::SystemTime;
@@ -75,6 +75,26 @@ impl ResolvedRates {
 		self.per_search = rates.per_search.or(self.per_search);
 		self.per_page = rates.per_page.or(self.per_page);
 	}
+
+	fn scale(&mut self, factor: f64) {
+		self.input *= factor;
+		self.output *= factor;
+		for rate in [
+			&mut self.cache_read,
+			&mut self.cache_write,
+			&mut self.cache_write_1h,
+			&mut self.reasoning,
+			&mut self.input_audio,
+			&mut self.output_audio,
+			&mut self.per_audio_second,
+			&mut self.per_character,
+			&mut self.per_request,
+			&mut self.per_search,
+			&mut self.per_page,
+		] {
+			*rate = rate.map(|rate| rate * factor);
+		}
+	}
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -87,6 +107,12 @@ pub enum PricingError {
 	InvalidTime(String),
 	#[error("unknown timezone `{0}`")]
 	InvalidTimezone(String),
+	#[error("invalid date and time `{0}`, expected YYYY-MM-DDTHH:MM")]
+	InvalidDateTime(String),
+	#[error("date range must end after it starts")]
+	EmptyDateRange,
+	#[error("a window with a multiplier cannot set rates")]
+	MultiplierWithRates,
 }
 
 impl ModelPricing {
@@ -96,7 +122,8 @@ impl ModelPricing {
 	/// Time windows are matched against the request **start** time, never its end, so a
 	/// request that starts inside a discount window is billed at the window rate even if it
 	/// finishes after the window closes. An unknown or absent service tier uses no
-	/// service-tier rates. Invalid windows never match and are logged.
+	/// service-tier rates. Windows with rates apply in list order, then every matching window with a
+	/// `multiplier` scales the result. Invalid windows never match and are logged.
 	pub fn resolve(&self, input_tokens: u32, started_at: SystemTime, service_tier: Option<&str>) -> ResolvedRates {
 		let mut rates = ResolvedRates {
 			input: self.input,
@@ -122,9 +149,13 @@ impl ModelPricing {
 				rates.apply(&tier.rates());
 			}
 		}
-		for window in &self.windows {
+		let (factors, fixed): (Vec<&TimeWindow>, Vec<&TimeWindow>) = self.windows.iter().partition(|window| window.multiplier.is_some());
+		for window in fixed.into_iter().chain(factors) {
 			match window.contains(started_at) {
-				Ok(true) => rates.apply(&window.rates),
+				Ok(true) => match window.multiplier {
+					Some(factor) => rates.scale(factor),
+					None => rates.apply(&window.rates),
+				},
 				Ok(false) => {}
 				Err(error) => tracing::warn!(%error, "ignoring invalid pricing window"),
 			}
@@ -172,7 +203,24 @@ impl TimeWindow {
 		parse_minutes(&self.start)?;
 		parse_minutes(&self.end)?;
 		parse_timezone(&self.timezone)?;
+		let (from, until) = self.date_range()?;
+		if from.zip(until).is_some_and(|(from, until)| from >= until) {
+			return Err(PricingError::EmptyDateRange);
+		}
+		if let Some(factor) = self.multiplier {
+			if !factor.is_finite() || factor < 0.0 {
+				return Err(PricingError::InvalidRate("multiplier"));
+			}
+			if self.rates != PricingRates::default() {
+				return Err(PricingError::MultiplierWithRates);
+			}
+		}
 		validate_rates(&self.rates)
+	}
+
+	/// The parsed `from` and `until` bounds, local time in `timezone`.
+	pub fn date_range(&self) -> Result<(Option<NaiveDateTime>, Option<NaiveDateTime>), PricingError> {
+		Ok((parse_date_time(self.from.as_deref())?, parse_date_time(self.until.as_deref())?))
 	}
 
 	/// Whether `at` falls inside this window, evaluated in the window's timezone.
@@ -180,6 +228,11 @@ impl TimeWindow {
 		let start = parse_minutes(&self.start)?;
 		let end = parse_minutes(&self.end)?;
 		let local = DateTime::<Utc>::from(at).with_timezone(&parse_timezone(&self.timezone)?);
+		let (from, until) = self.date_range()?;
+		let naive = local.naive_local();
+		if from.is_some_and(|from| naive < from) || until.is_some_and(|until| naive >= until) {
+			return Ok(false);
+		}
 		let minute = local.hour() * 60 + local.minute();
 		let today = weekday(local.weekday());
 		let yesterday = weekday(local.weekday().pred());
@@ -211,6 +264,12 @@ fn parse_minutes(value: &str) -> Result<u32, PricingError> {
 		(0..=23, 0..=59) | (24, 0) => Ok(hours * 60 + minutes),
 		_ => Err(invalid()),
 	}
+}
+
+fn parse_date_time(value: Option<&str>) -> Result<Option<NaiveDateTime>, PricingError> {
+	value
+		.map(|value| NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M").map_err(|_| PricingError::InvalidDateTime(value.to_string())))
+		.transpose()
 }
 
 fn parse_timezone(value: &str) -> Result<Tz, PricingError> {

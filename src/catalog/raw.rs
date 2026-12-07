@@ -1,3 +1,5 @@
+use super::schema::{ServiceTierPricing, TimeWindow};
+use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -18,6 +20,14 @@ pub struct RawCost {
 	#[serde(default)]
 	pub tiers: Vec<RawCostTier>,
 	pub context_over_200k: Option<RawCostTier>,
+	#[serde(default)]
+	pub windows: Vec<TimeWindow>,
+	/// Service tiers with prices of their own.
+	#[serde(default)]
+	pub service_tiers: BTreeMap<String, ServiceTierPricing>,
+	/// Service tiers priced as a factor on the token rates, context tiers included.
+	#[serde(default)]
+	pub service_tier_factors: BTreeMap<String, f64>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

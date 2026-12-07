@@ -47,6 +47,9 @@ fn window(days: Vec<Weekday>, start: &str, end: &str, timezone: &str) -> TimeWin
 		start: start.to_string(),
 		end: end.to_string(),
 		timezone: timezone.to_string(),
+		from: None,
+		until: None,
+		multiplier: None,
 		rates: rates(0.5, 0.5),
 	}
 }
@@ -324,6 +327,88 @@ fn invalid_windows_never_match_and_fail_validation() {
 	assert_eq!(bad_zone.validate(), Err(PricingError::InvalidTimezone("Mars/Olympus".to_string())));
 	assert!(window(Vec::new(), "9:00", "10:00", "UTC").validate().is_err());
 	assert!(window(Vec::new(), "00:00", "24:00", "Europe/Berlin").validate().is_ok());
+}
+
+#[test]
+fn window_with_dates_applies_only_inside_its_range_in_its_timezone() {
+	let promotion = TimeWindow {
+		from: Some("2026-12-01T00:00".to_string()),
+		until: Some("2026-12-15T00:00".to_string()),
+		..window(Vec::new(), "00:00", "24:00", "Europe/Berlin")
+	};
+
+	assert!(!promotion.contains(at(2026, 11, 30, 22, 59)).unwrap());
+	assert!(promotion.contains(at(2026, 11, 30, 23, 0)).unwrap());
+	assert!(promotion.contains(at(2026, 12, 14, 22, 59)).unwrap());
+	assert!(!promotion.contains(at(2026, 12, 14, 23, 0)).unwrap());
+
+	let open_ended = TimeWindow {
+		from: Some("2026-12-01T00:00".to_string()),
+		..window(vec![Weekday::Mon], "09:00", "17:00", "UTC")
+	};
+	assert!(!open_ended.contains(at(2026, 11, 30, 10, 0)).unwrap());
+	assert!(open_ended.contains(at(2027, 3, 1, 10, 0)).unwrap());
+	assert!(!open_ended.contains(at(2027, 3, 2, 10, 0)).unwrap());
+}
+
+#[test]
+fn multiplier_windows_stack_on_every_other_layer_in_any_order() {
+	let promotion = TimeWindow {
+		from: Some("2026-12-01T00:00".to_string()),
+		until: Some("2026-12-04T00:00".to_string()),
+		multiplier: Some(0.5),
+		rates: PricingRates::default(),
+		..window(Vec::new(), "00:00", "24:00", "UTC")
+	};
+	let evening = TimeWindow {
+		multiplier: Some(0.5),
+		rates: PricingRates::default(),
+		..window(Vec::new(), "18:00", "22:00", "UTC")
+	};
+	let fixed = window(Vec::new(), "19:00", "20:00", "UTC");
+	let pricing = ModelPricing {
+		windows: vec![promotion, evening, fixed],
+		..base()
+	};
+
+	assert_eq!(pricing.resolve(1, at(2026, 12, 2, 12, 0), None).input, 1.0);
+	assert_eq!(pricing.resolve(1, at(2026, 12, 2, 18, 30), None).output, 2.5);
+	assert_eq!(pricing.resolve(1, at(2026, 12, 2, 19, 30), None).input, 0.125);
+	assert_eq!(pricing.resolve(1, at(2026, 12, 9, 18, 30), None).input, 1.0);
+	assert_eq!(pricing.resolve(1, at(2026, 12, 9, 12, 0), None).input, 2.0);
+}
+
+#[test]
+fn multiplier_windows_are_validated() {
+	let negative = TimeWindow {
+		multiplier: Some(-1.0),
+		rates: PricingRates::default(),
+		..window(Vec::new(), "00:00", "24:00", "UTC")
+	};
+	let both = TimeWindow {
+		multiplier: Some(0.5),
+		..window(Vec::new(), "00:00", "24:00", "UTC")
+	};
+
+	assert_eq!(negative.validate(), Err(PricingError::InvalidRate("multiplier")));
+	assert_eq!(both.validate(), Err(PricingError::MultiplierWithRates));
+}
+
+#[test]
+fn window_dates_are_validated() {
+	let bad = TimeWindow {
+		from: Some("2026-12-01".to_string()),
+		..window(Vec::new(), "00:00", "24:00", "UTC")
+	};
+	let reversed = TimeWindow {
+		from: Some("2026-12-15T00:00".to_string()),
+		until: Some("2026-12-15T00:00".to_string()),
+		..window(Vec::new(), "00:00", "24:00", "UTC")
+	};
+
+	assert_eq!(bad.validate(), Err(PricingError::InvalidDateTime("2026-12-01".to_string())));
+	assert_eq!(reversed.validate(), Err(PricingError::EmptyDateRange));
+	assert!(!bad.contains(noon()).unwrap_or(false));
 }
 
 #[test]
