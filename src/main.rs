@@ -24,6 +24,7 @@ async fn main() -> anyhow::Result<()> {
 				reported_cost: None,
 				protocols: Vec::new(),
 				paths: Default::default(),
+				chat_protocol: None,
 			},
 			enabled: true,
 			catalog_provider_slug: None,

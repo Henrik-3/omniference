@@ -61,6 +61,7 @@ fn ir(base_url: &str, messages: Vec<Message>) -> ChatRequestIR {
 					reported_cost: None,
 					protocols: Vec::new(),
 					paths: Default::default(),
+					chat_protocol: None,
 				},
 				catalog_provider_slug: None,
 				profile: None,
@@ -354,6 +355,7 @@ mod discovery {
 			reported_cost: None,
 			protocols: Vec::new(),
 			paths: Default::default(),
+			chat_protocol: None,
 		}
 	}
 

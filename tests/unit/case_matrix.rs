@@ -429,6 +429,7 @@ fn provider_config(kind: ProviderKind, base_url: String, vendor: Option<String>)
 			reported_cost: None,
 			protocols,
 			paths: Default::default(),
+			chat_protocol: None,
 		},
 		catalog_provider_slug: vendor,
 		profile: None,

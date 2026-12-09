@@ -105,6 +105,11 @@ pub struct ProviderEndpoint {
 	/// another route goes out in the OpenAI shape; see [`crate::router::Route`].
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub protocols: Vec<Protocol>,
+	/// The chat protocol the endpoint speaks in place of its kind's ([`ProviderKind::chat_protocol`]), such as an
+	/// OpenAI-compatible server that takes only Responses or Messages: chat requests in another protocol are converted
+	/// to it instead of to the kind's. `None` keeps the kind's; a protocol that is not a chat protocol is ignored.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub chat_protocol: Option<Protocol>,
 	/// Paths the endpoint serves a route under when it is not the usual one, keyed by the usual path:
 	/// `{"/v1/responses": "/openai/v1/responses"}`. See [`Self::url`].
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -121,10 +126,26 @@ impl ProviderEndpoint {
 		format!("{}/{}", self.base_url.trim_end_matches('/'), path)
 	}
 
+	/// The chat protocol chat requests are converted to: [`Self::chat_protocol`] when set, else the kind's.
+	#[must_use]
+	pub fn main_chat_protocol(&self) -> Option<Protocol> {
+		self.chat_protocol.filter(|protocol| Protocol::CHAT.contains(protocol)).or_else(|| self.kind.chat_protocol())
+	}
+
+	/// The kind of the adapter chat requests go through when they are not forwarded in a listed protocol: the adapter
+	/// of [`Self::chat_protocol`] when it replaces the kind's, else the kind's own.
+	#[must_use]
+	pub fn chat_adapter_kind(&self) -> ProviderKind {
+		self.chat_protocol
+			.filter(|protocol| Protocol::CHAT.contains(protocol) && self.kind.chat_protocol() != Some(*protocol))
+			.and_then(Protocol::adapter_kind)
+			.unwrap_or_else(|| self.kind.clone())
+	}
+
 	/// Whether the endpoint takes requests of `protocol` unchanged.
 	#[must_use]
 	pub fn speaks(&self, protocol: Protocol) -> bool {
-		self.kind.chat_protocol() == Some(protocol) || self.protocols.contains(&protocol)
+		self.main_chat_protocol() == Some(protocol) || self.protocols.contains(&protocol)
 	}
 
 }
@@ -140,6 +161,7 @@ impl std::fmt::Debug for ProviderEndpoint {
 			.field("timeout", &self.timeout)
 			.field("reported_cost", &self.reported_cost)
 			.field("protocols", &self.protocols)
+			.field("chat_protocol", &self.chat_protocol)
 			.field("paths", &self.paths)
 			.finish()
 	}
@@ -179,7 +201,7 @@ impl ProviderConfig {
 	/// How a request arriving in `inbound` reaches the provider; `None` when the provider does not serve it.
 	#[must_use]
 	pub fn route(&self, inbound: Protocol) -> Option<crate::router::Route> {
-		crate::router::Route::of(&self.endpoint.kind, self.vendor_slug(), &self.endpoint.protocols, inbound)
+		crate::router::Route::of(&self.endpoint.kind, self.vendor_slug(), &self.endpoint.protocols, self.endpoint.main_chat_protocol(), inbound)
 	}
 
 	/// The protocol a decision request goes out in: its own when the provider serves it, else the first one it
@@ -1075,6 +1097,7 @@ impl Default for ChatRequestIR {
 						reported_cost: None,
 						protocols: Vec::new(),
 						paths: Default::default(),
+						chat_protocol: None,
 					},
 					catalog_provider_slug: None,
 					profile: None,

@@ -189,6 +189,7 @@ pub fn provider_config(target: &LiveTarget, proxy_url: String, api_key: String) 
 			reported_cost: None,
 			protocols: Vec::new(),
 			paths: Default::default(),
+			chat_protocol: None,
 		},
 		catalog_provider_slug: target.vendor.clone(),
 		profile: None,

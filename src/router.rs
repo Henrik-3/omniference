@@ -5,7 +5,7 @@ use std::{collections::HashMap, sync::Arc};
 
 /// How a request that arrives in one protocol reaches a provider: forwarded 1:1 when the provider serves that
 /// protocol (its kind's own, [`crate::types::ProviderKind::own_protocols`], or listed on the endpoint), otherwise
-/// converted: a chat request to the kind's chat protocol, a decision request to another decision protocol the
+/// converted: a chat request to the endpoint's main chat protocol ([`crate::types::ProviderEndpoint::main_chat_protocol`]), a decision request to another decision protocol the
 /// provider serves, and another route to the kind's own API ([`crate::types::ProviderKind::own_api`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Route {
@@ -16,16 +16,19 @@ pub struct Route {
 }
 
 impl Route {
-	/// The route of `inbound` to an endpoint of `kind` for `vendor` that lists `protocols`; `None` when it is
-	/// served in no way.
+	/// The route of `inbound` to an endpoint of `kind` for `vendor` that lists `protocols` and speaks `chat_protocol`
+	/// as its main chat protocol (the kind's, unless the endpoint replaces it); `None` when it is served in no way.
 	#[must_use]
-	pub fn of(kind: &ProviderKind, vendor: Option<&str>, protocols: &[Protocol], inbound: Protocol) -> Option<Self> {
-		let serves = |protocol: &Protocol| kind.own_protocols(vendor).contains(protocol) || protocols.contains(protocol);
+	pub fn of(kind: &ProviderKind, vendor: Option<&str>, protocols: &[Protocol], chat_protocol: Option<Protocol>, inbound: Protocol) -> Option<Self> {
+		let serves = |protocol: &Protocol| {
+			protocols.contains(protocol)
+				|| if Protocol::CHAT.contains(protocol) { chat_protocol == Some(*protocol) } else { kind.own_protocols(vendor).contains(protocol) }
+		};
 		let converted = |outbound| Some(Self { inbound, outbound, native: false });
 		if serves(&inbound) {
 			Some(Self { inbound, outbound: Some(inbound), native: true })
 		} else if Protocol::CHAT.contains(&inbound) {
-			converted(kind.chat_protocol())
+			converted(chat_protocol)
 		} else if Protocol::DECISIONS.contains(&inbound) {
 			Protocol::DECISIONS.into_iter().find(serves).and_then(|outbound| converted(Some(outbound)))
 		} else if kind.own_api().contains(&inbound) {
@@ -37,8 +40,8 @@ impl Route {
 
 	/// The routes of the `inbounds` the endpoint serves, such as [`Protocol::for_model_type`] of a model.
 	#[must_use]
-	pub fn all_for(kind: &ProviderKind, vendor: Option<&str>, protocols: &[Protocol], inbounds: &[Protocol]) -> Vec<Self> {
-		inbounds.iter().filter_map(|inbound| Self::of(kind, vendor, protocols, *inbound)).collect()
+	pub fn all_for(kind: &ProviderKind, vendor: Option<&str>, protocols: &[Protocol], chat_protocol: Option<Protocol>, inbounds: &[Protocol]) -> Vec<Self> {
+		inbounds.iter().filter_map(|inbound| Self::of(kind, vendor, protocols, chat_protocol, *inbound)).collect()
 	}
 }
 
@@ -99,7 +102,8 @@ impl Router {
 			Some(adapter) => adapter,
 			None => self
 				.registry
-				.resolve(&ir.model.provider.name, &kind)
+				.for_provider(&ir.model.provider.name)
+				.or_else(|| self.registry.get(&ir.model.provider.endpoint.chat_adapter_kind()))
 				.ok_or_else(|| crate::adapters::AdapterError::internal(format!("no adapter for provider {} ({:?})", ir.model.provider.name, kind)))?,
 		};
 
@@ -120,7 +124,7 @@ impl Router {
 		let endpoint = &ir.model.provider.endpoint;
 		let Some(protocol) = ir
 			.wire_protocol()
-			.filter(|protocol| endpoint.kind.chat_protocol() != Some(*protocol) && endpoint.protocols.contains(protocol))
+			.filter(|protocol| endpoint.main_chat_protocol() != Some(*protocol) && endpoint.protocols.contains(protocol))
 		else {
 			return Ok(None);
 		};

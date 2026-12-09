@@ -14,6 +14,7 @@ fn endpoint() -> ProviderEndpoint {
 		reported_cost: None,
 		protocols: Vec::new(),
 		paths: Default::default(),
+		chat_protocol: None,
 	}
 }
 

@@ -73,6 +73,7 @@ fn provider(kind: ProviderKind, base_url: String) -> ProviderConfig {
 			reported_cost: None,
 			protocols,
 			paths: Default::default(),
+			chat_protocol: None,
 		},
 		enabled: true,
 		catalog_provider_slug: None,

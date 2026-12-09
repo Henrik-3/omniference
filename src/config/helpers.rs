@@ -24,6 +24,7 @@ pub fn create_endpoint_from_config(provider: &crate::config::TestProviderConfig)
 			reported_cost: None,
 			protocols: Vec::new(),
 			paths: Default::default(),
+			chat_protocol: None,
 		},
 		catalog_provider_slug: None,
 		profile: None,

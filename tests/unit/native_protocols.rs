@@ -29,6 +29,7 @@ fn endpoint(kind: ProviderKind, base_url: &str, protocols: Vec<Protocol>) -> Pro
 		reported_cost: None,
 		protocols,
 		paths: Default::default(),
+		chat_protocol: None,
 	}
 }
 
@@ -137,19 +138,19 @@ async fn run(request: ChatRequestIR) -> Vec<StreamEvent> {
 
 #[test]
 fn routes_follow_the_listed_protocols() {
-	let routes = Route::all_for(&ProviderKind::OpenRouter, None, &[Protocol::Messages], &Protocol::CHAT);
+	let routes = Route::all_for(&ProviderKind::OpenRouter, None, &[Protocol::Messages], Some(Protocol::Responses), &Protocol::CHAT);
 	let plan = |inbound| routes.iter().find(|route| route.inbound == inbound).copied().expect("route");
 	assert_eq!(plan(Protocol::Chat), Route { inbound: Protocol::Chat, outbound: Some(Protocol::Responses), native: false });
 	assert!(plan(Protocol::Responses).native);
 	assert_eq!(plan(Protocol::Messages), Route { inbound: Protocol::Messages, outbound: Some(Protocol::Messages), native: true });
 
-	let gemini = Route::of(&ProviderKind::Google, None, &[], Protocol::Chat).expect("converted");
+	let gemini = Route::of(&ProviderKind::Google, None, &[], None, Protocol::Chat).expect("converted");
 	assert_eq!((gemini.outbound, gemini.native), (None, false));
 }
 
 #[test]
 fn other_routes_are_the_kinds_own_or_listed() {
-	let route = |kind: ProviderKind, vendor: Option<&str>, listed: &[Protocol], inbound| Route::of(&kind, vendor, listed, inbound).map(|route| (route.outbound, route.native));
+	let route = |kind: ProviderKind, vendor: Option<&str>, listed: &[Protocol], inbound| Route::of(&kind, vendor, listed, kind.chat_protocol(), inbound).map(|route| (route.outbound, route.native));
 	let native = |protocol| Some((Some(protocol), true));
 
 	assert_eq!(route(ProviderKind::OpenAICompat, None, &[], Protocol::Embeddings), None);
@@ -253,6 +254,40 @@ async fn unlisted_protocols_are_converted_to_the_kinds_own() {
 	let mut upstream = upstream().await;
 	run(chat_ir(provider(endpoint(ProviderKind::OpenRouter, &upstream.base_url(), Vec::new()), "openrouter"))).await;
 	assert_eq!(upstream.requests_to("/v1/responses").len(), 1);
+	assert!(upstream.requests_to("/v1/chat/completions").is_empty());
+}
+
+#[test]
+fn an_endpoints_chat_protocol_replaces_its_kinds() {
+	let routes = Route::all_for(&ProviderKind::OpenAICompat, None, &[], Some(Protocol::Responses), &Protocol::CHAT);
+	let plan = |inbound| routes.iter().find(|route| route.inbound == inbound).map(|route| (route.outbound, route.native));
+	assert_eq!(plan(Protocol::Chat), Some((Some(Protocol::Responses), false)));
+	assert_eq!(plan(Protocol::Responses), Some((Some(Protocol::Responses), true)));
+	assert_eq!(plan(Protocol::Messages), Some((Some(Protocol::Responses), false)));
+
+	let mut messages_only = endpoint(ProviderKind::OpenAICompat, "http://x", Vec::new());
+	messages_only.chat_protocol = Some(Protocol::Messages);
+	assert!(messages_only.speaks(Protocol::Messages) && !messages_only.speaks(Protocol::Chat));
+	assert_eq!(messages_only.chat_adapter_kind(), ProviderKind::Anthropic);
+	messages_only.chat_protocol = Some(Protocol::Embeddings);
+	assert_eq!(messages_only.main_chat_protocol(), Some(Protocol::Chat));
+	assert_eq!(endpoint(ProviderKind::OpenRouter, "http://x", Vec::new()).chat_adapter_kind(), ProviderKind::OpenRouter);
+}
+
+#[tokio::test]
+async fn chat_requests_are_converted_to_the_endpoints_chat_protocol() {
+	let mut upstream = upstream().await;
+	let mut responses_only = endpoint(ProviderKind::OpenAICompat, &upstream.base_url(), Vec::new());
+	responses_only.chat_protocol = Some(Protocol::Responses);
+	run(chat_ir(provider(responses_only, "vllm"))).await;
+	assert_eq!(upstream.requests_to("/v1/responses").len(), 1);
+
+	let mut messages_only = endpoint(ProviderKind::OpenAICompat, &upstream.base_url(), Vec::new());
+	messages_only.chat_protocol = Some(Protocol::Messages);
+	let events = run(chat_ir(provider(messages_only, "vllm"))).await;
+	assert!(!events.iter().any(|event| matches!(event, StreamEvent::Error { .. })), "{events:?}");
+	let sent = upstream.requests_to("/v1/messages").pop().expect("sent to messages");
+	assert_eq!(sent.header("authorization"), Some("Bearer router-key"));
 	assert!(upstream.requests_to("/v1/chat/completions").is_empty());
 }
 
