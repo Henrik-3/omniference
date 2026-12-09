@@ -192,7 +192,7 @@ impl Skin for OpenAIResponsesSkin {
 
 	fn external_to_ir(req: Self::Request, model: ModelRef) -> anyhow::Result<crate::ChatRequestIR> {
 		let original_request = serde_json::to_value(&req)?;
-		let provider_kind = model.provider.endpoint.kind.clone();
+		let adapter_kind = model.provider.endpoint.chat_adapter_kind();
 		let takes_raw = crate::skins::openai::responses::tools::takes_raw_responses(&model.provider.endpoint);
 		if !takes_raw && has_file_id_image(&original_request["input"]) {
 			anyhow::bail!("`input_image` without `image_url` is only supported on OpenAI and OpenRouter providers");
@@ -438,13 +438,13 @@ impl Skin for OpenAIResponsesSkin {
 				.include
 				.as_ref()
 				.is_some_and(|include| include.iter().any(|item| matches!(item, ResponseIncludable::MessageOutputTextLogprobs)));
-		if logprobs_requested && !takes_raw && matches!(provider_kind, ProviderKind::Anthropic | ProviderKind::Google) {
+		if logprobs_requested && !takes_raw && matches!(adapter_kind, ProviderKind::Anthropic | ProviderKind::Google) {
 			anyhow::bail!("logprobs are not supported by this provider");
 		}
 
 		if let Some(n) = req.extra.get("n") {
 			let single = n.as_u64() == Some(1);
-			if !single && !matches!(provider_kind, ProviderKind::OpenAI) {
+			if !single && !matches!(adapter_kind, ProviderKind::OpenAI) {
 				anyhow::bail!("the Responses API does not support `n`; requesting multiple candidates is not supported");
 			}
 		}

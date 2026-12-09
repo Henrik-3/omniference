@@ -166,7 +166,9 @@ impl ChatAdapter for OpenAIAdapter {
 			}
 			.map_err(|error| AdapterError::Http(format!("Failed to parse response: {}", error)))?;
 			response.usage = response.usage.map(OpenAIUsage::with_derived_total);
-			let cost = header_cost.or_else(|| reported_cost.as_ref().and_then(|config| config.read_body(&raw_response)));
+			let cost = header_cost
+				.or_else(|| reported_cost.as_ref().and_then(|config| config.read_body(&raw_response)))
+				.or_else(|| raw_response.get("usage").and_then(|usage| dialect.usage_cost(usage)));
 
 			let s = async_stream::try_stream! {
 				if let Some(cost) = cost {

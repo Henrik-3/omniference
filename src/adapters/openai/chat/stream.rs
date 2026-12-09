@@ -85,7 +85,11 @@ pub(super) fn events(
 					}
 
 					if !cost_seen {
-						if let Some(cost) = reported_cost.as_ref().and_then(|config| config.read_body(&raw_chunk)) {
+						let cost = reported_cost
+							.as_ref()
+							.and_then(|config| config.read_body(&raw_chunk))
+							.or_else(|| raw_chunk.get("usage").and_then(|usage| dialect.usage_cost(usage)));
+						if let Some(cost) = cost {
 							cost_seen = true;
 							yield StreamEvent::Cost { cost };
 						}

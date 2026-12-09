@@ -292,6 +292,64 @@ async fn chat_requests_are_converted_to_the_endpoints_chat_protocol() {
 }
 
 #[tokio::test]
+async fn an_overridden_chat_protocol_keeps_the_routing_restriction() {
+	let mut upstream = upstream().await;
+	let mut responses_only = endpoint(ProviderKind::OpenAICompat, &upstream.base_url(), Vec::new());
+	responses_only.chat_protocol = Some(Protocol::Responses);
+	let mut request = ir(provider(responses_only, "mistral"));
+	request.provider_routing = only("berget");
+	assert!(router().route_chat(request, CancellationToken::new()).await.is_err());
+	assert!(upstream.requests().is_empty());
+
+	let mut messages_only = endpoint(ProviderKind::OpenAICompat, &upstream.base_url(), Vec::new());
+	messages_only.chat_protocol = Some(Protocol::Messages);
+	let mut request = ir(provider(messages_only, "openrouter"));
+	request.provider_routing = only("berget");
+	run(request).await;
+	let sent = upstream.requests_to("/v1/messages").pop().expect("sent to messages");
+	assert_eq!(sent.json["provider"]["only"], json!(["berget"]));
+}
+
+#[test]
+fn responses_checks_follow_the_endpoints_chat_protocol() {
+	let request = |extra: serde_json::Value| {
+		let mut body = json!({"model": "m", "input": "Hi"});
+		body.as_object_mut().expect("object").extend(extra.as_object().expect("object").clone());
+		serde_json::from_value(body).expect("responses request")
+	};
+	let model = |kind, chat_protocol| {
+		let mut endpoint = endpoint(kind, "http://x", Vec::new());
+		endpoint.chat_protocol = chat_protocol;
+		ir(provider(endpoint, "vllm")).model
+	};
+	assert!(OpenAIResponsesSkin::external_to_ir(request(json!({"n": 2})), model(ProviderKind::OpenAI, None)).is_ok());
+	assert!(OpenAIResponsesSkin::external_to_ir(request(json!({"n": 2})), model(ProviderKind::OpenAI, Some(Protocol::Messages))).is_err());
+	assert!(OpenAIResponsesSkin::external_to_ir(request(json!({"top_logprobs": 2})), model(ProviderKind::Anthropic, None)).is_err());
+	assert!(OpenAIResponsesSkin::external_to_ir(request(json!({"top_logprobs": 2})), model(ProviderKind::Anthropic, Some(Protocol::Chat))).is_ok());
+}
+
+#[tokio::test]
+async fn openrouter_cost_is_read_from_chat_completions_too() {
+	let upstream = FakeUpstream::start(|_| {
+		Reply::json(json!({
+			"id": "c1", "object": "chat.completion", "created": 1, "model": "m",
+			"choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+			"usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2, "cost": 0.1, "is_byok": true,
+				"cost_details": {"upstream_inference_prompt_cost": 0.25, "upstream_inference_completions_cost": 0.5}}
+		}))
+	})
+	.await;
+	let mut chat_only = endpoint(ProviderKind::OpenRouter, &upstream.base_url(), Vec::new());
+	chat_only.chat_protocol = Some(Protocol::Chat);
+	let events = run(ir(provider(chat_only, "openrouter"))).await;
+	let total = events.iter().find_map(|event| match event {
+		StreamEvent::Cost { cost } => Some(cost.total),
+		_ => None,
+	});
+	assert!(total.is_some_and(|total| (total - 0.85).abs() < 1e-9), "{events:?}");
+}
+
+#[tokio::test]
 async fn native_route_without_routing_support_refuses_routed_requests() {
 	let mut upstream = upstream().await;
 	let mistral = provider(endpoint(ProviderKind::OpenAICompat, &upstream.base_url(), vec![Protocol::Responses]), "mistral");

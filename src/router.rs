@@ -100,11 +100,15 @@ impl Router {
 		let kind = ir.model.provider.endpoint.kind.clone();
 		let adapter = match self.native_adapter(&ir)? {
 			Some(adapter) => adapter,
-			None => self
-				.registry
-				.for_provider(&ir.model.provider.name)
-				.or_else(|| self.registry.get(&ir.model.provider.endpoint.chat_adapter_kind()))
-				.ok_or_else(|| crate::adapters::AdapterError::internal(format!("no adapter for provider {} ({:?})", ir.model.provider.name, kind)))?,
+			None => match self.registry.for_provider(&ir.model.provider.name) {
+				Some(adapter) => adapter,
+				None => {
+					Self::check_overridden_routing(&ir)?;
+					self.registry
+						.get(&ir.model.provider.endpoint.chat_adapter_kind())
+						.ok_or_else(|| crate::adapters::AdapterError::internal(format!("no adapter for provider {} ({:?})", ir.model.provider.name, kind)))?
+				}
+			},
 		};
 
 		tracing::info!(
@@ -115,6 +119,26 @@ impl Router {
 		);
 
 		adapter.execute_chat(ir, cancel).await
+	}
+
+	/// An endpoint whose [`crate::types::ProviderEndpoint::chat_protocol`] replaces its kind's sends chat through that
+	/// protocol's adapter instead of the kind's own, so a request with provider routing is refused unless the
+	/// vendor's dialect writes routing on that protocol: the override never drops the host's upstream restriction.
+	fn check_overridden_routing(ir: &ChatRequestIR) -> Result<(), crate::adapters::AdapterError> {
+		let endpoint = &ir.model.provider.endpoint;
+		if ir.provider_routing.is_none() || endpoint.chat_adapter_kind() == endpoint.kind {
+			return Ok(());
+		}
+		let Some(protocol) = endpoint.main_chat_protocol() else {
+			return Ok(());
+		};
+		if ir.model.provider.resolved_profile.as_ref().is_some_and(|vendor| vendor.routes_on(protocol)) {
+			return Ok(());
+		}
+		Err(crate::adapters::AdapterError::invalid(format!(
+			"provider {} cannot apply provider routing to {protocol:?} requests",
+			ir.model.provider.name
+		)))
 	}
 
 	/// The adapter of the request's own protocol, when the endpoint lists it besides its kind's protocol. A request
