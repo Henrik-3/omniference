@@ -282,8 +282,9 @@ const NON_CHAT_KINDS: [ModelCapabilities; 6] = [
 pub const MODEL_TYPES: [&str; 9] = ["chat", "embedding", "reranking", "transcription", "speech", "image", "decision", "systemone", "ocr"];
 
 impl DiscoveredModel {
-	/// The model's primary kind, one of [`MODEL_TYPES`]. An image generator that also has tools or
-	/// reasoning counts as `chat`, and a model without kind facts defaults to `chat`.
+	/// The model's primary kind, one of [`MODEL_TYPES`]. A model that outputs images counts as `image` even
+	/// when it also chats, tools or reasons (Nano Banana); one that only lists image generation next to text
+	/// output and tools or reasoning counts as `chat`, and a model without kind facts defaults to `chat`.
 	pub fn model_type(&self) -> &'static str {
 		let has = |capability: ModelCapabilities| self.capabilities.contains(&capability);
 		if has(ModelCapabilities::Embeddings) {
@@ -301,7 +302,9 @@ impl DiscoveredModel {
 		} else if has(ModelCapabilities::Decision) && !has(ModelCapabilities::Tools) && !has(ModelCapabilities::Reasoning) {
 			"decision"
 		} else if has(ModelCapabilities::ImageGeneration)
-			&& !(self.output_modalities.contains(&Modality::Text) && (has(ModelCapabilities::Tools) || has(ModelCapabilities::Reasoning)))
+			&& !(self.output_modalities.contains(&Modality::Text)
+				&& !self.output_modalities.contains(&Modality::Image)
+				&& (has(ModelCapabilities::Tools) || has(ModelCapabilities::Reasoning)))
 		{
 			"image"
 		} else {

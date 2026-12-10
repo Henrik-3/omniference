@@ -531,6 +531,11 @@ fn decision_capability_adds_to_chat_while_system_one_excludes_it() {
 	assert!(ocr.supports(ModelOperation::Ocr) && !ocr.supports(ModelOperation::Chat) && !ocr.supports(ModelOperation::Embeddings));
 	assert_eq!(ocr.model_type(), "ocr");
 	assert!(!luna.supports(ModelOperation::Ocr));
+	let mut banana = model(vec![ModelCapabilities::ImageGeneration, ModelCapabilities::Reasoning, ModelCapabilities::Tools]);
+	assert_eq!(banana.model_type(), "chat");
+	banana.output_modalities = vec![Modality::Text, Modality::Image];
+	assert_eq!(banana.model_type(), "image");
+	assert!(banana.supports(ModelOperation::Chat) && banana.supports(ModelOperation::ImageGeneration));
 }
 
 mod audio {
