@@ -173,11 +173,24 @@ mod cortecs_catalog_meta {
 		let models = fetch_cortecs_models(&format!("{}/", upstream.base_url()), Some("key"), &BTreeMap::new(), None)
 			.await
 			.expect("fetches");
-		assert_eq!(upstream.requests_to("/v1/models")[0].uri, "/v1/models?extended=true");
+		assert_eq!(upstream.requests_to("/v1/models")[0].uri, "/v1/models?extended=true&tag=all");
 		assert_eq!(models.len(), 2);
 		let tensorix = &models[0].providers_details["tensorix"];
 		assert_eq!(tensorix.max_output_tokens, Some(64_000));
 		assert_eq!(tensorix.metrics.as_ref().and_then(|metrics| metrics.latency), Some(17.78));
 		assert!(models[1].providers.is_empty() && models[1].providers_details.is_empty());
+	}
+
+	#[test]
+	fn tags_give_discovered_models_their_kind() {
+		let model = |value: serde_json::Value| serde_json::from_value::<omniference::catalog::CortecsModel>(value).expect("parses").to_discovered("Cortecs");
+		let image = model(json!({"id": "gemini-3.1-flash-image", "tags": ["Image-Gen", "Image-Edit"], "input_modalities": ["text", "image"], "output_modalities": ["image"]}));
+		assert_eq!(image.id, "cortecs/gemini-3.1-flash-image");
+		assert_eq!(image.model_type(), "image");
+		let embedding = model(json!({"id": "mistral-embed", "tags": ["Embedding"], "input_modalities": ["text"], "output_modalities": ["embeddings"]}));
+		assert_eq!(embedding.model_type(), "embedding");
+		let chat = model(json!({"id": "kimi", "tags": ["Instruct", "Tools", "Reasoning"], "input_modalities": ["text"], "output_modalities": ["text"], "context_size": 262144}));
+		assert_eq!(chat.model_type(), "chat");
+		assert_eq!(chat.context_length, Some(262_144));
 	}
 }

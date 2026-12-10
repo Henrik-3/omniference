@@ -443,6 +443,13 @@ impl OmniferenceService {
 			Ok(image_models) => merge_discovered_models(&mut models, image_models),
 			Err(error) => tracing::warn!(provider = %provider.name, error = %error, "image-model discovery failed"),
 		}
+		if provider.vendor_slug() == Some("cortecs") {
+			let endpoint = &provider.endpoint;
+			match crate::catalog::fetch_cortecs_models(&endpoint.base_url, endpoint.api_key.as_deref(), &endpoint.extra_headers, endpoint.timeout).await {
+				Ok(listed) => merge_discovered_models(&mut models, listed.iter().map(|model| model.to_discovered(&provider.name)).collect()),
+				Err(error) => tracing::warn!(provider = %provider.name, error = %error, "cortecs model discovery failed"),
+			}
+		}
 		let mut enriched_models = Vec::with_capacity(models.len());
 		for model in models {
 			let model = normalize_discovered_model(model, provider);
