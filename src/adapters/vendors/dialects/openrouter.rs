@@ -43,12 +43,41 @@ fn route_object(object: &mut Map<String, Value>, ir: &ChatRequestIR) {
 	}
 }
 
+/// `usage.cost` in USD, else the upstream cost, else the sum of its input and output parts.
+/// With the account's own provider key (`is_byok`) `usage.cost` is only OpenRouter's fee and the
+/// provider bills the upstream cost itself, so the two add up.
+fn usage_cost(usage: &Value) -> Option<CostDetails> {
+	let details = usage.get("cost_details");
+	let detail = |key: &str| details.and_then(|details| details.get(key)).and_then(Value::as_f64);
+	let prompt = detail("upstream_inference_input_cost").or_else(|| detail("upstream_inference_prompt_cost"));
+	let completion = detail("upstream_inference_output_cost").or_else(|| detail("upstream_inference_completions_cost"));
+	let upstream = detail("upstream_inference_cost").or_else(|| (prompt.is_some() || completion.is_some()).then(|| prompt.unwrap_or(0.0) + completion.unwrap_or(0.0)));
+	let own_key = usage.get("is_byok").and_then(Value::as_bool).unwrap_or(false);
+	let total = match usage.get("cost").and_then(Value::as_f64) {
+		Some(fee) if own_key => fee + upstream.unwrap_or(0.0),
+		Some(cost) => cost,
+		None => upstream?,
+	};
+	Some(CostDetails {
+		total,
+		prompt,
+		completion,
+		reasoning: None,
+	})
+}
+
+
 impl ChatDialect for OpenRouterDialect {
 	fn patch_request(&self, request: &mut OpenAIChatRequest, ir: &ChatRequestIR) -> Result<(), AdapterError> {
 		if let Some(provider) = routed_provider(request.extra.remove("provider"), ir) {
 			request.extra.insert("provider".to_string(), provider);
 		}
 		Ok(())
+	}
+
+	/// The same `usage` cost fields as on Responses; Chat Completions names the parts `prompt` and `completions`.
+	fn usage_cost(&self, usage: &Value) -> Option<CostDetails> {
+		usage_cost(usage)
 	}
 }
 
@@ -99,22 +128,6 @@ impl ResponsesDialect for OpenRouterDialect {
 		!block.is_unsigned()
 	}
 
-	/// `usage.cost` in USD, else the upstream cost, else the sum of its input and output parts.
 	fn usage_cost(&self, usage: &Value) -> Option<CostDetails> {
-		let details = usage.get("cost_details");
-		let detail = |key: &str| details.and_then(|details| details.get(key)).and_then(Value::as_f64);
-		let prompt = detail("upstream_inference_input_cost");
-		let completion = detail("upstream_inference_output_cost");
-		let total = usage
-			.get("cost")
-			.and_then(Value::as_f64)
-			.or_else(|| detail("upstream_inference_cost"))
-			.or_else(|| (prompt.is_some() || completion.is_some()).then(|| prompt.unwrap_or(0.0) + completion.unwrap_or(0.0)))?;
-		Some(CostDetails {
-			total,
-			prompt,
-			completion,
-			reasoning: None,
-		})
-	}
-}
+		usage_cost(usage)
+	}}

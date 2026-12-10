@@ -36,6 +36,11 @@ pub trait ChatDialect: Send + Sync {
 	fn message_reasoning(&self, message: &OpenAIResponseMessage) -> Option<String> {
 		message.reasoning_content.clone().or_else(|| message.reasoning.clone())
 	}
+
+	/// Provider-reported cost in the `usage` object of a reply or of a stream's last chunk.
+	fn usage_cost(&self, _usage: &Value) -> Option<CostDetails> {
+		None
+	}
 }
 
 pub trait ResponsesDialect: Send + Sync {

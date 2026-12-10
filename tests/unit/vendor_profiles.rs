@@ -24,6 +24,7 @@ fn provider(base_url: &str, slug: Option<&str>, profile: Option<VendorProfile>) 
 			reported_cost: None,
 			protocols: Vec::new(),
 			paths: Default::default(),
+			chat_protocol: None,
 		},
 		catalog_provider_slug: slug.map(str::to_string),
 		profile,

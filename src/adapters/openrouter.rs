@@ -1,7 +1,7 @@
 use crate::{
 	adapters::common::http::provider_request,
 	adapters::common::image::{input_reference, response_from_openai},
-	adapters::vendors::dialects::OpenRouterDialect,
+	adapters::vendors::dialects::{OpenRouterDialect, ResponsesDialect},
 	adapters::{AdapterError, ChatAdapter},
 	stream::*,
 	types::*,
@@ -38,7 +38,7 @@ fn attributed(endpoint: &ProviderEndpoint) -> ProviderEndpoint {
 const DISCOVERED_MODALITIES: &str = "text,embeddings,rerank,decisions,transcription,speech";
 
 fn usage_cost(value: &Value) -> Option<f64> {
-	value.pointer("/usage/cost").and_then(Value::as_f64)
+	value.get("usage").and_then(|usage| OpenRouterDialect.usage_cost(usage)).map(|cost| cost.total)
 }
 
 pub struct OpenRouterAdapter;

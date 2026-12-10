@@ -35,6 +35,16 @@ fn upstream_cost_parts_fill_in_without_a_total() {
 	assert_eq!((cost.total, cost.prompt, cost.completion), (0.75, Some(0.25), Some(0.5)));
 }
 
+#[test]
+fn own_key_requests_add_the_upstream_cost_to_the_fee() {
+	let usage = |fee: f64| json!({"cost": fee, "is_byok": true, "cost_details": {"upstream_inference_cost": null, "upstream_inference_input_cost": 0.25, "upstream_inference_output_cost": 0.5}});
+	let free = OpenRouterDialect.usage_cost(&usage(0.0)).expect("own key cost");
+	assert_eq!((free.total, free.prompt, free.completion), (0.75, Some(0.25), Some(0.5)));
+	assert_eq!(OpenRouterDialect.usage_cost(&usage(0.125)).expect("own key cost with fee").total, 0.875);
+	let billed = OpenRouterDialect.usage_cost(&json!({"cost": 0.75, "is_byok": false, "cost_details": {"upstream_inference_cost": 0.75}})).expect("OpenRouter cost");
+	assert_eq!(billed.total, 0.75);
+}
+
 fn ir(base_url: &str, messages: Vec<Message>) -> ChatRequestIR {
 	ChatRequestIR {
 		model: ModelRef {
@@ -51,6 +61,7 @@ fn ir(base_url: &str, messages: Vec<Message>) -> ChatRequestIR {
 					reported_cost: None,
 					protocols: Vec::new(),
 					paths: Default::default(),
+					chat_protocol: None,
 				},
 				catalog_provider_slug: None,
 				profile: None,
@@ -344,6 +355,7 @@ mod discovery {
 			reported_cost: None,
 			protocols: Vec::new(),
 			paths: Default::default(),
+			chat_protocol: None,
 		}
 	}
 

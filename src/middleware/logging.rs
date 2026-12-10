@@ -20,7 +20,7 @@ impl Default for LoggingMiddleware {
 
 #[async_trait]
 impl Middleware for LoggingMiddleware {
-	#[instrument(skip(self, next, cancel), fields(
+	#[instrument(skip(self, request, next, cancel), fields(
         model = %request.model.alias,
         provider = ?request.model.provider.endpoint.kind
     ))]
