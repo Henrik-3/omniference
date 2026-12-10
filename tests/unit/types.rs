@@ -674,6 +674,7 @@ mod responses_request_tolerance_tests {
 
 	#[test]
 	fn test_untyped_message_items_parse() {
+		use omniference::types::providers::openai::{InputMessageContent, InputMessageRole, ResponseInputItem};
 		let payload: OpenAIResponsesRequestPayload = serde_json::from_value(json!({
 			"model": "gpt-4o",
 			"input": [
@@ -683,20 +684,113 @@ mod responses_request_tolerance_tests {
 		}))
 		.unwrap();
 		let items = match &payload.input {
-			Some(OpenAIInputMessage::UntypedItems(items)) => items,
-			other => panic!("expected untyped items, got {other:?}"),
+			Some(OpenAIInputMessage::Items(items)) => items,
+			other => panic!("expected items, got {other:?}"),
 		};
 		assert_eq!(items.len(), 2);
-		assert_eq!(items[0].role, omniference::types::providers::openai::InputMessageRole::User);
-		match &items[1].content {
-			omniference::types::providers::openai::InputMessageContent::Parts(parts) => {
-				assert!(matches!(parts[0], ResponseInputContentPart::OutputText(_)));
-			}
-			other => panic!("expected parts, got {other:?}"),
+		assert!(matches!(&items[0], ResponseInputItem::UntypedMessage(msg) if msg.role == InputMessageRole::User));
+		match &items[1] {
+			ResponseInputItem::UntypedMessage(msg) => match &msg.content {
+				InputMessageContent::Parts(parts) => assert!(matches!(parts[0], ResponseInputContentPart::OutputText(_))),
+				other => panic!("expected parts, got {other:?}"),
+			},
+			other => panic!("expected untyped message item, got {other:?}"),
 		}
 		let round_tripped = serde_json::to_value(&payload).unwrap();
 		assert_eq!(round_tripped["input"][0]["type"], serde_json::Value::Null);
 		assert_eq!(round_tripped["input"][0]["role"], json!("user"));
+	}
+
+	#[test]
+	fn test_mixed_untyped_and_typed_input_items_parse_and_convert() {
+		use omniference::skins::Skin;
+		use omniference::skins::openai::OpenAIResponsesSkin;
+		use omniference::types::providers::openai::{OpenAIChatRequest, OpenAIServiceTier, ResponseIncludable, ResponseInputItem, ServiceTier};
+		use omniference::types::{ContentPart, Role, ToolSpec};
+
+		let payload: OpenAIResponsesRequestPayload = serde_json::from_value(json!({
+			"model": "mistral/mistral-large-4",
+			"service_tier": "fast",
+			"include": ["reasoning.encrypted_content", "web_search_call.results"],
+			"tools": [{"type": "function", "name": "ping"}],
+			"input": [
+				{"role": "developer", "content": "Be helpful."},
+				{"role": "user", "content": [{"type": "input_text", "text": "Hey"}]},
+				{"type": "reasoning", "summary": [{"type": "summary_text", "text": "thinking"}]},
+				{
+					"type": "message",
+					"id": "msg_1",
+					"role": "assistant",
+					"phase": "final_answer",
+					"status": "completed",
+					"content": [
+						{"type": "output_text", "text": "Hi!"},
+						{"type": "output_text", "text": null}
+					]
+				},
+				{
+					"type": "function_call",
+					"id": "fc_1",
+					"call_id": "call_1",
+					"namespace": "crm",
+					"name": "ping",
+					"arguments": "{}"
+				},
+				{"type": "function_call_output", "call_id": "call_1", "output": "pong"},
+				{"role": "user", "content": "Next turn"}
+			]
+		}))
+		.unwrap();
+
+		assert_eq!(payload.service_tier, Some(ServiceTier::Fast));
+		assert_eq!(
+			payload.include,
+			Some(vec![
+				ResponseIncludable::ReasoningEncryptedContent,
+				ResponseIncludable::Other("web_search_call.results".to_string()),
+			])
+		);
+		let items = match &payload.input {
+			Some(OpenAIInputMessage::Items(items)) => items,
+			other => panic!("expected items, got {other:?}"),
+		};
+		assert_eq!(items.len(), 7);
+		assert!(matches!(&items[2], ResponseInputItem::Reasoning(r) if r.id.is_empty()));
+
+		let round_tripped = serde_json::to_value(&payload).unwrap();
+		assert_eq!(round_tripped["service_tier"], json!("fast"));
+		assert_eq!(round_tripped["include"], json!(["reasoning.encrypted_content", "web_search_call.results"]));
+		assert_eq!(round_tripped["input"][0].get("type"), None);
+		assert_eq!(round_tripped["input"][2].get("id"), None);
+		assert_eq!(round_tripped["input"][3]["type"], json!("message"));
+		assert_eq!(round_tripped["input"][3]["id"], json!("msg_1"));
+		assert_eq!(round_tripped["input"][3]["phase"], json!("final_answer"));
+		assert_eq!(round_tripped["input"][4]["namespace"], json!("crm"));
+
+		let model = crate::common::create_test_model_ref("gpt-4o");
+		let ir = OpenAIResponsesSkin::external_to_ir(payload, model).unwrap();
+		assert_eq!(ir.messages.len(), 5);
+		assert_eq!(ir.messages[0].role, Role::Developer);
+		assert_eq!(ir.messages[1].role, Role::User);
+		// Reasoning, assistant message, and tool call merge into one assistant IR turn.
+		assert_eq!(ir.messages[2].role, Role::Assistant);
+		assert!(ir.messages[2].parts.iter().any(|p| matches!(p, ContentPart::Reasoning(b) if b.id.is_none())));
+		assert!(ir.messages[2].parts.iter().any(|p| matches!(p, ContentPart::Text(t) if t == "Hi!")));
+		assert!(ir.messages[2].parts.iter().any(|p| matches!(p, ContentPart::ToolCall { name, .. } if name == "ping")));
+		assert_eq!(ir.messages[3].role, Role::Tool);
+		assert_eq!(ir.messages[4].role, Role::User);
+		assert!(matches!(
+			ir.tools.first(),
+			Some(ToolSpec::JsonSchema { name, schema, .. }) if name == "ping" && *schema == json!({"type": "object", "properties": {}})
+		));
+
+		let chat: OpenAIChatRequest = serde_json::from_value(json!({
+			"model": "gpt-4o",
+			"service_tier": "fast",
+			"messages": [{"role": "user", "content": "Hi"}]
+		}))
+		.unwrap();
+		assert_eq!(chat.service_tier, Some(OpenAIServiceTier::Fast));
 	}
 
 	#[test]

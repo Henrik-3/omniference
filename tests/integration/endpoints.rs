@@ -149,10 +149,12 @@ mod openai_responses_endpoint {
 		OpenAIResponsesRequestPayload {
 			model: Some("openai/gpt-4o-mini".to_string()),
 			input: Some(OpenAIInputMessage::Items(vec![ResponseInputItem::Message(InputMessage {
+				id: None,
 				role: InputMessageRole::User,
 				content: InputMessageContent::Parts(vec![ResponseInputContentPart::InputText(ResponseInputText {
 					text: "Please respond with a brief greeting.".to_string(),
 				})]),
+				phase: None,
 				status: None,
 			})])),
 			instructions: Some("Be concise and friendly.".to_string()),

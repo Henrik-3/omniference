@@ -306,13 +306,14 @@ pub struct OpenAIPredictionConfig {
 	pub content: Option<serde_json::Value>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum OpenAIServiceTier {
 	Auto,
 	Default,
 	Flex,
 	Priority,
+	Fast,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -705,6 +706,7 @@ pub enum ServiceTier {
 	Flex,
 	Scale,
 	Priority,
+	Fast,
 }
 
 /// The status of a response generation.
@@ -903,6 +905,7 @@ pub struct FunctionTool {
 	/// The name of the function to call.
 	pub name: String,
 	/// A JSON schema object describing the parameters of the function.
+	#[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
 	pub parameters: serde_json::Value,
 	/// Whether to enforce strict parameter validation.
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -1109,10 +1112,11 @@ pub enum ResponseOutputItem {
 }
 
 /// An input item provided to the model.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ResponseInputItem {
 	Message(InputMessage),
+	/// Shorthand `EasyInputMessage` without a `"type": "message"` tag; preserves its untyped form on round-trip.
+	UntypedMessage(InputMessage),
 	FileSearchCall(ResponseFileSearchToolCall),
 	ComputerCall(ResponseComputerToolCall),
 	ComputerCallOutput(ResponseComputerToolCallOutputItem),
@@ -1132,6 +1136,53 @@ pub enum ResponseInputItem {
 	CustomToolCall(ResponseCustomToolCall),
 	ItemReference(ItemReference),
 	AdditionalTools(AdditionalToolsItem),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "ResponseInputItem", tag = "type", rename_all = "snake_case")]
+enum TaggedResponseInputItem {
+	Message(InputMessage),
+	#[serde(skip)]
+	UntypedMessage(InputMessage),
+	FileSearchCall(ResponseFileSearchToolCall),
+	ComputerCall(ResponseComputerToolCall),
+	ComputerCallOutput(ResponseComputerToolCallOutputItem),
+	WebSearchCall(ResponseFunctionWebSearch),
+	FunctionCall(ResponseFunctionToolCall),
+	FunctionCallOutput(FunctionCallOutput),
+	Reasoning(ResponseReasoningItem),
+	ImageGenerationCall(ImageGenerationCall),
+	CodeInterpreterCall(ResponseCodeInterpreterToolCall),
+	LocalShellCall(LocalShellCall),
+	LocalShellCallOutput(LocalShellCallOutput),
+	McpListTools(McpListTools),
+	McpApprovalRequest(McpApprovalRequest),
+	McpApprovalResponse(McpApprovalResponse),
+	McpCall(McpCall),
+	CustomToolCallOutput(ResponseCustomToolCallOutput),
+	CustomToolCall(ResponseCustomToolCall),
+	ItemReference(ItemReference),
+	AdditionalTools(AdditionalToolsItem),
+}
+
+impl Serialize for ResponseInputItem {
+	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		match self {
+			Self::UntypedMessage(message) => message.serialize(serializer),
+			other => TaggedResponseInputItem::serialize(other, serializer),
+		}
+	}
+}
+
+impl<'de> Deserialize<'de> for ResponseInputItem {
+	fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		let value = serde_json::Value::deserialize(deserializer)?;
+		// EasyInputMessage omits `"type": "message"` and may be mixed with typed items in one `input` array.
+		if value.as_object().is_some_and(|map| map.get("type").is_none_or(serde_json::Value::is_null)) {
+			return serde_json::from_value(value).map(Self::UntypedMessage).map_err(serde::de::Error::custom);
+		}
+		TaggedResponseInputItem::deserialize(value).map_err(serde::de::Error::custom)
+	}
 }
 
 /// Tools that become available at this point of the conversation.
@@ -1155,9 +1206,13 @@ pub struct ResponseOutputMessage {
 /// A message input to the model.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct InputMessage {
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub id: Option<String>,
 	pub content: InputMessageContent,
 	pub role: InputMessageRole,
-	#[serde(skip_serializing_if = "Option::is_none")]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub phase: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub status: Option<String>,
 }
 
@@ -1211,6 +1266,7 @@ pub enum ResponseOutputContent {
 /// A text output from the model.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ResponseOutputText {
+	#[serde(default, deserialize_with = "null_as_default")]
 	pub text: String,
 	#[serde(default)]
 	pub annotations: Vec<Annotation>,
@@ -1227,12 +1283,14 @@ pub struct ResponseOutputRefusal {
 /// A tool call to run a function.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ResponseFunctionToolCall {
-	#[serde(skip_serializing_if = "Option::is_none")]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub id: Option<String>,
 	pub call_id: String,
 	pub name: String,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub namespace: Option<String>,
 	pub arguments: String,
-	#[serde(skip_serializing_if = "Option::is_none")]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub status: Option<String>,
 }
 
@@ -1527,22 +1585,53 @@ pub struct ResponseConversationParam {
 	pub id: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ResponseIncludable {
-	#[serde(rename = "file_search_call.results")]
 	FileSearchCallResults,
-	#[serde(rename = "message.input_image.image_url")]
 	MessageInputImageImageUrl,
-	#[serde(rename = "computer_call_output.output.image_url")]
 	ComputerCallOutputOutputImageUrl,
-	#[serde(rename = "reasoning.encrypted_content")]
 	ReasoningEncryptedContent,
-	#[serde(rename = "code_interpreter_call.outputs")]
 	CodeInterpreterCallOutputs,
-	#[serde(rename = "web_search_call.action.sources")]
 	WebSearchCallActionSources,
-	#[serde(rename = "message.output_text.logprobs")]
 	MessageOutputTextLogprobs,
+	Other(String),
+}
+
+impl ResponseIncludable {
+	pub fn as_str(&self) -> &str {
+		match self {
+			Self::FileSearchCallResults => "file_search_call.results",
+			Self::MessageInputImageImageUrl => "message.input_image.image_url",
+			Self::ComputerCallOutputOutputImageUrl => "computer_call_output.output.image_url",
+			Self::ReasoningEncryptedContent => "reasoning.encrypted_content",
+			Self::CodeInterpreterCallOutputs => "code_interpreter_call.outputs",
+			Self::WebSearchCallActionSources => "web_search_call.action.sources",
+			Self::MessageOutputTextLogprobs => "message.output_text.logprobs",
+			Self::Other(other) => other.as_str(),
+		}
+	}
+}
+
+impl Serialize for ResponseIncludable {
+	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		serializer.serialize_str(self.as_str())
+	}
+}
+
+impl<'de> Deserialize<'de> for ResponseIncludable {
+	fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		let value = String::deserialize(deserializer)?;
+		Ok(match value.as_str() {
+			"file_search_call.results" => Self::FileSearchCallResults,
+			"message.input_image.image_url" => Self::MessageInputImageImageUrl,
+			"computer_call_output.output.image_url" => Self::ComputerCallOutputOutputImageUrl,
+			"reasoning.encrypted_content" => Self::ReasoningEncryptedContent,
+			"code_interpreter_call.outputs" => Self::CodeInterpreterCallOutputs,
+			"web_search_call.action.sources" => Self::WebSearchCallActionSources,
+			"message.output_text.logprobs" => Self::MessageOutputTextLogprobs,
+			_ => Self::Other(value),
+		})
+	}
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1838,6 +1927,7 @@ pub struct PendingSafetyCheck {
 /// A description of the chain of thought used by a reasoning model.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ResponseReasoningItem {
+	#[serde(default, deserialize_with = "null_as_default", skip_serializing_if = "String::is_empty")]
 	pub id: String,
 	#[serde(default, deserialize_with = "null_as_default")]
 	pub summary: Vec<response_reasoning_item::Summary>,

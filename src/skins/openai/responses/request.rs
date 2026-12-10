@@ -87,7 +87,7 @@ fn responses_input_reasoning_block(item: &ResponseReasoningItem) -> ReasoningBlo
 			signature: None,
 			data: Some(encrypted.to_string()),
 			format: ReasoningBlock::FORMAT_OPENAI_RESPONSES.to_string(),
-			id: Some(item.id.clone()),
+			id: (!item.id.is_empty()).then(|| item.id.clone()),
 			index: None,
 		};
 	}
@@ -97,14 +97,14 @@ fn responses_input_reasoning_block(item: &ResponseReasoningItem) -> ReasoningBlo
 		signature: None,
 		data: None,
 		format: ReasoningBlock::FORMAT_OPENAI_RESPONSES.to_string(),
-		id: Some(item.id.clone()),
+		id: (!item.id.is_empty()).then(|| item.id.clone()),
 		index: None,
 	}
 }
 
 fn responses_input_item_to_message(item: &ResponseInputItem) -> Option<Message> {
 	match item {
-		ResponseInputItem::Message(input_msg) => Some(Message {
+		ResponseInputItem::Message(input_msg) | ResponseInputItem::UntypedMessage(input_msg) => Some(Message {
 			role: responses_input_role(&input_msg.role),
 			parts: match &input_msg.content {
 				InputMessageContent::Parts(parts) => responses_text_parts(parts),
@@ -166,10 +166,15 @@ fn responses_input_item_to_message(item: &ResponseInputItem) -> Option<Message> 
 }
 
 fn responses_function_tool(function: FunctionTool, defer_loading: bool) -> ToolSpec {
+	let schema = if function.parameters.is_null() {
+		serde_json::json!({"type": "object", "properties": {}})
+	} else {
+		function.parameters
+	};
 	ToolSpec::JsonSchema {
 		name: function.name,
 		description: function.description,
-		schema: function.parameters,
+		schema,
 		strict: function.strict,
 		defer_loading,
 	}
@@ -230,14 +235,17 @@ impl Skin for OpenAIResponsesSkin {
 								anyhow::bail!("unsupported Responses input item type `{item_type}`");
 							}
 						}
-						messages.push(Message {
-							role: responses_input_role(&item.role),
-							parts: match &item.content {
-								InputMessageContent::Parts(parts) => responses_text_parts(parts),
-								InputMessageContent::Text(text) => vec![ContentPart::Text(text.clone())],
+						push_ir_message(
+							&mut messages,
+							Message {
+								role: responses_input_role(&item.role),
+								parts: match &item.content {
+									InputMessageContent::Parts(parts) => responses_text_parts(parts),
+									InputMessageContent::Text(text) => vec![ContentPart::Text(text.clone())],
+								},
+								name: None,
 							},
-							name: None,
-						});
+						);
 					}
 				}
 				OpenAIInputMessage::Message { role, content } => {

@@ -398,6 +398,7 @@ impl OpenAIResponsesSkin {
 					id: Some(format!("fc_{}", Uuid::new_v4().to_string().replace('-', ""))),
 					call_id: id.clone(),
 					name: tool_names.get(id).cloned().unwrap_or_default(),
+					namespace: None,
 					arguments: tool_arguments.get(id).cloned().unwrap_or_default(),
 					status: Some("completed".to_string()),
 				}));
@@ -442,6 +443,7 @@ impl OpenAIResponsesSkin {
 					Some("flex") => ServiceTier::Flex,
 					Some("scale") => ServiceTier::Scale,
 					Some("priority") => ServiceTier::Priority,
+					Some("fast") => ServiceTier::Fast,
 					_ => ServiceTier::Default,
 				}),
 				store: response_settings.store,

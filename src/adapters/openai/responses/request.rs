@@ -198,8 +198,10 @@ impl OpenAIResponsesAdapter {
 							Some(ContentPart::Text(text)) => text_content.push_str(text),
 							Some(ContentPart::ToolCall { .. }) | None if !text_content.is_empty() => {
 								input_items.push(ResponseInputItem::Message(InputMessage {
+									id: None,
 									content: InputMessageContent::Text(std::mem::take(&mut text_content)),
 									role: InputMessageRole::Assistant,
+									phase: None,
 									status: None,
 								}));
 							}
@@ -210,6 +212,7 @@ impl OpenAIResponsesAdapter {
 								id: None,
 								call_id: crate::adapters::common::tools::shorten_to_64(id),
 								name: crate::adapters::common::tools::shorten_to_64(name),
+								namespace: None,
 								arguments: arguments.clone(),
 								status: None,
 							}));
@@ -291,8 +294,10 @@ impl OpenAIResponsesAdapter {
 						})
 						.collect();
 					input_items.push(ResponseInputItem::Message(InputMessage {
+						id: None,
 						content: InputMessageContent::Parts(content_parts),
 						role,
+						phase: None,
 						status: None,
 					}));
 				}
