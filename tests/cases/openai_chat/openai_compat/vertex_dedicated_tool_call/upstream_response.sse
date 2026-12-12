@@ -1,0 +1,11 @@
+data: {"id":"dedicated","object":"chat.completion.chunk","model":"org/served-chat","created":1,"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"lookup_1","type":"function","function":{"name":"lookup","arguments":""}}]},"finish_reason":null}]}
+
+data: {"id":"dedicated","object":"chat.completion.chunk","model":"org/served-chat","created":1,"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"id\":"}}]},"finish_reason":null}]}
+
+data: {"id":"dedicated","object":"chat.completion.chunk","model":"org/served-chat","created":1,"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"42}"}}]},"finish_reason":null}]}
+
+data: {"id":"dedicated","object":"chat.completion.chunk","model":"org/served-chat","created":1,"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: {"id":"dedicated","object":"chat.completion.chunk","model":"org/served-chat","created":1,"choices":[],"usage":{"prompt_tokens":18,"completion_tokens":7,"total_tokens":25}}
+
+data: [DONE]

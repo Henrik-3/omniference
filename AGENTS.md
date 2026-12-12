@@ -147,6 +147,7 @@ LIVE_REASONING=1 cargo test --test omniference_tests live_reasoning -- --ignored
 
 ### Adding Tests
 
+- Dedicated Vertex Model Garden Chat deployments use `vertex::dedicated_chat` with the dedicated DNS name and resource ID separate from the served model ID. Test deployment isolation in `tests/integration/google_auth/vertex.rs`. The ignored `live_vertex_dedicated` needs `LIVE_VERTEX_DEDICATED=1`, ADC and deployment settings from `docs/cloud-providers.md`.
 - Vertex managed open models use `vertex::managed_chat` with explicit publisher IDs, Google auth and the existing OpenAI Chat adapter. Keep synthetic cases under `openai_chat/openai_compat/vertex_*`. Test URLs, auth and registration in `tests/integration/google_auth/vertex.rs`. The ignored `live_vertex_managed` needs ADC, project, location, model and `LIVE_VERTEX_MANAGED=1`.
 - Use `common::` helpers for test data
 - Live tests: check `common::should_skip_live_tests()` first

@@ -175,6 +175,8 @@ Run `SKIP_LIVE_TESTS=true cargo test --features google-auth --test omniference_t
 
 The same feature suite covers [managed Vertex Chat Completions](../docs/cloud-providers.md#managed-open-models-on-vertex-ai) offline. Use the ignored `live_vertex_managed` test for a single paid stream. This target takes Google ADC and an explicit model instead of a static key and provider discovery.
 
+For [dedicated Vertex deployments](../docs/cloud-providers.md#dedicated-vertex-ai-deployments), the same suite checks two endpoints serving the same model. The ignored `live_vertex_dedicated` test uses a separate opt-in flag and sends one billable request to the configured endpoint.
+
 ## Live testing
 
 Everything above is offline. Three opt-in pieces talk to real providers (each is `#[ignore]`d and needs its own flag: `CASE_LIVE=1`, `LIVE_REASONING=1`); all of them reach the provider through

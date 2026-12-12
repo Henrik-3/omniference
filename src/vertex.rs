@@ -37,3 +37,28 @@ fn chat_endpoint(base_url: String, path: String, models: Vec<ConfiguredModel>, a
 		},
 	}
 }
+
+/// Build a dedicated Model Garden endpoint that serves Chat Completions.
+/// Pass the deployment's dedicatedEndpointDns and resource ID separately from its served models.
+/// Override `paths["/v1/chat/completions"]` if the deployment uses a different route.
+pub fn dedicated_chat(
+	project: &str,
+	region: &str,
+	endpoint_id: &str,
+	dedicated_dns: &str,
+	models: Vec<ConfiguredModel>,
+	auth: GoogleAuth,
+) -> Result<ProviderEndpoint, AdapterError> {
+	if !valid_segment(project) || !valid_segment(region) || region == "global" || !valid_segment(endpoint_id) {
+		return Err(AdapterError::internal("invalid dedicated Vertex project, region or endpoint ID"));
+	}
+	let host = dedicated_dns.strip_prefix("https://").unwrap_or(dedicated_dns).trim_end_matches('/');
+	let valid_dns = host
+		.strip_suffix(".prediction.vertexai.goog")
+		.is_some_and(|prefix| prefix.split_once('.').is_some_and(|(id, zone)| valid_segment(id) && valid_segment(zone)));
+	if !valid_dns {
+		return Err(AdapterError::internal("expected a dedicated Vertex prediction hostname"));
+	}
+	let path = format!("/v1beta1/projects/{project}/locations/{region}/endpoints/{endpoint_id}/chat/completions");
+	Ok(chat_endpoint(format!("https://{host}"), path, models, auth))
+}

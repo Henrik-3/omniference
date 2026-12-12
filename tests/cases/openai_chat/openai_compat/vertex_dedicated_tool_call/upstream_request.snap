@@ -1,0 +1,50 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_chat/openai_compat/vertex_dedicated_tool_call
+input_file: tests/cases/openai_chat/openai_compat/vertex_dedicated_tool_call/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "messages": [
+          {
+            "content": "Look up item 42.",
+            "role": "user"
+          }
+        ],
+        "model": "org/served-chat",
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "tools": [
+          {
+            "function": {
+              "name": "lookup",
+              "parameters": {
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/chat/completions"
+    }
+  ]
+}

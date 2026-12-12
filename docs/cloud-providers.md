@@ -160,3 +160,50 @@ For one **billable** streaming check, configure ADC and `GOOGLE_CLOUD_PROJECT`, 
 LIVE_VERTEX_MANAGED=1 LIVE_VERTEX_LOCATION=global LIVE_VERTEX_MANAGED_MODEL=zai-org/glm-5.2-maas \
   cargo test --features google-auth --test omniference_tests live_vertex_managed -- --ignored --nocapture
 ```
+
+## Dedicated Vertex AI deployments
+
+Use `vertex::dedicated_chat` with `google-auth` for an existing [Model Garden dedicated public endpoint](https://docs.cloud.google.com/gemini-enterprise-agent-platform/machine-learning/predictions/using-dedicated-endpoints) serving OpenAI Chat Completions. This helper selects the Chat protocol explicitly. Custom `predict` and `rawPredict` payloads are outside its scope.
+
+Copy the endpoint resource ID and [dedicatedEndpointDns](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/rest/v1/projects.locations.endpoints) from the same deployment. Pass the hostname or its HTTPS URL. Use the exact name accepted in the container's `model` field as the configured model ID. The endpoint resource ID goes in the URL only.
+
+```rust
+use omniference::{ConfiguredModel, vertex};
+
+provider.name = "west".into();
+provider.endpoint = vertex::dedicated_chat(
+    &project,
+    "us-west1",
+    &endpoint_id,
+    &dedicated_dns,
+    vec![ConfiguredModel {
+        id: served_model,
+        alias: Some("assistant".into()),
+        ..Default::default()
+    }],
+    auth.clone(),
+)?;
+provider.endpoint.timeout = Some(120_000);
+server.add_provider(provider).await?;
+```
+
+The default path follows [Google's vLLM example](https://docs.cloud.google.com/gemini/platform/models/open-models/use-vllm) and uses `/v1beta1/projects/{project}/locations/{region}/endpoints/{endpoint_id}/chat/completions`. If the deployment specifies another Chat path, set `provider.endpoint.paths.insert("/v1/chat/completions".into(), deployment_path);` before registration. The path is relative to the dedicated host. Register each deployment under its own provider name and use qualified requests such as `west/assistant` and `east/assistant` even when both serve the same upstream model.
+
+### Container configuration
+
+[Google's compatibility table](https://docs.cloud.google.com/gemini/platform/models/migrate/openai) covers selected model and container combinations. Check the deployment's chat template, tool parser and stream support before advertising capabilities.
+
+- **vLLM** — Use the deployed server's accepted model name, e.g. its configured served-model name. Some Google examples leave `model` empty. Explicit registration requires a nonempty ID, so a deployment requiring an empty string is outside this helper's scope.
+- **Hugging Face TGI** — Use a model with a chat template and a server exposing the [OpenAI-compatible Messages API](https://huggingface.co/docs/text-generation-inference/en/messages_api). Use `tgi` only if that deployment accepts it. Check support for streamed tools and usage separately.
+
+### Verification
+
+[Synthetic tests](../tests/integration/google_auth/vertex.rs) exercise two isolated deployments, path overrides, shared ADC, tool calls, usage, provider errors and stream timeouts. **No vLLM or TGI container has been verified live here.**
+
+For one **billable** text stream, configure ADC and set `GOOGLE_CLOUD_PROJECT`, `LIVE_VERTEX_LOCATION`, `LIVE_VERTEX_ENDPOINT_ID`, `LIVE_VERTEX_DEDICATED_DNS`, `LIVE_VERTEX_SERVED_MODEL` and `LIVE_VERTEX_CONTAINER` (the deployed container and version). Optionally set `LIVE_VERTEX_CHAT_PATH` to an absolute path ending in `/chat/completions`. Leave `SKIP_LIVE_TESTS` unset.
+
+```sh
+LIVE_VERTEX_DEDICATED=1 cargo test --features google-auth --test omniference_tests live_vertex_dedicated -- --ignored --nocapture
+```
+
+The test prints the supplied container label, model and region after successful streaming. It does not inspect the image running on the deployment.
