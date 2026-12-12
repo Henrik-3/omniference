@@ -1,0 +1,31 @@
+---
+source: tests/unit/case_matrix.rs
+description: anthropic_messages/anthropic/azure_foundry_claude
+input_file: tests/cases/anthropic_messages/anthropic/azure_foundry_claude/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "max_tokens": 128,
+        "messages": [
+          {
+            "content": "Say hello in one short sentence.",
+            "role": "user"
+          }
+        ],
+        "model": "my-claude-deployment",
+        "stream": true,
+        "system": "You are a concise assistant."
+      },
+      "headers": {
+        "accept": "*/*",
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+        "x-api-key": "[REDACTED]"
+      },
+      "method": "POST",
+      "uri": "/v1/messages"
+    }
+  ]
+}

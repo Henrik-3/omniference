@@ -1,0 +1,31 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_responses/openai_compat/azure_prompt_filter_results
+input_file: tests/cases/openai_responses/openai_compat/azure_prompt_filter_results/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "messages": [
+          {
+            "content": "Name one planet.",
+            "role": "user"
+          }
+        ],
+        "model": "mistral-large-3",
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        }
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/chat/completions"
+    }
+  ]
+}

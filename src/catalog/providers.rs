@@ -202,7 +202,8 @@ pub struct VendorProfile {
 	/// file name; not allowed inline (set [`ProviderConfig::catalog_provider_slug`] instead).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub slug: Option<String>,
-	/// API hosts that identify the vendor when a provider sets no slug. Not allowed inline.
+	/// API hosts that identify the vendor when a provider sets no slug, lower case; an entry starting with `.`
+	/// matches every subdomain (`.openai.azure.com`). Not allowed inline.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub hosts: Option<Vec<String>>,
 	/// Name of a code dialect in `DIALECTS`; it may have a part for each protocol.
@@ -247,8 +248,19 @@ impl VendorProfile {
 		self.headers.extend(over.headers.iter().map(|(name, value)| (name.clone(), value.clone())));
 	}
 
-	fn matches_host(&self, host: &str) -> bool {
-		self.hosts.iter().flatten().any(|known| known.eq_ignore_ascii_case(host))
+	fn host_match(&self, host: &str) -> Option<usize> {
+		self.hosts
+			.iter()
+			.flatten()
+			.filter_map(|known| {
+				let known = known.to_ascii_lowercase();
+				if known.starts_with('.') {
+					host.ends_with(&known).then_some(known.len())
+				} else {
+					(known == host).then_some(usize::MAX)
+				}
+			})
+			.max()
 	}
 }
 
@@ -359,12 +371,13 @@ pub fn runtime_profiles(dir: &Path) -> Result<Vec<VendorProfile>, String> {
 }
 
 fn base_url_host(base_url: &str) -> Option<String> {
-	reqwest::Url::parse(base_url).ok()?.host_str().map(str::to_ascii_lowercase)
+	reqwest::Url::parse(base_url).ok()?.host_str().map(|host| host.trim_end_matches('.').to_ascii_lowercase())
 }
 
 /// Resolves the vendor of `config` against the given profile files, then layers the file profiles
 /// of that vendor and the inline profile. Vendor: the configured `catalog_provider_slug`, else the
-/// one profile whose `hosts` contain the base URL host, else none. `None` when there is neither a
+/// profile whose `hosts` match the base URL host most closely (an exact host beats a
+/// `.suffix`, a longer suffix beats a shorter one; a tie is an error), else none. `None` when there is neither a
 /// vendor nor an inline profile, so the provider keeps the generic behaviour.
 pub fn resolve_with(config: &ProviderConfig, builtin: &[VendorProfile], runtime: &[VendorProfile]) -> Result<Option<ResolvedProfile>, String> {
 	if let Some(inline) = &config.profile {
@@ -388,10 +401,12 @@ pub fn resolve_with(config: &ProviderConfig, builtin: &[VendorProfile], runtime:
 		Some(slug) => (Some(slug.clone()), "configured"),
 		None => {
 			let host = base_url_host(&config.endpoint.base_url);
-			let matches: Vec<&str> = host
+			let scored: Vec<(&str, usize)> = host
 				.as_deref()
-				.map(|host| slugs.iter().copied().filter(|slug| merged(slug).matches_host(host)).collect())
+				.map(|host| slugs.iter().filter_map(|slug| merged(slug).host_match(host).map(|score| (*slug, score))).collect())
 				.unwrap_or_default();
+			let best = scored.iter().map(|(_, score)| *score).max();
+			let matches: Vec<&str> = scored.iter().filter(|(_, score)| Some(*score) == best).map(|(slug, _)| *slug).collect();
 			match matches.as_slice() {
 				[] => (None, "none"),
 				[slug] => (Some((*slug).to_string()), "host"),

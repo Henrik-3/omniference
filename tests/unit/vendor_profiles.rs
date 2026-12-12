@@ -82,6 +82,28 @@ fn profile_files_reject_unknown_fields() {
 }
 
 #[test]
+fn leading_dot_host_matches_every_subdomain() {
+	let builtin = builtin_profiles().expect("built-in profiles load");
+	let slug = |url: &str| resolve_with(&provider(url, None, None), builtin, &[]).unwrap().and_then(|resolved| resolved.slug);
+	assert_eq!(slug("https://My-Resource.openai.azure.com/openai").as_deref(), Some("azure"));
+	assert_eq!(slug("https://res.services.ai.azure.com/anthropic").as_deref(), Some("azure"));
+	assert_eq!(slug("https://openai.azure.com"), None);
+	assert_eq!(slug("https://evilopenai.azure.com"), None);
+	assert_eq!(slug("https://res.openai.azure.com./openai").as_deref(), Some("azure"));
+}
+
+#[test]
+fn closest_host_wins_and_case_is_ignored() {
+	let builtin = builtin_profiles().expect("built-in profiles load");
+	let slug = |url: &str, runtime: &[VendorProfile]| resolve_with(&provider(url, None, None), builtin, runtime).map(|resolved| resolved.and_then(|resolved| resolved.slug));
+	let contoso = [profile("slug = \"contoso\"\nhosts = [\"Contoso.OpenAI.Azure.com\"]")];
+	assert_eq!(slug("https://contoso.openai.azure.com/openai", &contoso).unwrap().as_deref(), Some("contoso"));
+	assert_eq!(slug("https://other.openai.azure.com/openai", &contoso).unwrap().as_deref(), Some("azure"));
+	let tie = [profile("slug = \"rival\"\nhosts = [\".OpenAI.azure.com\"]")];
+	assert!(slug("https://res.openai.azure.com/openai", &tie).unwrap_err().contains("several vendor profiles"));
+}
+
+#[test]
 fn vendor_comes_from_slug_then_host() {
 	let builtin = [
 		profile("slug = \"mistral\"\nhosts = [\"api.mistral.ai\"]"),

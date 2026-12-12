@@ -1,0 +1,5 @@
+{
+	"model": "prod-gpt-deployment",
+	"messages": [{ "role": "user", "content": "Describe the scene in detail." }],
+	"stream": true
+}

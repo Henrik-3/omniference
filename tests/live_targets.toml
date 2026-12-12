@@ -53,3 +53,22 @@ base_url = "https://api.deepseek.com"
 key_env = "DEEPSEEK_API_KEY"
 model = "deepseek-flash"
 vendor = "deepseek"
+
+# Azure resources have their own hosts: set LIVE_BASE_AZURE (https://<resource>.openai.azure.com/openai)
+# and LIVE_MODEL_AZURE to a deployment name.
+[[target]]
+id = "azure"
+adapter = "openai_responses"
+base_url = "https://example-resource.openai.azure.com/openai"
+key_env = "AZURE_OPENAI_API_KEY"
+model = "gpt-5.4-mini"
+vendor = "azure"
+
+# Claude on Microsoft Foundry: LIVE_BASE_AZURE_CLAUDE (https://<resource>.services.ai.azure.com/anthropic).
+[[target]]
+id = "azure_claude"
+adapter = "anthropic"
+base_url = "https://example-resource.services.ai.azure.com/anthropic"
+key_env = "AZURE_FOUNDRY_API_KEY"
+model = "claude-sonnet-5-5"
+vendor = "azure"
