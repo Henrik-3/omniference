@@ -578,3 +578,40 @@ async fn provider_cost_is_recorded_when_stream_is_dropped() {
 	assert!(matches!(records[0].finalization, CostFinalization::ProviderReported));
 	assert_eq!(records[0].finish_reason, None);
 }
+
+struct SlowAsyncCostSink {
+	models: std::sync::mpsc::Sender<String>,
+}
+
+#[async_trait]
+impl AsyncCostSink for SlowAsyncCostSink {
+	async fn record(&self, record: CostRecord) {
+		tokio::time::sleep(Duration::from_millis(1)).await;
+		self.models.send(record.model).unwrap();
+	}
+}
+
+#[tokio::test]
+async fn queued_cost_sink_shutdown_drains_queued_records() {
+	let (models, recorded) = std::sync::mpsc::channel();
+	let sink = QueuedCostSink::start(Arc::new(SlowAsyncCostSink { models }));
+	let cost = CostDetails {
+		total: 1.0,
+		prompt: None,
+		completion: None,
+		reasoning: None,
+	};
+	for index in 0..50 {
+		sink.record("test-provider", &index.to_string(), &cost, CostFinalization::Done);
+	}
+
+	tokio::time::timeout(Duration::from_secs(5), sink.shutdown()).await.expect("shutdown did not finish");
+	let drained: Vec<_> = recorded.try_iter().collect();
+	assert_eq!(drained, (0..50).map(|index| index.to_string()).collect::<Vec<_>>());
+
+	sink.record("test-provider", "late", &cost, CostFinalization::Done);
+	tokio::time::timeout(Duration::from_secs(5), sink.shutdown())
+		.await
+		.expect("second shutdown did not finish");
+	assert!(recorded.try_iter().next().is_none());
+}

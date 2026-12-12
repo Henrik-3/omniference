@@ -80,24 +80,42 @@ enum CostSinkMessage {
 		metadata: BTreeMap<String, String>,
 		usage: UsageBreakdown,
 	},
+	Shutdown,
 }
 
 pub struct QueuedCostSink {
 	sender: tokio::sync::mpsc::UnboundedSender<CostSinkMessage>,
+	finished: CancellationToken,
 }
 
 impl QueuedCostSink {
 	pub fn spawn(sink: Arc<dyn AsyncCostSink>) -> Arc<dyn CostSink> {
+		Self::start(sink)
+	}
+
+	/// Like `spawn`, but keeps the concrete type so the host can call `shutdown`.
+	pub fn start(sink: Arc<dyn AsyncCostSink>) -> Arc<Self> {
 		let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+		let finished = CancellationToken::new();
+		let worker_finished = finished.clone().drop_guard();
 		tokio::spawn(async move {
+			let _finished = worker_finished;
 			while let Some(message) = receiver.recv().await {
 				match message {
 					CostSinkMessage::Record(record) => sink.record(record).await,
 					CostSinkMessage::TerminalUsage { finalization, metadata, usage } => sink.terminal_usage(finalization, &metadata, &usage).await,
+					CostSinkMessage::Shutdown => receiver.close(),
 				}
 			}
 		});
-		Arc::new(Self { sender })
+		Arc::new(Self { sender, finished })
+	}
+
+	/// Stops accepting messages and waits until every message queued before has been handed
+	/// to the `AsyncCostSink`. Later calls log an error and drop the message.
+	pub async fn shutdown(&self) {
+		let _ = self.sender.send(CostSinkMessage::Shutdown);
+		self.finished.cancelled().await;
 	}
 }
 
