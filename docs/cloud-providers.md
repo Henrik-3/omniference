@@ -32,7 +32,7 @@ With the key supplied through the environment and `SKIP_LIVE_TESTS` unset, this 
 LIVE_BEDROCK=1 cargo test --test omniference_tests live_bedrock_cache -- --ignored --nocapture
 ```
 
-Five runs use independent system prefixes of at least 4,096 tokens. R0 establishes the search tool. R1 adds the first deferred tool and references it in a tool result. R2 and R3 append further deferred tools and references. The test prints cache reads and writes for each round. It expects R0 and R1 to write cold prefixes and R2 and R3 to read at least the R1 prefix. One additional request mixes a reference and text in the same result and must return 400.
+Five runs use independent system prefixes of at least 4,096 tokens. R0 caches the system prompt without tools. R1 introduces the always-loaded search tool, adds the first deferred tool and references it in a tool result. The search tool changes the prefix ahead of the system breakpoint, so R0 and R1 should both be cold writes. R2 and R3 add only deferred tools and references. [Anthropic's caching guide](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-use-with-prompt-caching) places those definitions outside the cached prefix. Each round should therefore read at least the R1 write count. The test logs both counters and collects missing or invalid counts as failures across runs. One additional request mixes a reference and text in the same result and must return 400.
 
 ## Gemini on Vertex AI
 

@@ -19,10 +19,11 @@ fn rounds(model: &str) -> Vec<Value> {
 	let mut body = json!({
 		"model": format!("live/{model}"), "max_tokens": 64,
 		"system":[{"type":"text","text":format!("{} Reply briefly. {}",uuid::Uuid::new_v4()," context".repeat(4608)), "cache_control":{"type":"ephemeral"}}],
-		"tools":[{"name":"search_tools","input_schema":{"type":"object","properties":{}}}],
 		"messages":[{"role":"user","content":"Find the weather tool."}]
 	});
 	let mut requests = vec![body.clone()];
+	// R1 changes the cached tool prefix. R2 and R3 add only deferred definitions.
+	body["tools"] = json!([{"name":"search_tools","input_schema":{"type":"object","properties":{}}}]);
 	for (i, name) in ["weather", "forecast", "humidity"].into_iter().enumerate() {
 		body["tools"]
 			.as_array_mut()
@@ -93,6 +94,32 @@ async fn mantle_discovery_and_messages() {
 	}
 }
 
+fn cache_counts(usage: &Value) -> Option<(u64, u64)> {
+	Some((usage["cache_read_input_tokens"].as_u64()?, usage["cache_creation_input_tokens"].as_u64()?))
+}
+
+#[test]
+fn bedrock_cached_prefix_changes_only_once() {
+	let requests = rounds("model");
+	assert!(requests[0].get("tools").is_none());
+	let search = &requests[1]["tools"][0];
+	assert_eq!(search["name"], "search_tools");
+	assert_ne!(search["defer_loading"], true);
+	for (round, body) in requests.iter().enumerate().take(4).skip(1) {
+		assert_eq!(body["system"], requests[0]["system"]);
+		let tools = body["tools"].as_array().unwrap();
+		assert_eq!(tools.len(), round + 1);
+		assert_eq!(&tools[0], search);
+		assert!(tools[1..].iter().all(|tool| tool["defer_loading"] == true));
+	}
+	assert_eq!(cache_counts(&json!({"cache_read_input_tokens":4096})), None);
+	assert_eq!(cache_counts(&json!({"cache_creation_input_tokens":4096})), None);
+	assert_eq!(
+		cache_counts(&json!({"cache_read_input_tokens":4096,"cache_creation_input_tokens":0})),
+		Some((4096, 0))
+	);
+}
+
 #[tokio::test]
 #[ignore = "makes paid Bedrock requests with LIVE_BEDROCK=1"]
 async fn live_bedrock_cache() {
@@ -113,19 +140,23 @@ async fn live_bedrock_cache() {
 	let mut failures = Vec::new();
 	for run in 1..=5 {
 		let requests = rounds(&model);
-		let mut prefix = 0;
+		let mut prefix = None;
 		for (round, body) in requests[..4].iter().enumerate() {
 			let response = send(&app, body, StatusCode::OK).await;
-			let usage = &response["usage"];
-			let read = usage["cache_read_input_tokens"].as_u64().unwrap();
-			let write = usage["cache_creation_input_tokens"].as_u64().unwrap();
+			let Some((read, write)) = cache_counts(&response["usage"]) else {
+				println!("run={run} R{round} missing or invalid cache counters");
+				failures.push((run, round));
+				continue;
+			};
 			println!("run={run} R{round} cache_read={read} cache_write={write}");
-			if round <= 1 {
-				if write < 4096 || read != 0 {
-					failures.push((run, round));
-				}
-				prefix = write;
-			} else if read < prefix {
+			if round == 1 {
+				prefix = Some(write);
+			}
+			let valid = match round {
+				0 | 1 => write >= 4096 && read == 0,
+				_ => prefix.is_some_and(|tokens| read >= tokens.max(4096)),
+			};
+			if !valid {
 				failures.push((run, round));
 			}
 		}

@@ -197,8 +197,7 @@ async fn recovery(binary: &str) {
 #[tokio::test]
 #[ignore = "requires Claude Code, Git and Python 3"]
 async fn deferred_lookup() {
-	let repo = Repo::new();
-	std::fs::write(repo.home.join("lookup.py"), include_str!("lookup.py")).unwrap();
+	let repo = Repo::with_lookup();
 	let turns = vec![
 		vec![Call {
 			id: "search001",
@@ -242,8 +241,7 @@ async fn deferred_lookup() {
 #[ignore = "requires Codex CLI, Git and Python 3"]
 async fn codex_lookup() {
 	for id in ["openai", "anthropic"] {
-		let repo = Repo::new();
-		std::fs::write(repo.home.join("lookup.py"), include_str!("lookup.py")).unwrap();
+		let repo = Repo::with_lookup();
 		let turns = vec![vec![Call {
 			id: "lookup002",
 			name: "mcp__fixture__lookup",

@@ -83,7 +83,7 @@ impl Trial<'_> {
 			recorder = server.proxy;
 			base
 		};
-		let mut cmd = client(self.binary, self.model, &repo.home, &repo.work, &base);
+		let mut cmd = client(self.binary, self.model, repo, &base);
 		let start = SystemTime::now();
 		let timer = Instant::now();
 		let result = timeout(Duration::from_secs(120), cmd.arg(TASK).output()).await;

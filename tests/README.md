@@ -202,8 +202,8 @@ unique, every `adapter` is a case directory with a live adapter and every `base_
 See [live_targets.toml](live_targets.toml) for all targets, credentials variable names, base URLs and default models.
 
 Every target runs all cases of its adapter directory. A scenario folder may hold a `case.toml` with
-`vendor = "<slug>"`; such a case runs only on targets of that adapter whose `vendor` matches (other keys in
-`case.toml` are ignored here), and a vendor with no target is reported as skipped. Cases of one target run
+`vendor = "<slug>"`; such a case runs only on targets of that adapter whose `vendor` matches. A vendor with no target is reported as skipped.
+Set `scripted_failure = true` in `case.toml` for a scripted upstream failure that cannot be triggered live. Cases of one target run
 sequentially. With `CASE_RECORD=1` a case is recorded only by the first target in the file that runs it, so the
 first target of an adapter owns its generic fixtures and vendor cases are recorded by their vendor's first target.
 Vendor scenarios are named `<vendor>_<scenario>` and get the live check (and recordability) of `<scenario>`, so
@@ -261,7 +261,7 @@ only `F` fails the test. Only the chat inbounds run live.
 | cases with `expect_unsupported`                                     | must still fail cleanly: 4xx with `error.message`, or a stream error event; 5xx or success is a failure |
 | `refusal*`                                                          | skipped (not reliably triggerable)                                                                     |
 | names containing `replay`, `encrypted`, `redacted`, `foreign` or `echo`     | skipped (fixtures carry synthetic signatures; covered by Part 2)                                       |
-| `expect_unsupported` cases named `stream_*` / `error_*`, `known_bug.md` | skipped (scripted upstream failures cannot be reproduced live)                                     |
+| `scripted_failure = true`, `expect_unsupported` cases named `stream_*` / `error_*`, `known_bug.md` | skipped (scripted upstream failures cannot be reproduced live)                                     |
 
 The table is `CHECKS` in `tests/unit/case_matrix_live.rs`; classification is covered offline.
 
