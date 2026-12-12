@@ -627,6 +627,8 @@ impl Modality {
 pub struct ModelRef {
 	pub alias: String,
 	pub provider: ProviderConfig,
+	/// With an explicit model list, pass the exact upstream ID here. The adapter
+	/// preserves every segment, including a publisher that matches the provider.
 	pub model_id: String,
 	pub input_modalities: Vec<Modality>,
 	pub output_modalities: Vec<Modality>,

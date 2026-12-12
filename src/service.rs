@@ -620,6 +620,7 @@ impl ProviderManager {
 		true
 	}
 
+	/// Try a provider-qualified ID first, then an exact local name unique across providers.
 	pub fn get_model(&self, model_id: &str) -> Option<&DiscoveredModel> {
 		if let Some(model) = self.discovered_models.get(&normalize_discovered_model_id(model_id)) {
 			return Some(model);
@@ -676,13 +677,16 @@ fn validate_models(models: &[crate::types::ConfiguredModel]) -> Result<(), Strin
 	let mut ids = HashSet::new();
 	let mut aliases = HashSet::new();
 	for model in models {
-		for (field, value, seen) in [("id", model.id.as_str(), &mut ids), ("alias", model.public_id(), &mut aliases)] {
+		for (field, value) in [("id", model.id.as_str()), ("alias", model.public_id())] {
 			if value.is_empty() || value.trim() != value {
 				return Err(format!("{field} must be nonempty without surrounding whitespace"));
 			}
-			if !seen.insert(value) {
-				return Err(format!("duplicate {field} '{value}'"));
-			}
+		}
+		if !ids.insert(&model.id) {
+			return Err(format!("duplicate id '{}'", model.id));
+		}
+		if !aliases.insert(model.public_id().to_ascii_lowercase()) {
+			return Err(format!("duplicate public model name '{}'", model.public_id()));
 		}
 	}
 	Ok(())

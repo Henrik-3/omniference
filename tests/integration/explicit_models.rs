@@ -102,6 +102,8 @@ async fn invalid_replacements_preserve_models_and_switching_back_restores_discov
 		json!([{"id":"a","alias":" "}]),
 		json!([{"id":"a","alias":"x"},{"id":"a","alias":"y"}]),
 		json!([{"id":"a","alias":"x"},{"id":"x"}]),
+		json!([{"id":"a","alias":"Chat"},{"id":"b","alias":"chat"}]),
+		json!([{"id":"a","alias":"Chat"},{"id":"chat"}]),
 	] {
 		assert!(matches!(
 			server.add_provider(provider(&new, models)).await,
@@ -119,4 +121,21 @@ async fn invalid_replacements_preserve_models_and_switching_back_restores_discov
 	assert!(server.service().get_model("remote").await.is_some());
 	assert!(server.service().get_model("new").await.is_none());
 	assert!(!new.requests_to("/v1/models").is_empty());
+}
+
+#[tokio::test]
+async fn qualified_ids_take_precedence_over_bare_aliases_with_slashes() {
+	let upstream = FakeUpstream::always(Reply::json(json!({}))).await;
+	let mut server = OmniferenceServer::new();
+	let config = provider(&upstream, json!([{"id":"Model","alias":"local/chat"},{"id":"model","alias":"other"}]));
+	server.add_provider(config).await.unwrap();
+	assert_eq!(server.service().get_model("local/chat").await.unwrap().id, "publisher/local/chat");
+
+	let mut local = provider(&upstream, json!([{"id":"chat"}]));
+	local.name = "local".into();
+	server.add_provider(local).await.unwrap();
+	let manager = server.service().provider_manager().read().await;
+	assert_eq!(manager.resolve_model("local/chat").unwrap().1.model_id, "chat");
+	assert_eq!(manager.resolve_model("publisher/local/chat").unwrap().1.model_id, "Model");
+	assert_eq!(manager.resolve_model("publisher/other").unwrap().1.model_id, "model");
 }
