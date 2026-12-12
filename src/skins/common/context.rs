@@ -165,7 +165,6 @@ impl SkinContext {
 	}
 }
 
-
 impl SkinContext {
 	/// Resolve a model identifier to a concrete ModelRef using the ProviderManager.
 	/// Supports:

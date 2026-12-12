@@ -61,7 +61,11 @@ async fn server(kind: ProviderKind, base_url: String, security: ServerSecurityCo
 }
 
 fn provider(kind: ProviderKind, base_url: String) -> ProviderConfig {
-	let protocols = if kind == ProviderKind::OpenAICompat { Protocol::MEDIA.to_vec() } else { Vec::new() };
+	let protocols = if kind == ProviderKind::OpenAICompat {
+		Protocol::MEDIA.to_vec()
+	} else {
+		Vec::new()
+	};
 	ProviderConfig {
 		name: "up".to_string(),
 		endpoint: ProviderEndpoint {
@@ -209,7 +213,10 @@ async fn ocr_prices_a_discovered_model_id_by_its_native_id() {
 	.await;
 	let (server, sink) = server(ProviderKind::OpenAICompat, upstream.base_url(), ServerSecurityConfig::default()).await;
 	let service = server.service();
-	let pricing = ModelPricing { per_page: Some(0.002), ..Default::default() };
+	let pricing = ModelPricing {
+		per_page: Some(0.002),
+		..Default::default()
+	};
 	service.catalog().set_pricing_override("up", "mistral-ocr-2512", pricing).await;
 	let provider = provider(ProviderKind::OpenAICompat, upstream.base_url());
 	let request = OcrRequestIR {
@@ -220,7 +227,9 @@ async fn ocr_prices_a_discovered_model_id_by_its_native_id() {
 			input_modalities: vec![],
 			output_modalities: vec![],
 		},
-		document: OcrDocument::Document { url: "data:application/pdf;base64,JVBE".into() },
+		document: OcrDocument::Document {
+			url: "data:application/pdf;base64,JVBE".into(),
+		},
 		pages: None,
 		raw_request: None,
 		metadata: BTreeMap::new(),

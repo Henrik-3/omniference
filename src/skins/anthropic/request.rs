@@ -274,7 +274,12 @@ impl crate::skins::Skin for AnthropicMessagesSkin {
 			let tool_choice = convert_tool_choice(req.get("tool_choice")).unwrap_or(ToolChoice::Auto);
 			let (messages, tools) = MessagesRequest::deserialize(&req)
 				.ok()
-				.and_then(|parsed| Some((convert_messages(parsed.system, parsed.messages).ok()?, convert_tools(parsed.tools.unwrap_or_default()).ok()?)))
+				.and_then(|parsed| {
+					Some((
+						convert_messages(parsed.system, parsed.messages).ok()?,
+						convert_tools(parsed.tools.unwrap_or_default()).ok()?,
+					))
+				})
 				.unwrap_or_default();
 			(messages, tools, tool_choice, raw_sampling(&req, parallel_tool_calls))
 		} else {

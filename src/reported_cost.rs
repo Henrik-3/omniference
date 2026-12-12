@@ -55,16 +55,28 @@ pub struct KnownCostField {
 /// Body fields providers are known to report a cost in, tried in this order.
 pub const KNOWN_BODY_FIELDS: &[KnownCostField] = &[
 	// xAI: 10^10 ticks are one US dollar.
-	KnownCostField { path: "usage.cost_in_usd_ticks", scale: 1e-10 },
+	KnownCostField {
+		path: "usage.cost_in_usd_ticks",
+		scale: 1e-10,
+	},
 	// Perplexity: `usage.cost` is an object with a total.
-	KnownCostField { path: "usage.cost.total_cost", scale: 1.0 },
+	KnownCostField {
+		path: "usage.cost.total_cost",
+		scale: 1.0,
+	},
 	// OpenRouter, Requesty, Vercel AI Gateway and others. Cortecs reports credits here
 	// (1 EUR = 1,000,000 credits) unless it is sent `x-cortecs-cost-unit: USD`.
 	KnownCostField { path: "usage.cost", scale: 1.0 },
 	// DeepInfra.
-	KnownCostField { path: "usage.estimated_cost", scale: 1.0 },
+	KnownCostField {
+		path: "usage.estimated_cost",
+		scale: 1.0,
+	},
 	// NanoGPT, at the top level of the body.
-	KnownCostField { path: "x_nanogpt_pricing.cost", scale: 1.0 },
+	KnownCostField {
+		path: "x_nanogpt_pricing.cost",
+		scale: 1.0,
+	},
 ];
 
 /// Response headers providers are known to report a cost in, tried in this order.
@@ -117,7 +129,12 @@ impl ReportedCost {
 	/// Reads the cost from response headers.
 	#[must_use]
 	pub fn read_headers(&self, headers: &reqwest::header::HeaderMap) -> Option<CostDetails> {
-		let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).and_then(|text| text.trim().parse::<f64>().ok());
+		let header = |name: &str| {
+			headers
+				.get(name)
+				.and_then(|value| value.to_str().ok())
+				.and_then(|text| text.trim().parse::<f64>().ok())
+		};
 		let raw = match &self.source {
 			Some(CostSource::Header { name }) => header(name)?,
 			Some(CostSource::Body { .. }) => return None,

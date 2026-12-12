@@ -267,7 +267,12 @@ fn service_tier_prices(cost: &Value) -> BTreeMap<String, ServiceTierPricing> {
 			let tier = tiers.entry(name.to_string()).or_default();
 			let mut rates = match context {
 				None => tier.rates.clone(),
-				Some(size) => tier.tiers.iter().find(|tier| tier.min_context_tokens == size).map(ContextTier::rates).unwrap_or_default(),
+				Some(size) => tier
+					.tiers
+					.iter()
+					.find(|tier| tier.min_context_tokens == size)
+					.map(ContextTier::rates)
+					.unwrap_or_default(),
 			};
 			let price = over.get("price").and_then(Value::as_f64);
 			match pointer {
@@ -344,11 +349,18 @@ struct TimeSet {
 
 impl TimeSet {
 	fn always() -> Self {
-		Self { week: vec![true; WEEK], from: None, until: None }
+		Self {
+			week: vec![true; WEEK],
+			from: None,
+			until: None,
+		}
 	}
 
 	fn of_minutes(holds: impl Fn(usize) -> bool) -> Self {
-		Self { week: (0..WEEK).map(holds).collect(), ..Self::always() }
+		Self {
+			week: (0..WEEK).map(holds).collect(),
+			..Self::always()
+		}
 	}
 
 	fn dated(&self) -> bool {
@@ -408,9 +420,15 @@ fn modality_factor(factor: &Value) -> Option<(f64, Vec<Modality>)> {
 	match factor {
 		Value::Number(number) => Some((number.as_f64()?, Vec::new())),
 		Value::Object(parts) => {
-			let parts: Vec<(f64, Modality)> = parts.iter().map(|(name, factor)| Some((modality_part(factor)?, priced_modality(name)?))).collect::<Option<_>>()?;
+			let parts: Vec<(f64, Modality)> = parts
+				.iter()
+				.map(|(name, factor)| Some((modality_part(factor)?, priced_modality(name)?)))
+				.collect::<Option<_>>()?;
 			let first = parts.first()?.0;
-			parts.iter().all(|(factor, _)| (factor - first).abs() < 1e-12).then(|| (first, parts.into_iter().map(|(_, modality)| modality).collect()))
+			parts
+				.iter()
+				.all(|(factor, _)| (factor - first).abs() < 1e-12)
+				.then(|| (first, parts.into_iter().map(|(_, modality)| modality).collect()))
 		}
 		_ => None,
 	}
@@ -472,13 +490,26 @@ fn time_set(when: &Value) -> Option<TimeSet> {
 				TimeSet::of_minutes(|minute| (from..until).contains(&(minute % DAY)))
 			}
 			"date" => {
-				let day = |key: &str| condition.get(key).and_then(Value::as_str).map(|date| format!("{}T00:00", date.get(..10).unwrap_or(date)));
+				let day = |key: &str| {
+					condition
+						.get(key)
+						.and_then(Value::as_str)
+						.map(|date| format!("{}T00:00", date.get(..10).unwrap_or(date)))
+				};
 				if condition.as_object()?.keys().any(|key| key != "gte" && key != "lt") {
 					return None;
 				}
-				TimeSet { from: day("gte"), until: day("lt"), ..TimeSet::always() }
+				TimeSet {
+					from: day("gte"),
+					until: day("lt"),
+					..TimeSet::always()
+				}
 			}
-			"all" => condition.as_array()?.iter().map(time_set).try_fold(TimeSet::always(), |all, part| Some(all.and(part?)))?,
+			"all" => condition
+				.as_array()?
+				.iter()
+				.map(time_set)
+				.try_fold(TimeSet::always(), |all, part| Some(all.and(part?)))?,
 			"any" => {
 				let parts: Vec<TimeSet> = condition.as_array()?.iter().map(time_set).collect::<Option<_>>()?;
 				if parts.iter().any(TimeSet::dated) {

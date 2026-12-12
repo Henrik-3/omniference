@@ -13,8 +13,8 @@ pub mod snapshot;
 pub use cortecs_meta::{CortecsMetrics, CortecsModel, CortecsPricing, CortecsProviderDetails, fetch_cortecs_models};
 pub use cost::{CostSkip, PricingError, ResolvedRates, UsageBreakdown, compute as compute_cost};
 pub use openrouter_meta::{
-	EndpointPercentiles, OpenRouterCatalogModel, OpenRouterCatalogPricing, OpenRouterEndpoint, OpenRouterModelEndpoints, OpenRouterProvider, fetch_model_endpoints,
-	OpenRouterPricingOverride, endpoint_pricing, fetch_providers, fetch_public_models, fetch_user_models, pricing_from_catalog,
+	EndpointPercentiles, OpenRouterCatalogModel, OpenRouterCatalogPricing, OpenRouterEndpoint, OpenRouterModelEndpoints, OpenRouterPricingOverride, OpenRouterProvider,
+	endpoint_pricing, fetch_model_endpoints, fetch_providers, fetch_public_models, fetch_user_models, pricing_from_catalog,
 };
 pub use schema::{CatalogEntry, ContextTier, Limits, ModelPricing, PricingRates, ServiceTierPricing, TimeWindow, Weekday};
 
@@ -102,7 +102,10 @@ impl Catalog {
 	/// the same kind and dated variants of the model keep their own prices.
 	pub async fn set_pricing_override(&self, provider_name: &str, model_id: &str, pricing: ModelPricing) {
 		let mut data = self.data.write().await;
-		data.pricing_overrides.entry(provider_name.to_string()).or_default().insert(model_id.to_string(), pricing);
+		data.pricing_overrides
+			.entry(provider_name.to_string())
+			.or_default()
+			.insert(model_id.to_string(), pricing);
 	}
 
 	/// Removes the price set with [`Catalog::set_pricing_override`].
@@ -160,10 +163,10 @@ impl Catalog {
 				pricing.per_search,
 				pricing.per_page,
 			]
-				.into_iter()
-				.flatten()
-				.chain([pricing.input, pricing.output])
-				.all(|rate| rate <= 0.0),
+			.into_iter()
+			.flatten()
+			.chain([pricing.input, pricing.output])
+			.all(|rate| rate <= 0.0),
 			None => false,
 		}
 	}

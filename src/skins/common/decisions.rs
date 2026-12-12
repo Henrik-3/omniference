@@ -2,7 +2,7 @@
 
 use super::context::{Metadata, SkinContext, request_metadata};
 use crate::skins::openai::errors::invalid_body;
-use crate::types::{DecisionInput, DecisionProtocol, DecisionPart, DecisionQuestion, DecisionRequestIR, DecisionResponse, Modality, ModelOperation, ModelRef};
+use crate::types::{DecisionInput, DecisionPart, DecisionProtocol, DecisionQuestion, DecisionRequestIR, DecisionResponse, Modality, ModelOperation, ModelRef};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value};
 

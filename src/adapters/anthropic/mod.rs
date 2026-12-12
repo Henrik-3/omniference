@@ -40,7 +40,11 @@ impl ChatAdapter for AnthropicAdapter {
 		ProviderKind::Anthropic
 	}
 
-	async fn execute_chat(&self, mut ir: ChatRequestIR, cancel: CancellationToken) -> Result<Box<dyn futures_util::Stream<Item = StreamEvent> + Send + Unpin>, AdapterError> {
+	async fn execute_chat(
+		&self,
+		mut ir: ChatRequestIR,
+		cancel: CancellationToken,
+	) -> Result<Box<dyn futures_util::Stream<Item = StreamEvent> + Send + Unpin>, AdapterError> {
 		let vendor = ir.model.provider.resolved_profile.clone();
 		let wire = ir.anthropic_messages_request.take();
 		let preserve_anthropic_wire = wire.is_some();
@@ -285,6 +289,4 @@ impl AnthropicAdapter {
 			_ => None,
 		}
 	}
-
 }
-

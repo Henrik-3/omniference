@@ -408,4 +408,3 @@ pub(super) async fn send_json<T: serde::de::DeserializeOwned>(request: reqwest::
 		AdapterError::Http(format!("Failed to parse {ctx} response: {e}"))
 	})
 }
-

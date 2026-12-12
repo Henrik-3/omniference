@@ -3,9 +3,8 @@
 mod request;
 mod stream;
 
-
-use crate::skins::common::context::{SkinContext, SkinRequestMetadata};
 use crate::skins::Skin;
+use crate::skins::common::context::{SkinContext, SkinRequestMetadata};
 use crate::{stream::StreamEvent, types::*};
 use axum::{extract::State, response::IntoResponse};
 

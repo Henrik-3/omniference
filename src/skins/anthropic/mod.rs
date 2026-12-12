@@ -4,13 +4,13 @@
 //! headers forwarded unchanged, and the raw upstream events relayed back. Other providers get the
 //! request through the IR, and the skin renders the Anthropic protocol from neutral events.
 
+mod errors;
 mod request;
 mod stream;
-mod errors;
 
-use stream::*;
-pub use errors::{AnthropicErrorHandler, anthropic_error_body};
 use errors::*;
+pub use errors::{AnthropicErrorHandler, anthropic_error_body};
+use stream::*;
 
 use super::{SkinContext, SkinErrorHandler, SkinRequestMetadata};
 use crate::adapters::InferenceError;

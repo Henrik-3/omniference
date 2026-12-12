@@ -3,8 +3,8 @@ mod request;
 mod stream;
 
 use crate::{
-	adapters::{AdapterError, ChatAdapter},
 	adapters::common::image::output_image,
+	adapters::{AdapterError, ChatAdapter},
 	stream::*,
 	types::*,
 };

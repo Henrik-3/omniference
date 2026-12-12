@@ -89,7 +89,10 @@ impl ResponsesDialect for MistralDialect {
 
 /// Checks the value that is sent: an `extra_body` entry replaces the request's own unless the field is reserved.
 fn require(request: &Value, ir: &ChatRequestIR, field: &str, accepted: impl Fn(&Value) -> bool) -> Result<(), AdapterError> {
-	let extra = ir.extra_body.get(field).filter(|_| !crate::adapters::common::extra_body::is_reserved_extra_body_key(field));
+	let extra = ir
+		.extra_body
+		.get(field)
+		.filter(|_| !crate::adapters::common::extra_body::is_reserved_extra_body_key(field));
 	match extra.or_else(|| request.get(field)) {
 		Some(value) if !value.is_null() && !accepted(value) => Err(AdapterError::invalid(format!("mistral does not support {field} = {value}"))),
 		_ => Ok(()),

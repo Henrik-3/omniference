@@ -49,9 +49,9 @@ pub mod responses;
 
 pub use chat::OpenAIChatSkin;
 pub use endpoints::*;
-pub use responses::OpenAIResponsesSkin;
 pub use errors::{OpenAIErrorHandler, openai_error_response, openai_stream_error_event, openai_stream_error_frame};
 pub use headers::*;
+pub use responses::OpenAIResponsesSkin;
 
 use crate::types::{AnthropicCacheConfig, AnthropicCacheTtl};
 use std::collections::BTreeMap;
@@ -96,4 +96,3 @@ fn anthropic_cache_from_extra(extra: &BTreeMap<String, serde_json::Value>) -> an
 
 // Static error handler instance
 static OPENAI_ERROR_HANDLER: OpenAIErrorHandler = OpenAIErrorHandler;
-

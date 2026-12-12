@@ -2228,10 +2228,18 @@ pub struct ResponsesStreamErrorDetail {
 pub enum ResponsesStreamEvent {
 	/// Emitted when a response is created
 	#[serde(rename = "response.created")]
-	ResponseCreated { #[serde(default)] sequence_number: i64, response: serde_json::Value },
+	ResponseCreated {
+		#[serde(default)]
+		sequence_number: i64,
+		response: serde_json::Value,
+	},
 	/// Emitted when the response is in progress
 	#[serde(rename = "response.in_progress")]
-	ResponseInProgress { #[serde(default)] sequence_number: i64, response: serde_json::Value },
+	ResponseInProgress {
+		#[serde(default)]
+		sequence_number: i64,
+		response: serde_json::Value,
+	},
 	/// Emitted when the response is completed
 	#[serde(rename = "response.completed")]
 	ResponseCompleted {
@@ -2255,7 +2263,11 @@ pub enum ResponsesStreamEvent {
 	},
 	/// Emitted when a response is queued
 	#[serde(rename = "response.queued")]
-	ResponseQueued { #[serde(default)] sequence_number: i64, response: serde_json::Value },
+	ResponseQueued {
+		#[serde(default)]
+		sequence_number: i64,
+		response: serde_json::Value,
+	},
 	/// Emitted when an output item is added
 	#[serde(rename = "response.output_item.added")]
 	OutputItemAdded {
@@ -2371,22 +2383,52 @@ pub enum ResponsesStreamEvent {
 	},
 	/// Emitted when a file search call is initiated
 	#[serde(rename = "response.file_search_call.in_progress")]
-	FileSearchCallInProgress { #[serde(default)] sequence_number: i64, output_index: i64, item_id: String },
+	FileSearchCallInProgress {
+		#[serde(default)]
+		sequence_number: i64,
+		output_index: i64,
+		item_id: String,
+	},
 	/// Emitted when a file search is currently searching
 	#[serde(rename = "response.file_search_call.searching")]
-	FileSearchCallSearching { #[serde(default)] sequence_number: i64, output_index: i64, item_id: String },
+	FileSearchCallSearching {
+		#[serde(default)]
+		sequence_number: i64,
+		output_index: i64,
+		item_id: String,
+	},
 	/// Emitted when a file search call is completed
 	#[serde(rename = "response.file_search_call.completed")]
-	FileSearchCallCompleted { #[serde(default)] sequence_number: i64, output_index: i64, item_id: String },
+	FileSearchCallCompleted {
+		#[serde(default)]
+		sequence_number: i64,
+		output_index: i64,
+		item_id: String,
+	},
 	/// Emitted when a web search call is initiated
 	#[serde(rename = "response.web_search_call.in_progress")]
-	WebSearchCallInProgress { #[serde(default)] sequence_number: i64, output_index: i64, item_id: String },
+	WebSearchCallInProgress {
+		#[serde(default)]
+		sequence_number: i64,
+		output_index: i64,
+		item_id: String,
+	},
 	/// Emitted when a web search call is executing
 	#[serde(rename = "response.web_search_call.searching")]
-	WebSearchCallSearching { #[serde(default)] sequence_number: i64, output_index: i64, item_id: String },
+	WebSearchCallSearching {
+		#[serde(default)]
+		sequence_number: i64,
+		output_index: i64,
+		item_id: String,
+	},
 	/// Emitted when a web search call is completed
 	#[serde(rename = "response.web_search_call.completed")]
-	WebSearchCallCompleted { #[serde(default)] sequence_number: i64, output_index: i64, item_id: String },
+	WebSearchCallCompleted {
+		#[serde(default)]
+		sequence_number: i64,
+		output_index: i64,
+		item_id: String,
+	},
 	/// Emitted when a new reasoning summary part is added
 	#[serde(rename = "response.reasoning_summary_part.added")]
 	ReasoningSummaryPartAdded {
@@ -2449,13 +2491,28 @@ pub enum ResponsesStreamEvent {
 	},
 	/// Emitted when an image generation tool call has completed
 	#[serde(rename = "response.image_generation_call.completed")]
-	ImageGenerationCallCompleted { #[serde(default)] sequence_number: i64, output_index: i64, item_id: String },
+	ImageGenerationCallCompleted {
+		#[serde(default)]
+		sequence_number: i64,
+		output_index: i64,
+		item_id: String,
+	},
 	/// Emitted when an image generation tool call is actively generating
 	#[serde(rename = "response.image_generation_call.generating")]
-	ImageGenerationCallGenerating { #[serde(default)] sequence_number: i64, output_index: i64, item_id: String },
+	ImageGenerationCallGenerating {
+		#[serde(default)]
+		sequence_number: i64,
+		output_index: i64,
+		item_id: String,
+	},
 	/// Emitted when an image generation tool call is in progress
 	#[serde(rename = "response.image_generation_call.in_progress")]
-	ImageGenerationCallInProgress { #[serde(default)] sequence_number: i64, output_index: i64, item_id: String },
+	ImageGenerationCallInProgress {
+		#[serde(default)]
+		sequence_number: i64,
+		output_index: i64,
+		item_id: String,
+	},
 	/// Emitted when a partial image is available during image generation
 	#[serde(rename = "response.image_generation_call.partial_image")]
 	ImageGenerationCallPartialImage {
@@ -2486,31 +2543,76 @@ pub enum ResponsesStreamEvent {
 	},
 	/// Emitted when an MCP tool call has completed successfully
 	#[serde(rename = "response.mcp_call.completed")]
-	McpCallCompleted { #[serde(default)] sequence_number: i64, output_index: i64, item_id: String },
+	McpCallCompleted {
+		#[serde(default)]
+		sequence_number: i64,
+		output_index: i64,
+		item_id: String,
+	},
 	/// Emitted when an MCP tool call has failed
 	#[serde(rename = "response.mcp_call.failed")]
-	McpCallFailed { #[serde(default)] sequence_number: i64, output_index: i64, item_id: String },
+	McpCallFailed {
+		#[serde(default)]
+		sequence_number: i64,
+		output_index: i64,
+		item_id: String,
+	},
 	/// Emitted when an MCP tool call is in progress
 	#[serde(rename = "response.mcp_call.in_progress")]
-	McpCallInProgress { #[serde(default)] sequence_number: i64, output_index: i64, item_id: String },
+	McpCallInProgress {
+		#[serde(default)]
+		sequence_number: i64,
+		output_index: i64,
+		item_id: String,
+	},
 	/// Emitted when the list of available MCP tools has been successfully retrieved
 	#[serde(rename = "response.mcp_list_tools.completed")]
-	McpListToolsCompleted { #[serde(default)] sequence_number: i64, output_index: i64, item_id: String },
+	McpListToolsCompleted {
+		#[serde(default)]
+		sequence_number: i64,
+		output_index: i64,
+		item_id: String,
+	},
 	/// Emitted when the attempt to list available MCP tools has failed
 	#[serde(rename = "response.mcp_list_tools.failed")]
-	McpListToolsFailed { #[serde(default)] sequence_number: i64, output_index: i64, item_id: String },
+	McpListToolsFailed {
+		#[serde(default)]
+		sequence_number: i64,
+		output_index: i64,
+		item_id: String,
+	},
 	/// Emitted when the system is in the process of retrieving the list of available MCP tools
 	#[serde(rename = "response.mcp_list_tools.in_progress")]
-	McpListToolsInProgress { #[serde(default)] sequence_number: i64, output_index: i64, item_id: String },
+	McpListToolsInProgress {
+		#[serde(default)]
+		sequence_number: i64,
+		output_index: i64,
+		item_id: String,
+	},
 	/// Emitted when a code interpreter call is in progress
 	#[serde(rename = "response.code_interpreter_call.in_progress")]
-	CodeInterpreterCallInProgress { #[serde(default)] sequence_number: i64, output_index: i64, item_id: String },
+	CodeInterpreterCallInProgress {
+		#[serde(default)]
+		sequence_number: i64,
+		output_index: i64,
+		item_id: String,
+	},
 	/// Emitted when the code interpreter is actively interpreting
 	#[serde(rename = "response.code_interpreter_call.interpreting")]
-	CodeInterpreterCallInterpreting { #[serde(default)] sequence_number: i64, output_index: i64, item_id: String },
+	CodeInterpreterCallInterpreting {
+		#[serde(default)]
+		sequence_number: i64,
+		output_index: i64,
+		item_id: String,
+	},
 	/// Emitted when the code interpreter call is completed
 	#[serde(rename = "response.code_interpreter_call.completed")]
-	CodeInterpreterCallCompleted { #[serde(default)] sequence_number: i64, output_index: i64, item_id: String },
+	CodeInterpreterCallCompleted {
+		#[serde(default)]
+		sequence_number: i64,
+		output_index: i64,
+		item_id: String,
+	},
 	/// Emitted when a partial code snippet is streamed by the code interpreter
 	#[serde(rename = "response.code_interpreter_call_code.delta")]
 	CodeInterpreterCallCodeDelta {

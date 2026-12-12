@@ -108,7 +108,9 @@ pub fn raw_to_entry(raw: RawCatalogEntry) -> CatalogEntry {
 }
 
 fn cost_to_pricing(cost: RawCost) -> Option<ModelPricing> {
-	let unit_only = [cost.per_audio_second, cost.per_character, cost.per_request, cost.per_search, cost.per_page].iter().any(Option::is_some);
+	let unit_only = [cost.per_audio_second, cost.per_character, cost.per_request, cost.per_search, cost.per_page]
+		.iter()
+		.any(Option::is_some);
 	let input = cost.input.or(unit_only.then_some(0.0))?;
 	let output = cost.output.or(unit_only.then_some(0.0))?;
 	let mut pricing = ModelPricing {

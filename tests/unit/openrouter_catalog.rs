@@ -183,13 +183,19 @@ mod cortecs_catalog_meta {
 
 	#[test]
 	fn tags_give_discovered_models_their_kind() {
-		let model = |value: serde_json::Value| serde_json::from_value::<omniference::catalog::CortecsModel>(value).expect("parses").to_discovered("Cortecs");
-		let image = model(json!({"id": "gemini-3.1-flash-image", "tags": ["Image-Gen", "Image-Edit"], "input_modalities": ["text", "image"], "output_modalities": ["image"]}));
+		let model = |value: serde_json::Value| {
+			serde_json::from_value::<omniference::catalog::CortecsModel>(value)
+				.expect("parses")
+				.to_discovered("Cortecs")
+		};
+		let image =
+			model(json!({"id": "gemini-3.1-flash-image", "tags": ["Image-Gen", "Image-Edit"], "input_modalities": ["text", "image"], "output_modalities": ["image"]}));
 		assert_eq!(image.id, "cortecs/gemini-3.1-flash-image");
 		assert_eq!(image.model_type(), "image");
 		let embedding = model(json!({"id": "mistral-embed", "tags": ["Embedding"], "input_modalities": ["text"], "output_modalities": ["embeddings"]}));
 		assert_eq!(embedding.model_type(), "embedding");
-		let chat = model(json!({"id": "kimi", "tags": ["Instruct", "Tools", "Reasoning"], "input_modalities": ["text"], "output_modalities": ["text"], "context_size": 262144}));
+		let chat =
+			model(json!({"id": "kimi", "tags": ["Instruct", "Tools", "Reasoning"], "input_modalities": ["text"], "output_modalities": ["text"], "context_size": 262144}));
 		assert_eq!(chat.model_type(), "chat");
 		assert_eq!(chat.context_length, Some(262_144));
 	}

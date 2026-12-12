@@ -88,7 +88,12 @@ pub struct CompiledRules {
 	default: Vec<(FieldPath, Value)>,
 }
 
-pub(crate) static NO_RULES: CompiledRules = CompiledRules { reject: Vec::new(), rename: Vec::new(), drop: Vec::new(), default: Vec::new() };
+pub(crate) static NO_RULES: CompiledRules = CompiledRules {
+	reject: Vec::new(),
+	rename: Vec::new(),
+	drop: Vec::new(),
+	default: Vec::new(),
+};
 
 impl CompiledRules {
 	pub fn compile(rules: &RequestRules) -> Result<Self, String> {
