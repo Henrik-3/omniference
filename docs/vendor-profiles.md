@@ -49,11 +49,12 @@ earlier turns are sent back and `usage_cost` reads a provider-reported cost. Mes
 
 1. `ProviderConfig::catalog_provider_slug`, when it is set (this is also the slug used for models.dev
    prices), else
-2. the one profile whose `hosts` contain the host of the base URL (an entry starting with `.`, such as
-   `.openai.azure.com`, matches every subdomain of it), else
+2. the profile whose `hosts` match the host of the base URL most closely, ignoring case (an entry
+   starting with `.`, such as `.openai.azure.com`, matches every subdomain of it; an exact host beats
+   such an entry, and a longer one beats a shorter one), else
 3. no vendor: the provider keeps the generic behaviour.
 
-Two profiles that claim the same host, an unknown dialect name or an invalid rule fail registration with
+Two profiles that match a host equally closely, an unknown dialect name or an invalid rule fail registration with
 `ProviderRegistrationError::InvalidProfile`. Library users who build a `ModelRef` by hand call
 `resolve_provider` themselves.
 
