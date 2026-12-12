@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use omniference::catalog::{Catalog, ModelPricing};
-use omniference::middleware::cost::{AsyncCostSink, CostFinalization, CostMiddleware, CostRecord, CostSink, QueuedCostSink};
+use omniference::middleware::cost::{AsyncCostSink, CostFinalization, CostMiddleware, CostRecord, CostSink, CostSinkStopped, QueuedCostSink};
 use omniference::middleware::{ChatStream, Middleware, RequestHandler};
 use omniference::stream::{CostDetails, FinishReason, StreamEvent};
 use omniference::types::ChatRequestIR;
@@ -605,13 +605,46 @@ async fn queued_cost_sink_shutdown_drains_queued_records() {
 		sink.record("test-provider", &index.to_string(), &cost, CostFinalization::Done);
 	}
 
-	tokio::time::timeout(Duration::from_secs(5), sink.shutdown()).await.expect("shutdown did not finish");
+	let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+		tokio::join!(sink.shutdown(), async { sink.record("test-provider", "during", &cost, CostFinalization::Done) })
+	})
+	.await
+	.expect("shutdown did not finish");
+	result.expect("queue was not drained");
 	let drained: Vec<_> = recorded.try_iter().collect();
 	assert_eq!(drained, (0..50).map(|index| index.to_string()).collect::<Vec<_>>());
 
 	sink.record("test-provider", "late", &cost, CostFinalization::Done);
 	tokio::time::timeout(Duration::from_secs(5), sink.shutdown())
 		.await
-		.expect("second shutdown did not finish");
+		.expect("second shutdown did not finish")
+		.expect("second shutdown reported a failure");
 	assert!(recorded.try_iter().next().is_none());
+}
+
+struct PanickingAsyncCostSink;
+
+#[async_trait]
+impl AsyncCostSink for PanickingAsyncCostSink {
+	async fn record(&self, _record: CostRecord) {
+		panic!("cost sink failed");
+	}
+}
+
+#[tokio::test]
+async fn queued_cost_sink_shutdown_reports_a_worker_panic() {
+	let sink = QueuedCostSink::start(Arc::new(PanickingAsyncCostSink));
+	let cost = CostDetails {
+		total: 1.0,
+		prompt: None,
+		completion: None,
+		reasoning: None,
+	};
+	sink.record("test-provider", "first", &cost, CostFinalization::Done);
+	sink.record("test-provider", "second", &cost, CostFinalization::Done);
+
+	for _ in 0..2 {
+		let result = tokio::time::timeout(Duration::from_secs(5), sink.shutdown()).await.expect("shutdown did not finish");
+		assert_eq!(result, Err(CostSinkStopped));
+	}
 }
