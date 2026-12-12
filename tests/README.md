@@ -178,7 +178,7 @@ Credentials are read from environment variables only (a local `.env` is loaded b
 they are never printed, snapshotted or recorded, and every printed excerpt and recorded reply is run through
 `common::live::redact`.
 
-The ignored `integration::agent_clients` tests use installed CLIs, Git and Python 3. They exercise streaming and multi-turn tool calls in a fresh temporary repository per route with no paid inference. See [agent compatibility](../docs/agent-compatibility.md) for the local CLI tests and the [Bedrock cache check](../docs/cloud-providers.md) for the separate five-run live test.
+The ignored `integration::agent_clients` tests use installed CLIs, Git and Python 3. They exercise streaming and multi-turn tool calls in a fresh temporary repository per route with no paid inference. The recovery run checks that a failed read and two parallel results survive a round trip, including signed reasoning on supported routes. MCP tests use a local stdio process with a single read-only lookup. Only that fixture gets automatic MCP approval in an isolated CLI home. CI pins the two CLI versions in `.github/workflows/tests.yml`. See [agent compatibility](../docs/agent-compatibility.md) for the local CLI tests and the [Bedrock cache check](../docs/cloud-providers.md) for the separate five-run live test.
 
 ### Live targets
 

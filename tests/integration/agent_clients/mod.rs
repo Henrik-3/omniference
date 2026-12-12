@@ -125,7 +125,12 @@ fn client(binary: &str, model: &str, home: &Path, work: &Path, base: &str) -> Co
 		.env("HOME", home)
 		.current_dir(work)
 		.kill_on_drop(true);
+	let mcp = home.join("lookup.py");
 	if binary == "claude" {
+		if mcp.exists() {
+			let config = json!({"mcpServers":{"fixture":{"command":"python3","args":["-I",mcp]}}});
+			cmd.env("ENABLE_TOOL_SEARCH", "true").args(["--mcp-config", &config.to_string()]);
+		}
 		cmd.env("ANTHROPIC_BASE_URL", format!("{base}/api/anthropic"))
 			.env("ANTHROPIC_API_KEY", "fake")
 			.env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
@@ -135,9 +140,9 @@ fn client(binary: &str, model: &str, home: &Path, work: &Path, base: &str) -> Co
 				"--model",
 				model,
 				"--tools",
-				"Read,Edit,Bash",
+				"Read,Edit,Bash,ToolSearch",
 				"--allowedTools",
-				"Read Edit Bash(python3 -B check.py)",
+				"Read Edit Bash(python3 -B check.py) ToolSearch mcp__fixture__lookup",
 				"--strict-mcp-config",
 				"--",
 			]);
@@ -159,6 +164,16 @@ fn client(binary: &str, model: &str, home: &Path, work: &Path, base: &str) -> Co
 			"-c",
 			"model_providers.local_test.wire_api='responses'",
 		]);
+		if mcp.exists() {
+			cmd.args([
+				"-c",
+				"mcp_servers.fixture.command='python3'",
+				"-c",
+				"mcp_servers.fixture.default_tools_approval_mode='approve'",
+				"-c",
+				&format!("mcp_servers.fixture.args=['-I','{}']", mcp.display()),
+			]);
+		}
 	}
 	cmd
 }
