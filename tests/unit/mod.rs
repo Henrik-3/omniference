@@ -4,6 +4,7 @@
 //! without requiring external services or live API connections.
 
 pub mod adapters;
+pub mod agent_compatibility;
 pub mod cancellation;
 pub mod case_matrix;
 pub mod case_matrix_live;

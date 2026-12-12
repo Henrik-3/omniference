@@ -226,11 +226,17 @@ impl Case {
 		self.dir.join("known_bug.md").is_file()
 	}
 
-	/// The vendor slug from the scenario's `case.toml`, for vendor-specific scenarios.
-	pub(super) fn vendor(&self) -> Option<String> {
+	fn metadata(&self) -> Option<toml::Value> {
 		let text = std::fs::read_to_string(self.dir.join("case.toml")).ok()?;
-		let value: toml::Value = toml::from_str(&text).ok()?;
-		value.get("vendor")?.as_str().map(str::to_string)
+		toml::from_str(&text).ok()
+	}
+
+	pub(super) fn vendor(&self) -> Option<String> {
+		self.metadata()?.get("vendor")?.as_str().map(str::to_string)
+	}
+
+	pub(super) fn scripted_failure(&self) -> bool {
+		self.metadata().and_then(|value| value.get("scripted_failure")?.as_bool()).unwrap_or_default()
 	}
 
 	pub(super) fn unsupported_reason(&self) -> Option<String> {

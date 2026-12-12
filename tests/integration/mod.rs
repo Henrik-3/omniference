@@ -4,6 +4,8 @@
 //! Some tests require live API connections and can be skipped
 //! by setting SKIP_LIVE_TESTS=true.
 
+pub mod agent_clients;
+pub mod bedrock;
 pub mod endpoints;
 pub mod live_reasoning;
 pub mod media;
