@@ -1,0 +1,5 @@
+{
+	"model": "mistral-large-3",
+	"input": "Name one planet.",
+	"stream": true
+}

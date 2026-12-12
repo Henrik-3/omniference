@@ -1,0 +1,3 @@
+slug = "azure"
+# Azure OpenAI resources and Microsoft Foundry resources; `model` is the deployment name.
+hosts = [".openai.azure.com", ".services.ai.azure.com"]

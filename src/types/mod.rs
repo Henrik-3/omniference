@@ -54,6 +54,15 @@ impl ProviderKind {
 					Protocol::Speech,
 				],
 				Some("mistral") => &[Protocol::Responses, Protocol::Embeddings, Protocol::Transcriptions, Protocol::Speech, Protocol::Ocr],
+				Some("azure") => &[
+					Protocol::Responses,
+					Protocol::Embeddings,
+					Protocol::Images,
+					Protocol::ImageEdits,
+					Protocol::Transcriptions,
+					Protocol::Translations,
+					Protocol::Speech,
+				],
 				Some("cortecs") => &[
 					Protocol::Responses,
 					Protocol::Decisions,

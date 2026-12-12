@@ -164,6 +164,8 @@ fn other_routes_are_the_kinds_own_or_listed() {
 	assert_eq!(route(ProviderKind::OpenAI, Some("cortecs"), &[], Protocol::Decisions), native(Protocol::Decisions));
 	assert_eq!(route(ProviderKind::OpenAI, Some("cortecs"), &[], Protocol::Translations), None);
 	assert_eq!(route(ProviderKind::OpenAI, Some("deepseek"), &[], Protocol::Embeddings), None);
+	assert_eq!(route(ProviderKind::OpenAI, Some("azure"), &[], Protocol::Translations), native(Protocol::Translations));
+	assert_eq!(route(ProviderKind::OpenAI, Some("azure"), &[], Protocol::Decisions), None);
 	assert_eq!(route(ProviderKind::OpenRouter, None, &[], Protocol::Rerank), native(Protocol::Rerank));
 	assert_eq!(route(ProviderKind::OpenRouter, None, &[], Protocol::Speech), native(Protocol::Speech));
 	assert_eq!(route(ProviderKind::OpenRouter, None, &[], Protocol::SystemOne), native(Protocol::SystemOne));

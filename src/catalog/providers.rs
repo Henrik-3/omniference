@@ -202,7 +202,8 @@ pub struct VendorProfile {
 	/// file name; not allowed inline (set [`ProviderConfig::catalog_provider_slug`] instead).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub slug: Option<String>,
-	/// API hosts that identify the vendor when a provider sets no slug. Not allowed inline.
+	/// API hosts that identify the vendor when a provider sets no slug, lower case; an entry starting with `.`
+	/// matches every subdomain (`.openai.azure.com`). Not allowed inline.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub hosts: Option<Vec<String>>,
 	/// Name of a code dialect in `DIALECTS`; it may have a part for each protocol.
@@ -248,7 +249,11 @@ impl VendorProfile {
 	}
 
 	fn matches_host(&self, host: &str) -> bool {
-		self.hosts.iter().flatten().any(|known| known.eq_ignore_ascii_case(host))
+		let host = host.to_ascii_lowercase();
+		self.hosts
+			.iter()
+			.flatten()
+			.any(|known| if known.starts_with('.') { host.ends_with(known.as_str()) } else { *known == host })
 	}
 }
 

@@ -49,7 +49,8 @@ earlier turns are sent back and `usage_cost` reads a provider-reported cost. Mes
 
 1. `ProviderConfig::catalog_provider_slug`, when it is set (this is also the slug used for models.dev
    prices), else
-2. the one profile whose `hosts` contain the host of the base URL, else
+2. the one profile whose `hosts` contain the host of the base URL (an entry starting with `.`, such as
+   `.openai.azure.com`, matches every subdomain of it), else
 3. no vendor: the provider keeps the generic behaviour.
 
 Two profiles that claim the same host, an unknown dialect name or an invalid rule fail registration with
@@ -60,6 +61,7 @@ Two profiles that claim the same host, an unknown dialect name or an invalid rul
 
 | Slug | Hosts | Dialect parts | Profile rules |
 | ---- | ----- | ------------- | ------------- |
+| `azure` | `.openai.azure.com`, `.services.ai.azure.com` | none | none |
 | `cortecs` | `api.cortecs.ai` | Chat, Responses, Messages | none |
 | `deepseek` | `api.deepseek.com` | none | none |
 | `mistral` | `api.mistral.ai` | Chat, Responses | `[request.responses]` rejects `previous_response_id`, `conversation`, `moderation`, `prompt`; `[request.chat]` drops `messages[].thinking_blocks` (Mistral answers 422 `extra_forbidden`) |
@@ -73,12 +75,52 @@ models, or the upstream providers it routes to) come from the catalog fetchers i
 `catalog::fetch_public_models`, `fetch_user_models`, `fetch_model_endpoints` and `fetch_providers` for
 OpenRouter, and `catalog::fetch_cortecs_models` (`/v1/models?extended=true`) for Cortecs.
 
+## Azure OpenAI and Microsoft Foundry
+
+Azure needs no dialect: its v1 API is OpenAI's, and Foundry serves Claude through Anthropic's own Messages
+API. Each Azure resource has its own host, so the profile matches them by suffix and no
+`catalog_provider_slug` is needed. Pick the kind by the protocol a deployment speaks natively:
+
+| Deployment | Kind | Base URL |
+| ---------- | ---- | -------- |
+| Azure OpenAI models, and Foundry models with Responses support (DeepSeek, Llama, Grok) | `OpenAI` (Responses) | `https://<resource>.openai.azure.com/openai` or `https://<resource>.services.ai.azure.com/openai` |
+| Foundry chat models without Responses support (Mistral) | `openai_compat` (Chat) | `https://<resource>.services.ai.azure.com/openai` |
+| Claude on Foundry | `Anthropic` (Messages) | `https://<resource>.services.ai.azure.com/anthropic` |
+
+`ProviderEndpoint::url` appends `/v1/...`, so no `paths` are needed and no `api-version` query is sent.
+The API key goes in the endpoint's `api_key`: the OpenAI adapters send it as `Authorization: Bearer`,
+which Azure's v1 API accepts like `api-key`, and the Anthropic adapter sends `x-api-key`, the only key
+header Foundry's Messages endpoint takes. Microsoft Entra ID tokens (managed identity, service principal)
+are not refreshed by Omniference; a static token works until it expires.
+
+Behind the `OpenAI` kind, `azure` serves Responses, embeddings, images, image edits, transcriptions,
+translations and speech without listing them (`ProviderKind::own_protocols`); Chat Completions is listed
+per endpoint like for every other vendor. A Foundry deployment that has no Responses support answers
+`400 Model not supported`: give it its own `openai_compat` provider.
+
+Things to know:
+
+- `model` is the **deployment name**. Prices and capabilities come from models.dev's `azure` provider by
+  model ID, so they only apply when the deployment is named like the model (Azure's default); otherwise set
+  a host price override.
+- `GET /openai/v1/models` lists the models the resource can use, not its deployments, so discovered IDs
+  are not always callable. The authoritative list is the Azure management API
+  (`Microsoft.CognitiveServices/accounts/{account}/deployments`), which needs an Entra token and is not
+  read.
+- Responses on Azure is stored by default, as on OpenAI: `store`, `previous_response_id` and `include`
+  (`reasoning.encrypted_content`) behave like OpenAI's. Content filter results arrive as
+  `response.content_filters`, which is relayed unchanged, and a filtered answer ends with
+  `response.incomplete` and `incomplete_details.reason = "content_filter"` (case
+  `openai_chat/openai_responses/azure_content_filter_stream`). Chat streams start with a chunk that has
+  no `choices` and carries `prompt_filter_results` (case
+  `openai_responses/openai_compat/azure_prompt_filter_results`).
+
 ## Writing a profile
 
 ```toml
 # catalog/providers/example.toml
 slug = "example"                 # required, must equal the file name
-hosts = ["api.example.com"]      # optional, matched when no slug is configured
+hosts = ["api.example.com"]      # optional, matched when no slug is configured; ".example.com" matches subdomains
 dialect = "example"              # optional, a name registered in DIALECTS
 
 [request.chat]
