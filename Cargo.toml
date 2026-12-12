@@ -27,6 +27,9 @@ regex = "1.13"
 include_dir = "0.7.4"
 toml = "1.2"
 
+# Google Application Default Credentials
+google-cloud-auth = { version = "1.16", optional = true }
+
 # HTTP/server
 axum = { version = "0.8.9", features = ["multipart"] }
 tower = { version = "0.5.3", features = ["util"] }
@@ -84,6 +87,7 @@ path = "examples/standalone_server.rs"
 
 [features]
 default = []
+google-auth = ["dep:google-cloud-auth"]
 discord = ["dep:serenity"]
 
 [[test]]
@@ -92,6 +96,7 @@ path = "tests/main.rs"
 
 # Dev dependencies for testing
 [dev-dependencies]
+tokio = { version = "1.54", features = ["test-util"] }
 tempfile = "3.22"
 dotenvy = "0.15.7"
 proptest = "1.12"

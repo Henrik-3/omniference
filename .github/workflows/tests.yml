@@ -33,6 +33,8 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test --all-targets
+      - name: Test Google authentication offline
+        run: cargo test --features google-auth --test omniference_tests integration::google_auth
       - name: Install pinned agent clients
         run: |
           npm install --prefix "$RUNNER_TEMP/agents" --no-audit --no-fund @anthropic-ai/claude-code@2.1.346 @openai/codex@0.177.3

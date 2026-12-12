@@ -65,7 +65,7 @@ impl ChatAdapter for OpenRouterAdapter {
 			request = request.header(key, value);
 		}
 
-		let resp = crate::adapters::common::http::send_with_timeout(request, crate::adapters::common::http::endpoint_timeout(endpoint), false).await?;
+		let resp = crate::adapters::common::http::send_with_timeout(request, endpoint, false).await?;
 
 		if !resp.status().is_success() {
 			return Err(crate::adapters::common::upstream::http_error(resp, endpoint, provider_name).await);

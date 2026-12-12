@@ -122,6 +122,10 @@ impl ConfiguredModel {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct EndpointOptions {
+	/// Shared runtime credentials. Hosts opt in explicitly after deserialization.
+	#[cfg(feature = "google-auth")]
+	#[serde(skip)]
+	pub google_auth: Option<crate::google_auth::GoogleAuth>,
 	/// When present, replaces all provider discovery, including on refresh.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub models: Option<Vec<ConfiguredModel>>,

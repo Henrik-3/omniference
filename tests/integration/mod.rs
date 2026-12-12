@@ -8,6 +8,8 @@ pub mod agent_clients;
 pub mod bedrock;
 pub mod endpoints;
 pub mod explicit_models;
+#[cfg(feature = "google-auth")]
+pub mod google_auth;
 pub mod live_reasoning;
 pub mod media;
 pub mod server;
