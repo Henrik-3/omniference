@@ -3,7 +3,7 @@ use crate::router::{AdapterRegistry, Router};
 use crate::types::{DiscoveredModel, ModelRef, ProviderConfig};
 use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
@@ -32,6 +32,8 @@ pub enum DiscoveryError {
 
 #[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ProviderRegistrationError {
+	#[error("invalid explicit model list for {provider_name}: {message}")]
+	InvalidModels { provider_name: String, message: String },
 	#[error("failed to discover models for {provider_name}: {message}")]
 	DiscoveryFailed { provider_name: String, message: String },
 	#[error("provider registration for {provider_name} was superseded by a newer configuration")]
@@ -134,7 +136,13 @@ impl OmniferenceService {
 	pub async fn register_provider(&self, provider: ProviderConfig) -> Result<(), ProviderRegistrationError> {
 		let provider_name = provider.name.clone();
 		let provider = crate::catalog::providers::resolve_provider(provider).map_err(|message| ProviderRegistrationError::InvalidProfile { provider_name, message })?;
-		if std::env::var("SKIP_LIVE_TESTS").as_deref() == Ok("true") || !provider.enabled {
+		if let Some(models) = &provider.endpoint.options.models {
+			validate_models(models).map_err(|message| ProviderRegistrationError::InvalidModels {
+				provider_name: provider.name.clone(),
+				message,
+			})?;
+		}
+		if !provider.enabled || (provider.endpoint.options.models.is_none() && std::env::var("SKIP_LIVE_TESTS").as_deref() == Ok("true")) {
 			let mut manager = self.provider_manager.write().await;
 			manager.register_provider(provider);
 			return Ok(());
@@ -363,13 +371,14 @@ impl OmniferenceService {
 
 	/// Looks up pricing up front so usage can be recorded later without awaiting, including from `Drop`.
 	async fn unit_usage_recorder(&self, provider: &ProviderConfig, model: &str, metadata: std::collections::BTreeMap<String, String>) -> UnitUsageRecorder {
+		let native = if provider.endpoint.options.models.is_some() {
+			model
+		} else {
+			crate::adapters::strip_provider_prefix(model, &provider.name)
+		};
 		UnitUsageRecorder {
 			sink: self.cost_sink.clone(),
-			pricing: self
-				.catalog
-				.lookup(provider, crate::adapters::strip_provider_prefix(model, &provider.name), None)
-				.await
-				.and_then(|entry| entry.pricing),
+			pricing: self.catalog.lookup(provider, native, None).await.and_then(|entry| entry.pricing),
 			provider: provider.name.clone(),
 			model: model.to_string(),
 			started_at: std::time::SystemTime::now(),
@@ -435,25 +444,34 @@ impl OmniferenceService {
 			provider_name: provider.name.clone(),
 			message: format!("no adapter registered for provider kind {:?}", provider.endpoint.kind),
 		})?;
-		let mut models = adapter.discover_models(&provider.name, &provider.endpoint).await.map_err(|error| DiscoveryFailure {
-			provider_name: provider.name.clone(),
-			message: error.to_string(),
-		})?;
-		match adapter.discover_image_models(&provider.name, &provider.endpoint).await {
-			Ok(image_models) => merge_discovered_models(&mut models, image_models),
-			Err(error) => tracing::warn!(provider = %provider.name, error = %error, "image-model discovery failed"),
-		}
-		if provider.vendor_slug() == Some("cortecs") {
-			let endpoint = &provider.endpoint;
-			match crate::catalog::fetch_cortecs_models(&endpoint.base_url, endpoint.api_key.as_deref(), &endpoint.extra_headers, endpoint.timeout).await {
-				Ok(listed) => merge_discovered_models(&mut models, listed.iter().map(|model| model.to_discovered(&provider.name)).collect()),
-				Err(error) => tracing::warn!(provider = %provider.name, error = %error, "cortecs model discovery failed"),
+		let configured = provider.endpoint.options.models.as_deref();
+		let models = if let Some(entries) = configured {
+			entries.iter().map(|entry| configured_model(provider, entry)).collect()
+		} else {
+			let mut models = adapter.discover_models(&provider.name, &provider.endpoint).await.map_err(|error| DiscoveryFailure {
+				provider_name: provider.name.clone(),
+				message: error.to_string(),
+			})?;
+			match adapter.discover_image_models(&provider.name, &provider.endpoint).await {
+				Ok(image_models) => merge_discovered_models(&mut models, image_models),
+				Err(error) => tracing::warn!(provider = %provider.name, error = %error, "image-model discovery failed"),
 			}
-		}
+			if provider.vendor_slug() == Some("cortecs") {
+				let endpoint = &provider.endpoint;
+				match crate::catalog::fetch_cortecs_models(&endpoint.base_url, endpoint.api_key.as_deref(), &endpoint.extra_headers, endpoint.timeout).await {
+					Ok(listed) => merge_discovered_models(&mut models, listed.iter().map(|model| model.to_discovered(&provider.name)).collect()),
+					Err(error) => tracing::warn!(provider = %provider.name, error = %error, "cortecs model discovery failed"),
+				}
+			}
+			models
+		};
 		let mut enriched_models = Vec::with_capacity(models.len());
-		for model in models {
+		for (index, model) in models.into_iter().enumerate() {
 			let model = normalize_discovered_model(model, provider);
 			let mut model = catalog.enrich_discovered_model(model, provider).await;
+			if let Some(entries) = configured {
+				model.id = format!("{}/{}", normalize_provider_name(&provider.name), entries[index].public_id());
+			}
 			normalize_image_capabilities(&mut model);
 			normalize_embedding_capabilities(&mut model);
 			enriched_models.push(model);
@@ -635,7 +653,11 @@ impl ProviderManager {
 			.into_iter()
 			.find(|provider| provider.name.eq_ignore_ascii_case(&discovered.provider_name))?;
 		let provider_prefix = format!("{}/", discovered.provider_name.to_lowercase());
-		let model_id = discovered.id.strip_prefix(&provider_prefix).unwrap_or(&discovered.id).to_string();
+		let local = discovered.id.strip_prefix(&provider_prefix).unwrap_or(&discovered.id);
+		let model_id = match &provider.endpoint.options.models {
+			Some(models) => models.iter().find(|entry| entry.public_id() == local)?.id.clone(),
+			None => local.to_string(),
+		};
 		let model_ref = ModelRef {
 			alias: discovered.id.clone(),
 			provider: provider.clone(),
@@ -644,6 +666,42 @@ impl ProviderManager {
 			output_modalities: discovered.output_modalities.clone(),
 		};
 		Some((discovered, model_ref))
+	}
+}
+
+fn validate_models(models: &[crate::types::ConfiguredModel]) -> Result<(), String> {
+	if models.is_empty() {
+		return Err("expected at least one model".into());
+	}
+	let mut ids = HashSet::new();
+	let mut aliases = HashSet::new();
+	for model in models {
+		for (field, value, seen) in [("id", model.id.as_str(), &mut ids), ("alias", model.public_id(), &mut aliases)] {
+			if value.is_empty() || value.trim() != value {
+				return Err(format!("{field} must be nonempty without surrounding whitespace"));
+			}
+			if !seen.insert(value) {
+				return Err(format!("duplicate {field} '{value}'"));
+			}
+		}
+	}
+	Ok(())
+}
+
+fn configured_model(provider: &ProviderConfig, model: &crate::types::ConfiguredModel) -> DiscoveredModel {
+	let modalities = |values: &[crate::types::Modality]| if values.is_empty() { vec![crate::types::Modality::Text] } else { values.to_vec() };
+	DiscoveredModel {
+		id: format!("{}/{}", provider.name, model.id),
+		name: model.public_id().to_string(),
+		provider_name: provider.name.clone(),
+		provider_kind: provider.endpoint.kind.clone(),
+		input_modalities: modalities(&model.input_modalities),
+		output_modalities: modalities(&model.output_modalities),
+		capabilities: model.capabilities.clone(),
+		max_tokens: None,
+		context_length: None,
+		pricing: None,
+		reasoning_budget: None,
 	}
 }
 

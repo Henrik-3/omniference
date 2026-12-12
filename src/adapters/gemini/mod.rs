@@ -83,7 +83,7 @@ impl ChatAdapter for GeminiAdapter {
 	async fn execute_image(&self, request: ImageRequestIR) -> Result<ImageResponse, AdapterError> {
 		crate::adapters::common::image::require_single_unmasked(&request)?;
 		let endpoint = &request.model.provider.endpoint;
-		let model_id = self.resolve_adapter_model_id(&request.model.model_id, &request.model.provider.name);
+		let model_id = self.upstream_model_id(&request.model);
 
 		if request.operation == ImageOperation::Edit && request.input_images.is_empty() {
 			return Err(AdapterError::invalid("editing requires an input image"));

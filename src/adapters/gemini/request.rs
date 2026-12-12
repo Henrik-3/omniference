@@ -142,7 +142,7 @@ impl GeminiAdapter {
 		};
 
 		Ok(GeminiInteractionRequest {
-			model: self.resolve_adapter_model_id(&ir.model.model_id, &ir.model.provider.name),
+			model: self.upstream_model_id(&ir.model),
 			input,
 			system_instruction: (!system.is_empty()).then(|| system.join("\n\n")),
 			tools,

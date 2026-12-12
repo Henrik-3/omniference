@@ -43,7 +43,7 @@ pub(super) async fn embeddings(adapter: &GeminiAdapter, request: EmbeddingReques
 		Some("base64") => true,
 		Some(other) => return Err(AdapterError::invalid(format!("unsupported encoding_format `{other}`"))),
 	};
-	let model_id = adapter.resolve_adapter_model_id(&request.model.model_id, &request.model.provider.name);
+	let model_id = adapter.upstream_model_id(&request.model);
 	let model_path = format!("models/{model_id}");
 	let requests: Vec<Value> = texts
 		.iter()

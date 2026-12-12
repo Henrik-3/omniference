@@ -154,7 +154,7 @@ impl OpenAIResponsesAdapter {
 			object.retain(|key, _| !crate::adapters::common::extra_body::selects_other_models(key));
 			object.insert(
 				"model".to_string(),
-				serde_json::Value::String(self.resolve_adapter_model_id(&ir.model.model_id, &ir.model.provider.name)),
+				serde_json::Value::String(self.upstream_model_id(&ir.model)),
 			);
 			object.insert("stream".to_string(), serde_json::Value::Bool(ir.stream));
 			let store_disabled = object.get("store").and_then(serde_json::Value::as_bool) == Some(false);
@@ -396,7 +396,7 @@ impl OpenAIResponsesAdapter {
 		serde_json::to_value(OpenAIResponsesRequestPayload {
 			include: (!include.is_empty()).then_some(include),
 			input: Some(OpenAIInputMessage::Items(input_items)),
-			model: Some(self.resolve_adapter_model_id(&ir.model.model_id, &ir.model.provider.name)),
+			model: Some(self.upstream_model_id(&ir.model)),
 			reasoning,
 			text: Some(ResponseTextConfig { format, verbosity }),
 			tools,

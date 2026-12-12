@@ -95,8 +95,42 @@ impl ProviderKind {
 	}
 }
 
+/// A model served by an endpoint without a discovery API. IDs are local to the provider.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfiguredModel {
+	/// Exact upstream identifier, including any publisher prefix.
+	pub id: String,
+	/// Client-facing name without the provider prefix. Defaults to the upstream ID.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub alias: Option<String>,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub capabilities: Vec<ModelCapabilities>,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub input_modalities: Vec<Modality>,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub output_modalities: Vec<Modality>,
+}
+
+impl ConfiguredModel {
+	pub(crate) fn public_id(&self) -> &str {
+		self.alias.as_deref().unwrap_or(&self.id)
+	}
+}
+
+/// Optional endpoint settings. Use `Default::default()` for automatic discovery.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct EndpointOptions {
+	/// When present, replaces all provider discovery, including on refresh.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub models: Option<Vec<ConfiguredModel>>,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ProviderEndpoint {
+	#[serde(flatten)]
+	pub options: EndpointOptions,
 	pub kind: ProviderKind,
 	pub base_url: String,
 	#[serde(default, skip_serializing)]
@@ -163,6 +197,7 @@ impl std::fmt::Debug for ProviderEndpoint {
 	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		formatter
 			.debug_struct("ProviderEndpoint")
+			.field("options", &self.options)
 			.field("kind", &self.kind)
 			.field("base_url", &self.base_url)
 			.field("api_key", &self.api_key.as_ref().map(|_| "[REDACTED]"))
@@ -1110,6 +1145,7 @@ impl Default for ChatRequestIR {
 						protocols: Vec::new(),
 						paths: Default::default(),
 						chat_protocol: None,
+						options: Default::default(),
 					},
 					catalog_provider_slug: None,
 					profile: None,

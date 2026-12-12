@@ -263,7 +263,7 @@ impl AnthropicAdapter {
 		};
 
 		Ok(AnthropicMessagesRequest {
-			model: self.resolve_adapter_model_id(&ir.model.model_id, &ir.model.provider.name),
+			model: self.upstream_model_id(&ir.model),
 			messages,
 			max_tokens,
 			system: system_prompt,

@@ -193,6 +193,7 @@ pub fn provider_config(target: &LiveTarget, proxy_url: String, api_key: String) 
 			protocols: Vec::new(),
 			paths: target.paths.clone(),
 			chat_protocol: target.discovery_kind.as_ref().and_then(|_| target.kind().chat_protocol()),
+			options: Default::default(),
 		},
 		catalog_provider_slug: target.vendor.clone(),
 		profile: None,

@@ -49,3 +49,28 @@ The [developer guide](https://docs.cloud.google.com/gemini/platform/models/capab
 The [offline adapter test](../tests/unit/adapters.rs) exercises the path override for `/v1/interactions`, a dummy bearer header with no API key, and a signed thought followed by a matching call and result. This checks the outgoing request only.
 
 Before enabling a Vertex target, share refreshable Google credentials with Claude on Google Cloud, resolve the project's available models during registration, and test the resulting discovery and inference requests. The existing Google AI discovery contract cannot be assumed for Vertex. Check streamed and non-streamed two-turn calls on a live model, including signature-only thoughts and parallel call IDs. Embeddings, image generation and regional endpoints need separate validation.
+
+## Explicit models on dedicated deployments
+
+A deployment that accepts inference requests without a model-list endpoint can use `endpoint.models`. For example, deserialize this JSON as a `ProviderConfig` and register it with the service or server.
+
+```json
+{
+  "name": "dedicated",
+  "enabled": true,
+  "endpoint": {
+    "kind": "OpenAICompat",
+    "base_url": "https://deployment.example.com",
+    "models": [
+      { "id": "publisher/chat-v2", "alias": "assistant", "capabilities": ["TOOLS"] },
+      { "id": "publisher/chat-v1" }
+    ]
+  }
+}
+```
+
+Clients see `dedicated/assistant` and `dedicated/publisher/chat-v1` on the model-list routes. A chat request for `dedicated/assistant` sends `publisher/chat-v2` upstream. Catalog enrichment and pricing use the exact upstream ID. A bare alias works when it is unambiguous. Supply `capabilities`, `input_modalities` and `output_modalities` for models missing catalog facts. Modalities default to text. The endpoint must also serve the requested protocol.
+
+Omit `models` to use discovery. An explicit list must be nonempty with unique upstream IDs and unique public names. The alias defaults to the ID. Supply both without a gateway prefix and preserve publisher prefixes. Registration and refresh skip all provider discovery calls for explicit lists. Refresh reapplies the current catalog to the configured entries. Re-register the provider to change its list or restore discovery. Failed registration keeps the previous configuration and cache.
+
+In Rust 0.16, add `options: Default::default()` to existing `ProviderEndpoint` literals. Set `endpoint.options.models` to `Some(vec![ConfiguredModel { id: "publisher/chat-v2".into(), alias: Some("assistant".into()), ..Default::default() }])` to opt in. JSON keeps the settings directly on the endpoint.

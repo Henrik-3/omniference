@@ -74,6 +74,16 @@ pub trait ChatAdapter: Send + Sync {
 		Ok(Vec::new())
 	}
 
+	/// Explicit registrations already resolved the alias to an exact wire ID. Its
+	/// publisher may have the same name as the provider.
+	fn upstream_model_id(&self, model: &crate::types::ModelRef) -> String {
+		if model.provider.endpoint.options.models.is_some() {
+			model.model_id.clone()
+		} else {
+			self.resolve_adapter_model_id(&model.model_id, &model.provider.name)
+		}
+	}
+
 	fn resolve_adapter_model_id(&self, model_id: &str, provider_name: &str) -> String {
 		strip_provider_prefix(model_id, provider_name).to_string()
 	}

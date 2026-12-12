@@ -30,6 +30,7 @@ fn endpoint(kind: ProviderKind, base_url: &str, protocols: Vec<Protocol>) -> Pro
 		protocols,
 		paths: Default::default(),
 		chat_protocol: None,
+		options: Default::default(),
 	}
 }
 
