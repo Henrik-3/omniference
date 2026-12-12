@@ -8,8 +8,8 @@
 
 use super::openrouter_meta::{build_get, send_json};
 use crate::adapters::AdapterError;
-use crate::types::providers::tolerant::null_as_default;
 use crate::types::{DiscoveredModel, Modality, ModelCapabilities, ProviderKind};
+use crate::types::providers::tolerant::null_as_default;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

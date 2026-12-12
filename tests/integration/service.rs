@@ -763,10 +763,7 @@ mod cost_order {
 			_request: ChatRequestIR,
 			_cancel: CancellationToken,
 		) -> Result<Box<dyn futures_util::Stream<Item = StreamEvent> + Send + Unpin>, AdapterError> {
-			Ok(Box::new(futures_util::stream::iter(vec![
-				StreamEvent::Tokens { input: 10, output: 5 },
-				StreamEvent::Done,
-			])))
+			Ok(Box::new(futures_util::stream::iter(vec![StreamEvent::Tokens { input: 10, output: 5 }, StreamEvent::Done])))
 		}
 	}
 
@@ -805,10 +802,7 @@ mod cost_order {
 	#[async_trait]
 	impl Middleware for Cached {
 		async fn handle(&self, _request: ChatRequestIR, _cancel: CancellationToken, _next: &dyn RequestHandler) -> anyhow::Result<ChatStream> {
-			Ok(Box::new(futures_util::stream::iter(vec![
-				StreamEvent::Tokens { input: 10, output: 5 },
-				StreamEvent::Done,
-			])))
+			Ok(Box::new(futures_util::stream::iter(vec![StreamEvent::Tokens { input: 10, output: 5 }, StreamEvent::Done])))
 		}
 	}
 

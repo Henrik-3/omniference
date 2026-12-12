@@ -615,12 +615,11 @@ mod openai_chat_completions {
 		});
 		let request: OpenAIChatRequest = serde_json::from_value(named).unwrap();
 		let ir = OpenAIChatSkin::external_to_ir(request, model("http://localhost:1".to_string())).unwrap();
-		assert!(ir.messages.iter().any(|message| {
-			message
-				.parts
-				.iter()
-				.any(|part| matches!(part, ContentPart::ToolCall { name, .. } if name == "weather"))
-		}));
+		assert!(
+			ir.messages.iter().any(|message| message.parts.iter().any(
+				|part| matches!(part, ContentPart::ToolCall { name, .. } if name == "weather")
+			))
+		);
 		for function in [json!({}), json!({"name": null, "arguments": "{}"})] {
 			let nameless = json!({
 				"model": "gpt-5.6",
@@ -1003,7 +1002,7 @@ mod gemini_interactions {
 		}
 	}
 
-	fn tool_call_part() -> ContentPart {
+		fn tool_call_part() -> ContentPart {
 		ContentPart::ToolCall {
 			id: "call_1".to_string(),
 			name: "weather".to_string(),
@@ -1048,24 +1047,31 @@ mod gemini_interactions {
 	#[tokio::test]
 	async fn unsigned_tool_call_history_carries_skip_thought_signature() {
 		let sent = sent_input(vec![tool_call_part()]).await;
-		let call = sent["input"].as_array().unwrap().iter().find(|step| step["type"] == "function_call").unwrap();
+		let call = sent["input"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.find(|step| step["type"] == "function_call")
+			.unwrap();
 		assert_eq!(call["signature"], "skip_thought_signature_validator");
 	}
 
 	#[tokio::test]
 	async fn replayed_gemini_thought_keeps_real_signature_without_sentinel() {
-		let sent = sent_input(vec![
-			ContentPart::Reasoning(ReasoningBlock {
-				kind: ReasoningKind::Text,
-				text: "Checking.".to_string(),
-				signature: Some("real-sig".to_string()),
-				data: None,
-				format: ReasoningBlock::FORMAT_GEMINI.to_string(),
-				id: None,
-				index: None,
-			}),
-			tool_call_part(),
-		])
+		let sent = sent_input(
+			vec![
+				ContentPart::Reasoning(ReasoningBlock {
+					kind: ReasoningKind::Text,
+					text: "Checking.".to_string(),
+					signature: Some("real-sig".to_string()),
+					data: None,
+					format: ReasoningBlock::FORMAT_GEMINI.to_string(),
+					id: None,
+					index: None,
+				}),
+				tool_call_part(),
+			],
+		)
 		.await;
 		let steps = sent["input"].as_array().unwrap();
 		let thought = steps.iter().find(|step| step["type"] == "thought").unwrap();
@@ -1121,18 +1127,20 @@ mod gemini_interactions {
 
 	#[tokio::test]
 	async fn foreign_reasoning_block_still_gets_sentinel_signature() {
-		let sent = sent_input(vec![
-			ContentPart::Reasoning(ReasoningBlock {
-				kind: ReasoningKind::Text,
-				text: "Checking.".to_string(),
-				signature: Some("foreign-sig".to_string()),
-				data: None,
-				format: ReasoningBlock::FORMAT_ANTHROPIC.to_string(),
-				id: None,
-				index: None,
-			}),
-			tool_call_part(),
-		])
+		let sent = sent_input(
+			vec![
+				ContentPart::Reasoning(ReasoningBlock {
+					kind: ReasoningKind::Text,
+					text: "Checking.".to_string(),
+					signature: Some("foreign-sig".to_string()),
+					data: None,
+					format: ReasoningBlock::FORMAT_ANTHROPIC.to_string(),
+					id: None,
+					index: None,
+				}),
+				tool_call_part(),
+			],
+		)
 		.await;
 		let steps = sent["input"].as_array().unwrap();
 		assert!(!steps.iter().any(|step| step["type"] == "thought"));
@@ -1683,12 +1691,7 @@ mod anthropic_wire_key_order {
 			version: None,
 			beta: None,
 		}));
-		let _ = AnthropicAdapter
-			.execute_chat(request, CancellationToken::new())
-			.await
-			.unwrap()
-			.collect::<Vec<_>>()
-			.await;
+		let _ = AnthropicAdapter.execute_chat(request, CancellationToken::new()).await.unwrap().collect::<Vec<_>>().await;
 		let sent = &upstream.requests()[0].json;
 		assert!(sent.get("models").is_none() && sent.get("route").is_none(), "{sent}");
 		assert_eq!(sent["model"], json!("model"));
@@ -1699,7 +1702,12 @@ mod anthropic_wire_key_order {
 mod parallel_tool_call_ordering {
 	use crate::common::upstream::{FakeUpstream, Reply};
 	use futures_util::StreamExt;
-	use omniference::{adapter::ChatAdapter, adapters::OpenAIAdapter, stream::StreamEvent, types::*};
+	use omniference::{
+		adapter::ChatAdapter,
+		adapters::OpenAIAdapter,
+		stream::StreamEvent,
+		types::*,
+	};
 	use std::collections::BTreeMap;
 	use std::sync::Arc;
 	use tokio_util::sync::CancellationToken;
@@ -2554,11 +2562,7 @@ mod provider_reported_cost {
 	}
 
 	fn usd() -> Option<ReportedCost> {
-		Some(ReportedCost {
-			source: None,
-			unit: CostUnit::Usd,
-			scale: None,
-		})
+		Some(ReportedCost { source: None, unit: CostUnit::Usd, scale: None })
 	}
 
 	fn completion(usage: Value) -> Value {
@@ -2585,12 +2589,7 @@ mod provider_reported_cost {
 	async fn costs<A: ChatAdapter>(adapter: A, reply: Reply, stream: bool, reported_cost: Option<ReportedCost>) -> Vec<f64> {
 		let reply = std::sync::Arc::new(reply);
 		let upstream = FakeUpstream::start(move |_| (*reply).clone()).await;
-		let events = adapter
-			.execute_chat(request(upstream.base_url(), stream, reported_cost), CancellationToken::new())
-			.await
-			.unwrap()
-			.collect::<Vec<_>>()
-			.await;
+		let events = adapter.execute_chat(request(upstream.base_url(), stream, reported_cost), CancellationToken::new()).await.unwrap().collect::<Vec<_>>().await;
 		events
 			.into_iter()
 			.filter_map(|event| match event {
@@ -2602,9 +2601,7 @@ mod provider_reported_cost {
 
 	#[tokio::test]
 	async fn a_completion_reports_xai_ticks_in_us_dollars() {
-		let reply = Reply::json(completion(
-			json!({"prompt_tokens": 199, "completion_tokens": 1, "total_tokens": 200, "cost_in_usd_ticks": 158500}),
-		));
+		let reply = Reply::json(completion(json!({"prompt_tokens": 199, "completion_tokens": 1, "total_tokens": 200, "cost_in_usd_ticks": 158500})));
 		let reported = costs(OpenAIAdapter, reply, false, usd()).await;
 		assert_eq!(reported.len(), 1);
 		assert!((reported[0] - 0.00001585).abs() < 1e-12, "{reported:?}");
@@ -2612,18 +2609,8 @@ mod provider_reported_cost {
 
 	#[tokio::test]
 	async fn a_stream_reports_credits_once_converted_with_the_factor() {
-		let credits = Some(ReportedCost {
-			source: None,
-			unit: CostUnit::Credits { usd_per_credit: 0.0001 },
-			scale: None,
-		});
-		let reported = costs(
-			OpenAIAdapter,
-			Reply::sse(chat_sse("{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4,\"cost\":86}")),
-			true,
-			credits,
-		)
-		.await;
+		let credits = Some(ReportedCost { source: None, unit: CostUnit::Credits { usd_per_credit: 0.0001 }, scale: None });
+		let reported = costs(OpenAIAdapter, Reply::sse(chat_sse("{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4,\"cost\":86}")), true, credits).await;
 		assert_eq!(reported.len(), 1);
 		assert!((reported[0] - 0.0086).abs() < 1e-12, "{reported:?}");
 	}
@@ -2703,10 +2690,7 @@ mod extra_body_merge {
 
 	#[test]
 	fn model_selection_and_choice_count_cannot_be_set() {
-		let out = merged(
-			json!({"model": "cheap"}),
-			json!({"models": ["expensive"], "route": "fallback", "n": 4, "N": 3, "min_p": 0.1}),
-		);
+		let out = merged(json!({"model": "cheap"}), json!({"models": ["expensive"], "route": "fallback", "n": 4, "N": 3, "min_p": 0.1}));
 		assert_eq!(out, json!({"model": "cheap", "min_p": 0.1}));
 		for key in ["models", "route", "n", "MODEL"] {
 			assert!(is_reserved_extra_body_key(key), "{key}");
@@ -2815,12 +2799,7 @@ mod openai_rest_endpoints {
 		let mut request = image_request(upstream.base_url(), ImageOperation::Generate);
 		request.prompt = "redacted".to_string();
 		request.options.size = Some("1024x1024".to_string());
-		request.raw_request = Some(
-			json!({"model": "up/gpt-image-1", "prompt": "secret", "size": "512x512", "moderation": "low"})
-				.as_object()
-				.unwrap()
-				.clone(),
-		);
+		request.raw_request = Some(json!({"model": "up/gpt-image-1", "prompt": "secret", "size": "512x512", "moderation": "low"}).as_object().unwrap().clone());
 		OpenAIAdapter.execute_image(request).await.unwrap();
 		assert_eq!(
 			upstream.requests()[0].json,
@@ -2934,19 +2913,11 @@ mod openai_rest_endpoints {
 			"usage_info": {"pages_processed": 3, "doc_size_bytes": 100}
 		})))
 		.await;
-		let document = OcrDocument::Document {
-			url: "data:application/pdf;base64,JVBE".into(),
-		};
+		let document = OcrDocument::Document { url: "data:application/pdf;base64,JVBE".into() };
 		let response = OpenAIAdapter.execute_ocr(ocr_request(upstream.base_url(), document)).await.unwrap();
 		assert_eq!(
 			response.pages,
-			vec![
-				OcrPage {
-					index: 0,
-					markdown: "# A".into()
-				},
-				OcrPage { index: 2, markdown: "C".into() }
-			]
+			vec![OcrPage { index: 0, markdown: "# A".into() }, OcrPage { index: 2, markdown: "C".into() }]
 		);
 		assert_eq!((response.usage.pages, response.usage.requests), (3, 1));
 		let request = &upstream.requests()[0];
@@ -2961,9 +2932,7 @@ mod openai_rest_endpoints {
 			})
 		);
 
-		let document = OcrDocument::Document {
-			url: "data:application/pdf;base64,JVBE".into(),
-		};
+		let document = OcrDocument::Document { url: "data:application/pdf;base64,JVBE".into() };
 		let response = OpenAIResponsesAdapter.execute_ocr(ocr_request(upstream.base_url(), document)).await.unwrap();
 		assert_eq!(response.usage.pages, 3);
 		assert_eq!(upstream.requests()[1].uri, "/v1/ocr");
@@ -2972,12 +2941,7 @@ mod openai_rest_endpoints {
 	#[tokio::test]
 	async fn ocr_sends_images_counts_returned_pages_without_usage_and_is_unsupported_elsewhere() {
 		let mut upstream = FakeUpstream::always(Reply::json(json!({"pages": [{"index": 0, "markdown": "text"}]}))).await;
-		let mut request = ocr_request(
-			upstream.base_url(),
-			OcrDocument::Image {
-				url: "data:image/png;base64,AQID".into(),
-			},
-		);
+		let mut request = ocr_request(upstream.base_url(), OcrDocument::Image { url: "data:image/png;base64,AQID".into() });
 		request.pages = None;
 		request.raw_request = Some(json!({"pages": [5]}).as_object().unwrap().clone());
 		let response = OpenAIAdapter.execute_ocr(request.clone()).await.unwrap();
@@ -2996,32 +2960,21 @@ mod openai_rest_endpoints {
 	#[tokio::test]
 	async fn image_generation_defaults_n_without_a_raw_request() {
 		let mut upstream = FakeUpstream::always(Reply::json(json!({"created": 1, "data": [{"b64_json": "AQID"}]}))).await;
-		OpenAIAdapter
-			.execute_image(image_request(upstream.base_url(), ImageOperation::Generate))
-			.await
-			.unwrap();
+		OpenAIAdapter.execute_image(image_request(upstream.base_url(), ImageOperation::Generate)).await.unwrap();
 		assert_eq!(upstream.requests()[0].json, json!({"model": "gpt-image-1", "prompt": "cat", "n": 1}));
 	}
 
 	#[tokio::test]
 	async fn image_url_items_with_null_b64_json_are_relayed_raw() {
-		let upstream = FakeUpstream::always(Reply::json(
-			json!({"created": 1, "data": [{"url": "https://img.test/1.png", "b64_json": null, "revised_prompt": null}]}),
-		))
-		.await;
-		let response = OpenAIAdapter
-			.execute_image(image_request(upstream.base_url(), ImageOperation::Generate))
-			.await
-			.unwrap();
+		let upstream = FakeUpstream::always(Reply::json(json!({"created": 1, "data": [{"url": "https://img.test/1.png", "b64_json": null, "revised_prompt": null}]}))).await;
+		let response = OpenAIAdapter.execute_image(image_request(upstream.base_url(), ImageOperation::Generate)).await.unwrap();
 		assert!(response.images.is_empty());
 		assert_eq!(response.raw.unwrap()["data"][0]["url"], "https://img.test/1.png");
 	}
 
 	#[tokio::test]
 	async fn embeddings_upstream_errors_keep_their_category() {
-		let upstream =
-			FakeUpstream::always(Reply::json(json!({"error": {"message": "bad input", "type": "invalid_request_error"}})).status(axum::http::StatusCode::BAD_REQUEST))
-				.await;
+		let upstream = FakeUpstream::always(Reply::json(json!({"error": {"message": "bad input", "type": "invalid_request_error"}})).status(axum::http::StatusCode::BAD_REQUEST)).await;
 		let error = OpenAIAdapter
 			.execute_embeddings(embedding_request(ProviderKind::OpenAICompat, upstream.base_url(), None))
 			.await
@@ -3047,10 +3000,7 @@ mod openai_rest_endpoints {
 			.await
 			.unwrap_err();
 		assert!(matches!(error, AdapterError::Http(_)), "{error:?}");
-		let error = OpenAIAdapter
-			.execute_image(image_request(upstream.base_url(), ImageOperation::Generate))
-			.await
-			.unwrap_err();
+		let error = OpenAIAdapter.execute_image(image_request(upstream.base_url(), ImageOperation::Generate)).await.unwrap_err();
 		assert!(matches!(error, AdapterError::Http(_)), "{error:?}");
 	}
 
@@ -3107,12 +3057,7 @@ mod openai_rest_endpoints {
 			bytes: b"maskbytes".to_vec(),
 			media_type: "image/png".into(),
 		});
-		request.raw_request = Some(
-			json!({"model": "up/gpt-image-1", "prompt": "cat", "input_fidelity": "high"})
-				.as_object()
-				.unwrap()
-				.clone(),
-		);
+		request.raw_request = Some(json!({"model": "up/gpt-image-1", "prompt": "cat", "input_fidelity": "high"}).as_object().unwrap().clone());
 		let response = OpenAIResponsesAdapter.execute_image(request).await.unwrap();
 		assert_eq!(response.images[0].bytes, vec![1, 2, 3]);
 		assert_eq!(response.usage.input_images, 2);
@@ -3131,12 +3076,7 @@ mod openai_rest_endpoints {
 	async fn image_generation_relays_url_responses_raw() {
 		let mut upstream = FakeUpstream::always(Reply::json(json!({"created": 1, "data": [{"url": "https://img.test/1.png"}]}))).await;
 		let mut request = image_request(upstream.base_url(), ImageOperation::Generate);
-		request.raw_request = Some(
-			json!({"model": "up/gpt-image-1", "prompt": "cat", "n": 2, "response_format": "url"})
-				.as_object()
-				.unwrap()
-				.clone(),
-		);
+		request.raw_request = Some(json!({"model": "up/gpt-image-1", "prompt": "cat", "n": 2, "response_format": "url"}).as_object().unwrap().clone());
 		let response = OpenAIAdapter.execute_image(request).await.unwrap();
 		assert!(response.images.is_empty());
 		assert_eq!(response.raw.unwrap()["data"][0]["url"], "https://img.test/1.png");
@@ -3736,7 +3676,10 @@ mod decision_endpoints {
 			]}],
 			"questions": [{"type": "choice", "name": "fixable", "choices": [{"value": true, "description": "repairable"}, {"value": false}]}]
 		});
-		let response = OpenAIAdapter.execute_decision(openai_request(SYSTEM_ONE, upstream.base_url(), body)).await.unwrap();
+		let response = OpenAIAdapter
+			.execute_decision(openai_request(SYSTEM_ONE, upstream.base_url(), body))
+			.await
+			.unwrap();
 		let request = upstream.requests()[0].clone();
 		assert_eq!(request.header("typesafe-danger-zone-images"), Some("true"));
 		let reference = request.json["state"][1].as_str().unwrap().to_string();
@@ -3834,11 +3777,7 @@ mod decision_endpoints {
 			"assets": {"door-photo": {"type": "image", "format": "png", "data_base64": "AA=="}},
 			"questions": {"open": {"type": "noul", "criteria": {"true": "looks like door-photo"}}}
 		});
-		let error = SystemOneSkin::external_to_ir(
-			in_criteria.as_object().unwrap().clone(),
-			model(ProviderKind::OpenAI, "http://unused".into(), "gpt-6-luna"),
-		)
-		.unwrap_err();
+		let error = SystemOneSkin::external_to_ir(in_criteria.as_object().unwrap().clone(), model(ProviderKind::OpenAI, "http://unused".into(), "gpt-6-luna")).unwrap_err();
 		assert!(matches!(error, omniference::skins::DecisionSkinError::Invalid(_)), "{error:?}");
 	}
 
@@ -3847,11 +3786,7 @@ mod decision_endpoints {
 		let mut openai = model(ProviderKind::OpenAI, "http://x".into(), "m").provider;
 		assert_eq!(openai.decision_protocol(DecisionProtocol::SystemOne), Some(DecisionProtocol::OpenAI));
 		openai.catalog_provider_slug = Some("mistral".into());
-		assert_eq!(
-			openai.decision_protocol(DecisionProtocol::OpenAI),
-			None,
-			"Mistral behind the OpenAI kind has no decisions"
-		);
+		assert_eq!(openai.decision_protocol(DecisionProtocol::OpenAI), None, "Mistral behind the OpenAI kind has no decisions");
 		openai.catalog_provider_slug = None;
 		openai.endpoint.protocols = vec![Protocol::SystemOne];
 		assert_eq!(openai.decision_protocol(DecisionProtocol::SystemOne), Some(DecisionProtocol::SystemOne));
@@ -3894,11 +3829,7 @@ mod decision_endpoints {
 
 	#[tokio::test]
 	async fn openai_compat_discovery_fails_on_a_list_entry_without_an_id() {
-		for list in [
-			json!({"data": [{"id": "a"}, {"id": null}]}),
-			json!({"data": [{"name": "a"}]}),
-			json!({"models": [{"name": 1}]}),
-		] {
+		for list in [json!({"data": [{"id": "a"}, {"id": null}]}), json!({"data": [{"name": "a"}]}), json!({"models": [{"name": 1}]})] {
 			let upstream = FakeUpstream::always(Reply::json(list.clone())).await;
 			let endpoint = model(SYSTEM_ONE, upstream.base_url(), "m").provider.endpoint;
 			let error = OpenAIAdapter.discover_models("Up", &endpoint).await.unwrap_err();
@@ -3934,9 +3865,6 @@ mod decision_endpoints {
 
 		text_only.provider.endpoint.protocols = vec![Protocol::Decisions];
 		let error = SystemOneSkin::external_to_ir(body.as_object().unwrap().clone(), text_only).unwrap_err();
-		assert!(
-			matches!(&error, omniference::skins::DecisionSkinError::Invalid(message) if message.contains("does not accept images")),
-			"{error:?}"
-		);
+		assert!(matches!(&error, omniference::skins::DecisionSkinError::Invalid(message) if message.contains("does not accept images")), "{error:?}");
 	}
 }

@@ -22,25 +22,11 @@ impl Route {
 	pub fn of(kind: &ProviderKind, vendor: Option<&str>, protocols: &[Protocol], chat_protocol: Option<Protocol>, inbound: Protocol) -> Option<Self> {
 		let serves = |protocol: &Protocol| {
 			protocols.contains(protocol)
-				|| if Protocol::CHAT.contains(protocol) {
-					chat_protocol == Some(*protocol)
-				} else {
-					kind.own_protocols(vendor).contains(protocol)
-				}
+				|| if Protocol::CHAT.contains(protocol) { chat_protocol == Some(*protocol) } else { kind.own_protocols(vendor).contains(protocol) }
 		};
-		let converted = |outbound| {
-			Some(Self {
-				inbound,
-				outbound,
-				native: false,
-			})
-		};
+		let converted = |outbound| Some(Self { inbound, outbound, native: false });
 		if serves(&inbound) {
-			Some(Self {
-				inbound,
-				outbound: Some(inbound),
-				native: true,
-			})
+			Some(Self { inbound, outbound: Some(inbound), native: true })
 		} else if Protocol::CHAT.contains(&inbound) {
 			converted(chat_protocol)
 		} else if Protocol::DECISIONS.contains(&inbound) {
@@ -55,10 +41,7 @@ impl Route {
 	/// The routes of the `inbounds` the endpoint serves, such as [`Protocol::for_model_type`] of a model.
 	#[must_use]
 	pub fn all_for(kind: &ProviderKind, vendor: Option<&str>, protocols: &[Protocol], chat_protocol: Option<Protocol>, inbounds: &[Protocol]) -> Vec<Self> {
-		inbounds
-			.iter()
-			.filter_map(|inbound| Self::of(kind, vendor, protocols, chat_protocol, *inbound))
-			.collect()
+		inbounds.iter().filter_map(|inbound| Self::of(kind, vendor, protocols, chat_protocol, *inbound)).collect()
 	}
 }
 
@@ -177,11 +160,9 @@ impl Router {
 			)));
 		}
 		// The skin built no neutral messages for a native protocol, so falling back to another adapter would send none.
-		protocol
-			.adapter_kind()
-			.and_then(|kind| self.registry.get(&kind))
-			.map(Some)
-			.ok_or_else(|| crate::adapters::AdapterError::internal(format!("no {protocol:?} adapter registered for provider {}", ir.model.provider.name)))
+		protocol.adapter_kind().and_then(|kind| self.registry.get(&kind)).map(Some).ok_or_else(|| {
+			crate::adapters::AdapterError::internal(format!("no {protocol:?} adapter registered for provider {}", ir.model.provider.name))
+		})
 	}
 
 	pub async fn route_image(&self, mut request: crate::types::ImageRequestIR) -> Result<crate::types::ImageResponse, anyhow::Error> {
@@ -215,11 +196,7 @@ impl Router {
 	}
 
 	pub async fn route_transcription(&self, mut request: crate::types::TranscriptionRequestIR) -> Result<crate::types::ByteStreamResponse, anyhow::Error> {
-		let adapter = self.resolve_route(
-			&request.model,
-			transcription_protocol(request.operation),
-			request.metadata.get("request_id").map(String::as_str),
-		)?;
+		let adapter = self.resolve_route(&request.model, transcription_protocol(request.operation), request.metadata.get("request_id").map(String::as_str))?;
 		request.model.model_id = adapter.resolve_adapter_model_id(&request.model.model_id, &request.model.provider.name);
 		adapter.execute_transcription(request).await.map_err(Into::into)
 	}
@@ -239,11 +216,7 @@ impl Router {
 			return Ok(adapter);
 		}
 		if provider.route(protocol).is_none() {
-			return Err(crate::adapters::AdapterError::invalid(format!(
-				"provider {} does not serve {}",
-				provider.name,
-				protocol.path()
-			)));
+			return Err(crate::adapters::AdapterError::invalid(format!("provider {} does not serve {}", provider.name, protocol.path())));
 		}
 		if provider.own_protocols().contains(&protocol) || !provider.endpoint.protocols.contains(&protocol) {
 			return self.resolve_for(model, protocol.path(), request_id);

@@ -56,15 +56,7 @@ fn custom_call_input(arguments: &str) -> String {
 pub(super) fn flatten_namespaces(request: &mut Value) -> HashMap<String, (String, String)> {
 	let mut namespaced = HashMap::new();
 	// An incomplete replayed assistant message carries `"text": null`, which the typed parse refuses.
-	for part in request
-		.get_mut("input")
-		.and_then(Value::as_array_mut)
-		.into_iter()
-		.flatten()
-		.filter_map(|item| item.get_mut("content"))
-		.filter_map(Value::as_array_mut)
-		.flatten()
-	{
+	for part in request.get_mut("input").and_then(Value::as_array_mut).into_iter().flatten().filter_map(|item| item.get_mut("content")).filter_map(Value::as_array_mut).flatten() {
 		if part.get("text").is_some_and(Value::is_null) {
 			part["text"] = Value::String(String::new());
 		}

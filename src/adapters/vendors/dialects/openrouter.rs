@@ -66,6 +66,7 @@ fn usage_cost(usage: &Value) -> Option<CostDetails> {
 	})
 }
 
+
 impl ChatDialect for OpenRouterDialect {
 	fn patch_request(&self, request: &mut OpenAIChatRequest, ir: &ChatRequestIR) -> Result<(), AdapterError> {
 		if let Some(provider) = routed_provider(request.extra.remove("provider"), ir) {
@@ -129,5 +130,4 @@ impl ResponsesDialect for OpenRouterDialect {
 
 	fn usage_cost(&self, usage: &Value) -> Option<CostDetails> {
 		usage_cost(usage)
-	}
-}
+	}}

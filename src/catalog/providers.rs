@@ -415,11 +415,8 @@ pub fn resolve_with(config: &ProviderConfig, builtin: &[VendorProfile], runtime:
 		None => None,
 	};
 	let request = &profile.request;
-	let (chat_rules, responses_rules, messages_rules) = (
-		CompiledRules::compile(&request.chat)?,
-		CompiledRules::compile(&request.responses)?,
-		CompiledRules::compile(&request.messages)?,
-	);
+	let (chat_rules, responses_rules, messages_rules) =
+		(CompiledRules::compile(&request.chat)?, CompiledRules::compile(&request.responses)?, CompiledRules::compile(&request.messages)?);
 
 	tracing::info!(
 		provider = %config.name,

@@ -412,10 +412,7 @@ fn a_multiplier_scales_only_the_modalities_it_names() {
 		..base()
 	};
 	let resolved = pricing.resolve(1, noon(), None);
-	assert_eq!(
-		(resolved.input, resolved.input_audio, resolved.per_search),
-		(base().input * 2.0, Some(4.0), Some(0.01))
-	);
+	assert_eq!((resolved.input, resolved.input_audio, resolved.per_search), (base().input * 2.0, Some(4.0), Some(0.01)));
 }
 
 #[test]
@@ -767,8 +764,7 @@ fn pages_are_charged_per_page_and_need_a_page_rate() {
 
 #[test]
 fn stored_pricing_and_usage_without_unit_fields_still_load() {
-	let pricing: ModelPricing =
-		serde_json::from_str(r#"{"input":1.0,"output":2.0,"cache_read":null,"cache_write":null,"reasoning":null,"input_audio":null,"output_audio":null}"#).unwrap();
+	let pricing: ModelPricing = serde_json::from_str(r#"{"input":1.0,"output":2.0,"cache_read":null,"cache_write":null,"reasoning":null,"input_audio":null,"output_audio":null}"#).unwrap();
 	assert_eq!(pricing.per_request, None);
 	let usage: UsageBreakdown = serde_json::from_str(
 		r#"{"input_tokens":1,"output_tokens":2,"cached_input_tokens":0,"cache_write_tokens":0,"reasoning_tokens":0,"input_audio_tokens":0,"output_audio_tokens":0}"#,

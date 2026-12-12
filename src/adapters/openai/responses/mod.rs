@@ -2,8 +2,8 @@ mod request;
 mod stream;
 
 use crate::{
-	adapters::vendors::dialects::{BaseDialect, ResponsesDialect},
 	adapters::{AdapterError, ChatAdapter},
+	adapters::vendors::dialects::{BaseDialect, ResponsesDialect},
 	catalog::providers::Protocol,
 	stream::*,
 	types::{
@@ -170,9 +170,7 @@ impl OpenAIResponsesAdapter {
 		let preserve_openai_wire = ir.openai_responses_request.is_some();
 		let vendor = ir.model.provider.resolved_profile.as_deref();
 		if ir.reasoning.as_ref().is_some_and(|reasoning| reasoning.budget_tokens.is_some()) && !dialect.takes_reasoning_budget() {
-			return Err(AdapterError::invalid(
-				"the Responses API does not support reasoning token budgets; use a reasoning effort",
-			));
+			return Err(AdapterError::invalid("the Responses API does not support reasoning token budgets; use a reasoning effort"));
 		}
 		let mut request_body = self.build_openai_request(&ir, dialect)?;
 		dialect.patch_request(&mut request_body, &ir)?;
@@ -383,6 +381,7 @@ impl OpenAIResponsesAdapter {
 			_ => StreamEvent::Finish { reason: FinishReason::Length },
 		}
 	}
+
 }
 
 /// `usage.input_tokens_details.cache_write_tokens` of a response object (OpenAI and OpenRouter report prompt

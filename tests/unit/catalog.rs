@@ -508,16 +508,8 @@ fn models_dev_v2_entries_read_into_the_catalog_shape() {
 	assert_eq!((pricing.cache_read, pricing.cache_write), (Some(0.1), Some(1.25)), "the 5m write is the default");
 	assert_eq!(pricing.cache_write_1h, Some(2.0));
 	assert_eq!(pricing.per_search, Some(0.01));
-	let tiers: Vec<_> = pricing
-		.tiers
-		.iter()
-		.map(|tier| (tier.min_context_tokens, tier.input, tier.cache_read, tier.output))
-		.collect();
-	assert_eq!(
-		tiers,
-		vec![(200001, Some(2.0), Some(0.2), None), (300000, None, None, Some(9.0))],
-		"service tier overrides are not context tiers"
-	);
+	let tiers: Vec<_> = pricing.tiers.iter().map(|tier| (tier.min_context_tokens, tier.input, tier.cache_read, tier.output)).collect();
+	assert_eq!(tiers, vec![(200001, Some(2.0), Some(0.2), None), (300000, None, None, Some(9.0))], "service tier overrides are not context tiers");
 	assert!(pricing.windows.is_empty(), "service tier overrides are not time windows");
 	assert_eq!(pricing.service_tier("flex").and_then(|flex| flex.rates.input), Some(0.5));
 
@@ -558,11 +550,8 @@ fn models_dev_v2_time_conditions_become_time_windows() {
 			{{"when": {{"utc_hours": {{"gte": "10:00"}}}}, "factor": {{"text": {{"input": 0.7, "output": 0.8}}}}}}]}}}}
 	}}}}}}"#
 	);
-	let entries: std::collections::HashMap<String, ModelPricing> = modelsdev::parse_v2_json(&json)
-		.unwrap()
-		.into_iter()
-		.filter_map(|(_, model, entry)| Some((model, entry.pricing?)))
-		.collect();
+	let entries: std::collections::HashMap<String, ModelPricing> =
+		modelsdev::parse_v2_json(&json).unwrap().into_iter().filter_map(|(_, model, entry)| Some((model, entry.pricing?))).collect();
 	let input = |model: &str, at: SystemTime| entries[model].resolve(1, at, None).input;
 
 	assert_eq!(entries["peak"].windows.len(), 2, "the same hours on five days are one window each");
@@ -577,11 +566,7 @@ fn models_dev_v2_time_conditions_become_time_windows() {
 	let hourly = entries["hourly"].resolve(1, utc(2026, 12, 7, 17, 0), None);
 	assert_eq!((hourly.input, hourly.output, hourly.cache_read), (1.0, 4.0, Some(0.1)));
 	assert_eq!(entries["hourly"].windows.len(), 2, "every override is a window of its own");
-	assert_eq!(
-		entries["ordered"].resolve(1, utc(2026, 12, 7, 17, 0), None).output,
-		8.0,
-		"overlapping output overrides resolve in their listed order"
-	);
+	assert_eq!(entries["ordered"].resolve(1, utc(2026, 12, 7, 17, 0), None).output, 8.0, "overlapping output overrides resolve in their listed order");
 	assert_eq!(input("hourly", utc(2026, 12, 7, 15, 59)), 2.0);
 
 	assert_eq!(input("weekend", utc(2026, 12, 10, 22, 59)), 1.0, "Thursday before 23:00");
@@ -593,11 +578,7 @@ fn models_dev_v2_time_conditions_become_time_windows() {
 	assert_eq!(input("dated", utc(2026, 11, 30, 12, 0)), 0.5);
 	assert_eq!(input("dated", utc(2026, 12, 15, 12, 0)), 1.0);
 	let doubled = entries["dated"].resolve(1, utc(2027, 1, 1, 0, 0), None);
-	assert_eq!(
-		(doubled.input, doubled.input_audio, doubled.per_search),
-		(2.0, Some(6.0), Some(0.01)),
-		"a factor naming modalities leaves search prices alone"
-	);
+	assert_eq!((doubled.input, doubled.input_audio, doubled.per_search), (2.0, Some(6.0), Some(0.01)), "a factor naming modalities leaves search prices alone");
 	let text_only = entries["dated"].resolve(1, utc(2028, 1, 1, 0, 0), None);
 	assert_eq!((text_only.input, text_only.input_audio), (4.0, Some(6.0)), "a text factor leaves audio prices alone");
 }
@@ -631,21 +612,14 @@ fn models_dev_v2_service_tiers_come_from_overrides_and_multipliers() {
 				{"when": {"service_tier": {"equals": "priority"}}, "price": 2.4},
 				{"when": {"context": {"gt": 272000}, "service_tier": {"equals": "priority"}}, "price": 3.6}]}}}}
 	}}}"#;
-	let entries: std::collections::HashMap<String, ModelPricing> = modelsdev::parse_v2_json(json)
-		.unwrap()
-		.into_iter()
-		.filter_map(|(_, model, entry)| Some((model, entry.pricing?)))
-		.collect();
+	let entries: std::collections::HashMap<String, ModelPricing> =
+		modelsdev::parse_v2_json(json).unwrap().into_iter().filter_map(|(_, model, entry)| Some((model, entry.pricing?))).collect();
 	let rates = |model: &str, tokens: u32, tier: Option<&str>| {
 		let rates = entries[model].resolve(tokens, SystemTime::now(), tier);
 		(rates.input, rates.output, rates.cache_read, rates.per_search)
 	};
 
-	assert_eq!(
-		rates("factored", 1, Some("priority")),
-		(5.0, 20.0, Some(0.5), Some(0.01)),
-		"per-unit rates keep the base price"
-	);
+	assert_eq!(rates("factored", 1, Some("priority")), (5.0, 20.0, Some(0.5), Some(0.01)), "per-unit rates keep the base price");
 	assert_eq!(rates("factored", 300_000, Some("priority")).0, 10.0, "the factor applies to context tiers too");
 	assert_eq!(rates("factored", 1, Some("flex")).0, 1.0);
 	assert_eq!(rates("factored", 1, Some("ultrafast")).0, 2.0, "a service tier limited to dates is not read");
@@ -653,10 +627,7 @@ fn models_dev_v2_service_tiers_come_from_overrides_and_multipliers() {
 
 	assert_eq!(rates("nested", 1, Some("flex")).0, 1.0, "one factor for every named price is read");
 	assert!(entries["nested"].service_tier("priority").is_none(), "factors that differ by direction are not read");
-	assert!(
-		entries["nested"].service_tier("scale").is_none(),
-		"a factor that leaves the input price out is not read"
-	);
+	assert!(entries["nested"].service_tier("scale").is_none(), "a factor that leaves the input price out is not read");
 
 	assert_eq!(rates("split", 0, Some("priority")).1, 3.0, "gte 0 holds for an empty prompt");
 	assert_eq!(rates("split", 201, Some("priority")).0, 4.0, "a tier keeps the rates of the tiers below it");
@@ -700,9 +671,7 @@ async fn web_search_prices_come_from_the_models_dev_v2_feed() -> anyhow::Result<
 	assert_eq!(pricing.per_search, Some(0.01), "models.dev lists $10 per 1,000 searches");
 
 	catalog
-		.replace_modelsdev_v2_json(
-			r#"{"anthropic": {"models": {"claude-haiku-5-5": {"cost": {"text": {"input": {"price": 1}, "output": {"price": 5}}, "web_search": {"price": 25}}}}}}"#,
-		)
+		.replace_modelsdev_v2_json(r#"{"anthropic": {"models": {"claude-haiku-5-5": {"cost": {"text": {"input": {"price": 1}, "output": {"price": 5}}, "web_search": {"price": 25}}}}}}"#)
 		.await?;
 	let pricing = catalog
 		.catalog_pricing(&anthropic, "claude-haiku-5-5")
@@ -742,10 +711,7 @@ mod pricing_overrides {
 	async fn an_override_applies_to_one_provider_and_one_exact_model() -> anyhow::Result<()> {
 		let catalog = Catalog::from_env()?;
 		let openai = openai_provider();
-		let models_dev = catalog
-			.catalog_pricing(&openai, "gpt-5")
-			.await
-			.ok_or_else(|| anyhow::anyhow!("gpt-5 has a models.dev price"))?;
+		let models_dev = catalog.catalog_pricing(&openai, "gpt-5").await.ok_or_else(|| anyhow::anyhow!("gpt-5 has a models.dev price"))?;
 
 		catalog.set_pricing_override("openai", "gpt-5", price(42.0)).await;
 
@@ -783,7 +749,9 @@ mod pricing_overrides {
 		assert_eq!(catalog.pricing_override(&openai, "a").await, None);
 		assert_eq!(catalog.pricing_override(&openai, "b").await, Some(price(2.0)));
 
-		catalog.replace_pricing_overrides([("openai-eu".to_string(), "a".to_string(), price(3.0))]).await;
+		catalog
+			.replace_pricing_overrides([("openai-eu".to_string(), "a".to_string(), price(3.0))])
+			.await;
 		assert_eq!(catalog.pricing_override(&openai, "b").await, None);
 		assert_eq!(catalog.pricing_override(&eu, "a").await, Some(price(3.0)));
 

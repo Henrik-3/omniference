@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
+
 /// `POST /v1/embeddings`.
 pub struct OpenAIEmbeddingsSkin;
 

@@ -87,13 +87,7 @@ impl ResolvedRates {
 		}
 		let mut rates: Vec<&mut Option<f64>> = Vec::new();
 		if text {
-			rates.extend([
-				&mut self.cache_read,
-				&mut self.cache_write,
-				&mut self.cache_write_1h,
-				&mut self.reasoning,
-				&mut self.per_character,
-			]);
+			rates.extend([&mut self.cache_read, &mut self.cache_write, &mut self.cache_write_1h, &mut self.reasoning, &mut self.per_character]);
 		}
 		if audio {
 			rates.extend([&mut self.input_audio, &mut self.output_audio, &mut self.per_audio_second]);

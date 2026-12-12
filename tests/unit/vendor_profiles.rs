@@ -573,12 +573,7 @@ async fn cortecs_maps_provider_routing_to_allowed_providers() {
 	let cases = [
 		(slugs(&["berget"]), None, json!(["berget"]), None),
 		(None, slugs(&["nebius", "berget"]), json!(["nebius", "berget"]), Some(json!("custom"))),
-		(
-			slugs(&["ovh", "berget", "nebius"]),
-			slugs(&["nebius", "tensorix"]),
-			json!(["nebius", "ovh", "berget"]),
-			Some(json!("custom")),
-		),
+		(slugs(&["ovh", "berget", "nebius"]), slugs(&["nebius", "tensorix"]), json!(["nebius", "ovh", "berget"]), Some(json!("custom"))),
 	];
 	for (only, order, allowed, provider_order) in cases {
 		let mut ir = chat_ir(resolve_provider(provider(&base_url, Some("cortecs"), None)).expect("resolves"));
@@ -620,8 +615,5 @@ async fn cortecs_maps_provider_routing_to_allowed_providers() {
 		.expect("executes")
 		.collect::<Vec<_>>()
 		.await;
-	assert_eq!(
-		upstream.requests_to("/v1/responses").pop().expect("sent").json["allowed_providers"],
-		json!(["berget"])
-	);
+	assert_eq!(upstream.requests_to("/v1/responses").pop().expect("sent").json["allowed_providers"], json!(["berget"]));
 }

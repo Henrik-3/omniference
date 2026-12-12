@@ -69,14 +69,7 @@ impl ProviderKind {
 				Some(_) => &[Protocol::Responses],
 			},
 			Self::OpenAICompat => &[Protocol::Chat],
-			Self::OpenRouter => &[
-				Protocol::Responses,
-				Protocol::SystemOne,
-				Protocol::Embeddings,
-				Protocol::Rerank,
-				Protocol::Transcriptions,
-				Protocol::Speech,
-			],
+			Self::OpenRouter => &[Protocol::Responses, Protocol::SystemOne, Protocol::Embeddings, Protocol::Rerank, Protocol::Transcriptions, Protocol::Speech],
 			Self::Anthropic => &[Protocol::Messages],
 			Self::Google | Self::Custom(_) => &[],
 		}
@@ -136,9 +129,7 @@ impl ProviderEndpoint {
 	/// The chat protocol chat requests are converted to: [`Self::chat_protocol`] when set, else the kind's.
 	#[must_use]
 	pub fn main_chat_protocol(&self) -> Option<Protocol> {
-		self.chat_protocol
-			.filter(|protocol| Protocol::CHAT.contains(protocol))
-			.or_else(|| self.kind.chat_protocol())
+		self.chat_protocol.filter(|protocol| Protocol::CHAT.contains(protocol)).or_else(|| self.kind.chat_protocol())
 	}
 
 	/// The kind of the adapter chat requests go through when they are not forwarded in a listed protocol: the adapter
@@ -156,6 +147,7 @@ impl ProviderEndpoint {
 	pub fn speaks(&self, protocol: Protocol) -> bool {
 		self.main_chat_protocol() == Some(protocol) || self.protocols.contains(&protocol)
 	}
+
 }
 
 impl std::fmt::Debug for ProviderEndpoint {
@@ -209,13 +201,7 @@ impl ProviderConfig {
 	/// How a request arriving in `inbound` reaches the provider; `None` when the provider does not serve it.
 	#[must_use]
 	pub fn route(&self, inbound: Protocol) -> Option<crate::router::Route> {
-		crate::router::Route::of(
-			&self.endpoint.kind,
-			self.vendor_slug(),
-			&self.endpoint.protocols,
-			self.endpoint.main_chat_protocol(),
-			inbound,
-		)
+		crate::router::Route::of(&self.endpoint.kind, self.vendor_slug(), &self.endpoint.protocols, self.endpoint.main_chat_protocol(), inbound)
 	}
 
 	/// The protocol a decision request goes out in: its own when the provider serves it, else the first one it
@@ -227,9 +213,7 @@ impl ProviderConfig {
 			let wire = protocol.wire();
 			self.endpoint.protocols.contains(&wire) || self.own_protocols().contains(&wire)
 		};
-		Some(requested)
-			.filter(serves)
-			.or_else(|| [DecisionProtocol::OpenAI, DecisionProtocol::SystemOne].into_iter().find(serves))
+		Some(requested).filter(serves).or_else(|| [DecisionProtocol::OpenAI, DecisionProtocol::SystemOne].into_iter().find(serves))
 	}
 }
 
@@ -672,11 +656,7 @@ impl ReasoningAccumulator {
 	pub fn push(&mut self, fragment: ReasoningBlock) {
 		let mergeable = matches!(fragment.kind, ReasoningKind::Text | ReasoningKind::Summary) || fragment.index.is_some();
 		let existing = if mergeable {
-			self.blocks
-				.iter_mut()
-				.rev()
-				.find(|block| block.index == fragment.index && block.format == fragment.format && block.kind == fragment.kind)
-				.filter(|block| block.signature.is_none() && block.data.is_none())
+			self.blocks.iter_mut().rev().find(|block| block.index == fragment.index && block.format == fragment.format && block.kind == fragment.kind).filter(|block| block.signature.is_none() && block.data.is_none())
 		} else {
 			None
 		};

@@ -2,8 +2,8 @@ mod request;
 mod stream;
 
 use crate::{
-	adapters::vendors::dialects::{BaseDialect, ChatDialect},
 	adapters::{AdapterError, ChatAdapter},
+	adapters::vendors::dialects::{BaseDialect, ChatDialect},
 	catalog::providers::Protocol,
 	stream::*,
 	types::*,
@@ -80,12 +80,7 @@ impl ChatAdapter for OpenAIAdapter {
 		// One unreadable entry fails discovery, so the provider keeps the models it had.
 		let ids = entries
 			.iter()
-			.map(|entry| {
-				entry
-					.get(key)
-					.and_then(serde_json::Value::as_str)
-					.or_else(|| entry.get(fallback).and_then(serde_json::Value::as_str))
-			})
+			.map(|entry| entry.get(key).and_then(serde_json::Value::as_str).or_else(|| entry.get(fallback).and_then(serde_json::Value::as_str)))
 			.collect::<Option<Vec<_>>>()
 			.ok_or_else(|| AdapterError::Http(format!("models response has an entry without a string `{key}`")))?;
 
@@ -114,9 +109,7 @@ impl ChatAdapter for OpenAIAdapter {
 		let vendor = ir.model.provider.resolved_profile.clone();
 		let dialect: &dyn ChatDialect = vendor.as_deref().map_or(&BaseDialect, |vendor| vendor.chat_dialect());
 		if ir.reasoning.as_ref().is_some_and(|reasoning| reasoning.budget_tokens.is_some()) {
-			return Err(AdapterError::invalid(
-				"Chat Completions does not support reasoning token budgets; use a reasoning effort",
-			));
+			return Err(AdapterError::invalid("Chat Completions does not support reasoning token budgets; use a reasoning effort"));
 		}
 		let mut openai_request = self.build_openai_request(&ir)?;
 		dialect.patch_request(&mut openai_request, &ir)?;
@@ -165,7 +158,8 @@ impl ChatAdapter for OpenAIAdapter {
 			}))))
 		} else {
 			let body = resp.bytes().await.map_err(|e| AdapterError::Http(format!("Failed to read response: {}", e)))?;
-			let raw_response: serde_json::Value = serde_json::from_slice(&body).map_err(|e| AdapterError::Http(format!("Failed to parse response: {}", e)))?;
+			let raw_response: serde_json::Value =
+				serde_json::from_slice(&body).map_err(|e| AdapterError::Http(format!("Failed to parse response: {}", e)))?;
 			let mut response: OpenAIChatResponse = match final_turn_as_message(&raw_response) {
 				Some(normalized) => serde_path_to_error::deserialize(normalized),
 				None => serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_slice(&body)),
@@ -316,6 +310,7 @@ impl OpenAIAdapter {
 		};
 		(prompt_tokens_details, completion_tokens_details)
 	}
+
 }
 
 /// Mistral's hosted tools (`chat.multi_completion`) put every turn of a choice in `messages`, server-side tool

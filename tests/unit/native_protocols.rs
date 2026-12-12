@@ -11,7 +11,8 @@ use omniference::{
 	stream::StreamEvent,
 	types::{
 		ChatRequestIR, ContentPart, EmbeddingRequestIR, Message, Modality, ModelRef, OpenAIChatRequest, Protocol, ProviderConfig, ProviderEndpoint, ProviderKind,
-		ProviderRouting, Role, providers::anthropic::AnthropicWireRequest,
+		ProviderRouting, Role,
+		providers::anthropic::AnthropicWireRequest,
 	},
 };
 use serde_json::json;
@@ -76,10 +77,8 @@ fn messages_ir(provider: ProviderConfig) -> ChatRequestIR {
 fn chat_ir(provider: ProviderConfig) -> ChatRequestIR {
 	let mut request = ir(provider);
 	request.openai_chat_request = Some(Box::new(
-		serde_json::from_value::<OpenAIChatRequest>(
-			json!({"model": "anthropic/claude-sonnet-4.5", "messages": [{"role": "user", "content": "Hello"}], "provider": {"only": ["forbidden"]}}),
-		)
-		.expect("chat request"),
+		serde_json::from_value::<OpenAIChatRequest>(json!({"model": "anthropic/claude-sonnet-4.5", "messages": [{"role": "user", "content": "Hello"}], "provider": {"only": ["forbidden"]}}))
+			.expect("chat request"),
 	));
 	request
 }
@@ -141,23 +140,9 @@ async fn run(request: ChatRequestIR) -> Vec<StreamEvent> {
 fn routes_follow_the_listed_protocols() {
 	let routes = Route::all_for(&ProviderKind::OpenRouter, None, &[Protocol::Messages], Some(Protocol::Responses), &Protocol::CHAT);
 	let plan = |inbound| routes.iter().find(|route| route.inbound == inbound).copied().expect("route");
-	assert_eq!(
-		plan(Protocol::Chat),
-		Route {
-			inbound: Protocol::Chat,
-			outbound: Some(Protocol::Responses),
-			native: false
-		}
-	);
+	assert_eq!(plan(Protocol::Chat), Route { inbound: Protocol::Chat, outbound: Some(Protocol::Responses), native: false });
 	assert!(plan(Protocol::Responses).native);
-	assert_eq!(
-		plan(Protocol::Messages),
-		Route {
-			inbound: Protocol::Messages,
-			outbound: Some(Protocol::Messages),
-			native: true
-		}
-	);
+	assert_eq!(plan(Protocol::Messages), Route { inbound: Protocol::Messages, outbound: Some(Protocol::Messages), native: true });
 
 	let gemini = Route::of(&ProviderKind::Google, None, &[], None, Protocol::Chat).expect("converted");
 	assert_eq!((gemini.outbound, gemini.native), (None, false));
@@ -165,24 +150,16 @@ fn routes_follow_the_listed_protocols() {
 
 #[test]
 fn other_routes_are_the_kinds_own_or_listed() {
-	let route = |kind: ProviderKind, vendor: Option<&str>, listed: &[Protocol], inbound| {
-		Route::of(&kind, vendor, listed, kind.chat_protocol(), inbound).map(|route| (route.outbound, route.native))
-	};
+	let route = |kind: ProviderKind, vendor: Option<&str>, listed: &[Protocol], inbound| Route::of(&kind, vendor, listed, kind.chat_protocol(), inbound).map(|route| (route.outbound, route.native));
 	let native = |protocol| Some((Some(protocol), true));
 
 	assert_eq!(route(ProviderKind::OpenAICompat, None, &[], Protocol::Embeddings), None);
-	assert_eq!(
-		route(ProviderKind::OpenAICompat, None, &[Protocol::Embeddings], Protocol::Embeddings),
-		native(Protocol::Embeddings)
-	);
+	assert_eq!(route(ProviderKind::OpenAICompat, None, &[Protocol::Embeddings], Protocol::Embeddings), native(Protocol::Embeddings));
 	assert_eq!(route(ProviderKind::OpenAI, None, &[], Protocol::Speech), native(Protocol::Speech));
 	assert_eq!(route(ProviderKind::OpenAI, Some("openai"), &[], Protocol::Rerank), None);
 	assert_eq!(route(ProviderKind::OpenAI, Some("mistral"), &[], Protocol::Ocr), native(Protocol::Ocr));
 	assert_eq!(route(ProviderKind::OpenAI, Some("mistral"), &[], Protocol::Rerank), None);
-	assert_eq!(
-		route(ProviderKind::OpenAI, Some("mistral"), &[Protocol::Rerank], Protocol::Rerank),
-		native(Protocol::Rerank)
-	);
+	assert_eq!(route(ProviderKind::OpenAI, Some("mistral"), &[Protocol::Rerank], Protocol::Rerank), native(Protocol::Rerank));
 	assert_eq!(route(ProviderKind::OpenAI, Some("cortecs"), &[], Protocol::Rerank), native(Protocol::Rerank));
 	assert_eq!(route(ProviderKind::OpenAI, Some("cortecs"), &[], Protocol::Decisions), native(Protocol::Decisions));
 	assert_eq!(route(ProviderKind::OpenAI, Some("cortecs"), &[], Protocol::Translations), None);
@@ -190,22 +167,13 @@ fn other_routes_are_the_kinds_own_or_listed() {
 	assert_eq!(route(ProviderKind::OpenRouter, None, &[], Protocol::Rerank), native(Protocol::Rerank));
 	assert_eq!(route(ProviderKind::OpenRouter, None, &[], Protocol::Speech), native(Protocol::Speech));
 	assert_eq!(route(ProviderKind::OpenRouter, None, &[], Protocol::SystemOne), native(Protocol::SystemOne));
-	assert_eq!(
-		route(ProviderKind::OpenRouter, None, &[], Protocol::Decisions),
-		Some((Some(Protocol::SystemOne), false))
-	);
+	assert_eq!(route(ProviderKind::OpenRouter, None, &[], Protocol::Decisions), Some((Some(Protocol::SystemOne), false)));
 	assert_eq!(route(ProviderKind::OpenRouter, None, &[], Protocol::Images), Some((None, false)));
 	assert_eq!(route(ProviderKind::OpenRouter, None, &[], Protocol::Translations), None);
 	assert_eq!(route(ProviderKind::Google, None, &[], Protocol::Embeddings), Some((None, false)));
-	assert_eq!(
-		route(ProviderKind::Google, None, &[Protocol::Embeddings], Protocol::Embeddings),
-		native(Protocol::Embeddings)
-	);
+	assert_eq!(route(ProviderKind::Google, None, &[Protocol::Embeddings], Protocol::Embeddings), native(Protocol::Embeddings));
 	assert_eq!(route(ProviderKind::Anthropic, None, &[], Protocol::Embeddings), None);
-	assert_eq!(
-		route(ProviderKind::OpenAICompat, None, &[Protocol::SystemOne], Protocol::Decisions),
-		Some((Some(Protocol::SystemOne), false))
-	);
+	assert_eq!(route(ProviderKind::OpenAICompat, None, &[Protocol::SystemOne], Protocol::Decisions), Some((Some(Protocol::SystemOne), false)));
 	assert_eq!(route(ProviderKind::OpenAICompat, None, &[], Protocol::Decisions), None);
 
 	assert_eq!(Protocol::for_model_type("embedding"), [Protocol::Embeddings]);
@@ -245,14 +213,9 @@ async fn a_listed_route_goes_out_in_the_openai_shape() {
 
 #[test]
 fn protocols_round_trip_in_snake_case_and_default_to_none() {
-	let endpoint: ProviderEndpoint =
-		serde_json::from_value(json!({"kind": "OpenRouter", "base_url": "http://x", "timeout": null, "protocols": ["chat", "messages", "decisions", "systemone"]}))
-			.expect("parses");
+	let endpoint: ProviderEndpoint = serde_json::from_value(json!({"kind": "OpenRouter", "base_url": "http://x", "timeout": null, "protocols": ["chat", "messages", "decisions", "systemone"]})).expect("parses");
 	assert_eq!(endpoint.protocols, [Protocol::Chat, Protocol::Messages, Protocol::Decisions, Protocol::SystemOne]);
-	assert_eq!(
-		serde_json::to_value(&endpoint).expect("serializes")["protocols"],
-		json!(["chat", "messages", "decisions", "systemone"])
-	);
+	assert_eq!(serde_json::to_value(&endpoint).expect("serializes")["protocols"], json!(["chat", "messages", "decisions", "systemone"]));
 	let endpoint: ProviderEndpoint = serde_json::from_value(json!({"kind": "OpenAI", "base_url": "http://x", "timeout": null})).expect("parses");
 	assert!(endpoint.protocols.is_empty());
 }
@@ -260,10 +223,7 @@ fn protocols_round_trip_in_snake_case_and_default_to_none() {
 #[tokio::test]
 async fn listed_messages_go_out_unchanged_with_bearer_key_and_host_routing() {
 	let mut upstream = upstream().await;
-	let mut request = messages_ir(provider(
-		endpoint(ProviderKind::OpenRouter, &upstream.base_url(), vec![Protocol::Messages]),
-		"openrouter",
-	));
+	let mut request = messages_ir(provider(endpoint(ProviderKind::OpenRouter, &upstream.base_url(), vec![Protocol::Messages]), "openrouter"));
 	request.provider_routing = only("allowed");
 	let events = run(request).await;
 
@@ -311,10 +271,7 @@ fn an_endpoints_chat_protocol_replaces_its_kinds() {
 	assert_eq!(messages_only.chat_adapter_kind(), ProviderKind::Anthropic);
 	messages_only.chat_protocol = Some(Protocol::Embeddings);
 	assert_eq!(messages_only.main_chat_protocol(), Some(Protocol::Chat));
-	assert_eq!(
-		endpoint(ProviderKind::OpenRouter, "http://x", Vec::new()).chat_adapter_kind(),
-		ProviderKind::OpenRouter
-	);
+	assert_eq!(endpoint(ProviderKind::OpenRouter, "http://x", Vec::new()).chat_adapter_kind(), ProviderKind::OpenRouter);
 }
 
 #[tokio::test]
@@ -410,10 +367,7 @@ async fn a_native_protocol_without_its_adapter_is_refused() {
 	let mut registry = AdapterRegistry::default();
 	registry.register(Arc::new(OpenRouterAdapter));
 	let mut upstream = upstream().await;
-	let request = messages_ir(provider(
-		endpoint(ProviderKind::OpenRouter, &upstream.base_url(), vec![Protocol::Messages]),
-		"openrouter",
-	));
+	let request = messages_ir(provider(endpoint(ProviderKind::OpenRouter, &upstream.base_url(), vec![Protocol::Messages]), "openrouter"));
 	assert!(Router::new(registry).route_chat(request, CancellationToken::new()).await.is_err());
 	assert!(upstream.requests().is_empty());
 }
@@ -438,10 +392,7 @@ fn native_skins_leave_unconverted_parts_to_the_provider() {
 #[tokio::test]
 async fn cortecs_routes_natively_on_chat_and_messages() {
 	let mut upstream = upstream().await;
-	let cortecs = provider(
-		endpoint(ProviderKind::OpenAI, &upstream.base_url(), vec![Protocol::Chat, Protocol::Messages]),
-		"cortecs",
-	);
+	let cortecs = provider(endpoint(ProviderKind::OpenAI, &upstream.base_url(), vec![Protocol::Chat, Protocol::Messages]), "cortecs");
 	for mut request in [chat_ir(cortecs.clone()), messages_ir(cortecs.clone())] {
 		request.provider_routing = only("berget");
 		run(request).await;
@@ -454,11 +405,7 @@ async fn cortecs_routes_natively_on_chat_and_messages() {
 	assert!(upstream.requests_to("/v1/responses").is_empty());
 
 	let mut request = chat_ir(cortecs);
-	request.provider_routing = Some(ProviderRouting {
-		order: None,
-		only: Some(Vec::new()),
-		allow_fallbacks: None,
-	});
+	request.provider_routing = Some(ProviderRouting { order: None, only: Some(Vec::new()), allow_fallbacks: None });
 	assert!(router().route_chat(request, CancellationToken::new()).await.is_err());
 }
 

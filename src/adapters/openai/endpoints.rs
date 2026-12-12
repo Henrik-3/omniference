@@ -1,13 +1,9 @@
-use crate::adapters::{
-	AdapterError,
-	common::http::{endpoint_timeout, next_chunk, provider_headers, provider_request, send_with_timeout, shared_http_client},
-};
+use crate::adapters::{AdapterError, common::http::{endpoint_timeout, next_chunk, provider_headers, provider_request, send_with_timeout, shared_http_client}};
 use crate::catalog::UsageBreakdown;
 use crate::types::{
 	ByteStreamEvent, ByteStreamResponse, DecisionAnswer, DecisionAnswerKind, DecisionInput, DecisionPart, DecisionProbability, DecisionProtocol, DecisionQuestion,
 	DecisionQuestionKind, DecisionRequestIR, DecisionResponse, Embedding, EmbeddingRequestIR, EmbeddingResponse, EmbeddingVector, ImageInput, ImageOperation,
-	ImageRequestIR, ImageResponse, ModelRef, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR,
-	TranscriptionOperation, TranscriptionRequestIR,
+	ImageRequestIR, ImageResponse, ModelRef, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, TranscriptionOperation, TranscriptionRequestIR,
 };
 use futures::stream::BoxStream;
 use serde::Deserialize;
@@ -115,7 +111,10 @@ pub(crate) async fn ocr(request: OcrRequestIR) -> Result<OcrResponse, AdapterErr
 	let (value, provider_cost) = send(&request.model, "v1/ocr", |call| call.json(&body)).await?;
 	let pages = value.get("pages").ok_or_else(|| AdapterError::http("ocr response did not contain pages"))?;
 	let pages = Vec::<OcrPage>::deserialize(pages).map_err(|error| AdapterError::http(format!("invalid ocr response: {error}")))?;
-	let billed = value.pointer("/usage_info/pages_processed").and_then(Value::as_u64).unwrap_or(pages.len() as u64);
+	let billed = value
+		.pointer("/usage_info/pages_processed")
+		.and_then(Value::as_u64)
+		.unwrap_or(pages.len() as u64);
 	Ok(OcrResponse {
 		pages,
 		usage: UsageBreakdown {

@@ -41,9 +41,7 @@ fn own_key_requests_add_the_upstream_cost_to_the_fee() {
 	let free = OpenRouterDialect.usage_cost(&usage(0.0)).expect("own key cost");
 	assert_eq!((free.total, free.prompt, free.completion), (0.75, Some(0.25), Some(0.5)));
 	assert_eq!(OpenRouterDialect.usage_cost(&usage(0.125)).expect("own key cost with fee").total, 0.875);
-	let billed = OpenRouterDialect
-		.usage_cost(&json!({"cost": 0.75, "is_byok": false, "cost_details": {"upstream_inference_cost": 0.75}}))
-		.expect("OpenRouter cost");
+	let billed = OpenRouterDialect.usage_cost(&json!({"cost": 0.75, "is_byok": false, "cost_details": {"upstream_inference_cost": 0.75}})).expect("OpenRouter cost");
 	assert_eq!(billed.total, 0.75);
 }
 

@@ -42,35 +42,15 @@ mod reading {
 	fn units_convert_to_us_dollars() {
 		let body = json!({"usage": {"cost": 86}});
 		close(total(&auto(CostUnit::Credits { usd_per_credit: 0.0001 }), body.clone()), 0.0086);
-		close(
-			total(
-				&auto(CostUnit::Currency {
-					code: "EUR".to_string(),
-					usd_per_unit: 1.08,
-				}),
-				body.clone(),
-			),
-			92.88,
-		);
+		close(total(&auto(CostUnit::Currency { code: "EUR".to_string(), usd_per_unit: 1.08 }), body.clone()), 92.88);
 		assert_eq!(total(&auto(CostUnit::Credits { usd_per_credit: 0.0 }), body.clone()), None);
-		assert_eq!(
-			total(
-				&auto(CostUnit::Currency {
-					code: "EUR".to_string(),
-					usd_per_unit: f64::NAN
-				}),
-				body
-			),
-			None
-		);
+		assert_eq!(total(&auto(CostUnit::Currency { code: "EUR".to_string(), usd_per_unit: f64::NAN }), body), None);
 	}
 
 	#[test]
 	fn an_explicit_path_is_the_only_one_read_and_keeps_known_scales() {
 		let custom = ReportedCost {
-			source: Some(CostSource::Body {
-				path: "meta.billing.amount".to_string(),
-			}),
+			source: Some(CostSource::Body { path: "meta.billing.amount".to_string() }),
 			unit: CostUnit::Usd,
 			scale: None,
 		};
@@ -78,9 +58,7 @@ mod reading {
 		assert_eq!(total(&custom, json!({"usage": {"cost": 9}})), None);
 
 		let ticks = ReportedCost {
-			source: Some(CostSource::Body {
-				path: "usage.cost_in_usd_ticks".to_string(),
-			}),
+			source: Some(CostSource::Body { path: "usage.cost_in_usd_ticks".to_string() }),
 			unit: CostUnit::Usd,
 			scale: None,
 		};
@@ -95,9 +73,7 @@ mod reading {
 
 		close(auto(CostUnit::Usd).read_headers(&headers).map(|cost| cost.total), 0.000214);
 		let named = ReportedCost {
-			source: Some(CostSource::Header {
-				name: "x-custom-cost".to_string(),
-			}),
+			source: Some(CostSource::Header { name: "x-custom-cost".to_string() }),
 			unit: CostUnit::Credits { usd_per_credit: 0.5 },
 			scale: None,
 		};
@@ -115,27 +91,13 @@ mod reading {
 	fn a_scale_turns_fractional_units_into_the_unit() {
 		let cortecs = ReportedCost {
 			source: None,
-			unit: CostUnit::Currency {
-				code: "EUR".to_string(),
-				usd_per_unit: 1.1,
-			},
+			unit: CostUnit::Currency { code: "EUR".to_string(), usd_per_unit: 1.1 },
 			scale: Some(0.000001),
 		};
-		close(
-			total(&cortecs, json!({"usage": {"cost": 86, "cost_details": {"prompt_cost": 2, "completion_cost": 84}}})),
-			0.0000946,
-		);
-		let ticks = ReportedCost {
-			source: None,
-			unit: CostUnit::Usd,
-			scale: Some(1.0),
-		};
+		close(total(&cortecs, json!({"usage": {"cost": 86, "cost_details": {"prompt_cost": 2, "completion_cost": 84}}})), 0.0000946);
+		let ticks = ReportedCost { source: None, unit: CostUnit::Usd, scale: Some(1.0) };
 		close(total(&ticks, json!({"usage": {"cost_in_usd_ticks": 5}})), 5.0);
-		let invalid = ReportedCost {
-			source: None,
-			unit: CostUnit::Usd,
-			scale: Some(0.0),
-		};
+		let invalid = ReportedCost { source: None, unit: CostUnit::Usd, scale: Some(0.0) };
 		assert_eq!(total(&invalid, json!({"usage": {"cost": 1}})), None);
 	}
 
@@ -145,13 +107,7 @@ mod reading {
 			"source": {"type": "header", "name": "x-litellm-response-cost"},
 			"unit": {"type": "currency", "code": "EUR", "usd_per_unit": 1.08}
 		}))?;
-		assert_eq!(
-			config.unit,
-			CostUnit::Currency {
-				code: "EUR".to_string(),
-				usd_per_unit: 1.08
-			}
-		);
+		assert_eq!(config.unit, CostUnit::Currency { code: "EUR".to_string(), usd_per_unit: 1.08 });
 		let auto: ReportedCost = serde_json::from_value(json!({"unit": {"type": "usd"}}))?;
 		assert_eq!(auto.source, None);
 		Ok(())

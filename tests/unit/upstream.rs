@@ -24,7 +24,14 @@ fn endpoint(base_url: String) -> ProviderEndpoint {
 
 async fn error_for(status: StatusCode, content_type: &str, body: &str) -> AdapterError {
 	let upstream = FakeUpstream::always(Reply::new(status, content_type, body.to_owned())).await;
-	let response = reqwest::Client::builder().no_proxy().build().unwrap().post(upstream.base_url()).send().await.unwrap();
+	let response = reqwest::Client::builder()
+		.no_proxy()
+		.build()
+		.unwrap()
+		.post(upstream.base_url())
+		.send()
+		.await
+		.unwrap();
 	let endpoint = endpoint(upstream.base_url());
 	omniference::upstream::http_error(response, &endpoint, "live").await
 }
@@ -59,14 +66,7 @@ async fn plain_json_error_body_is_unchanged() {
 	let body = r#"{"error":{"message":"boom","code":"upstream_error","type":"server_error","param":"p"}}"#;
 	let error = error_for(StatusCode::BAD_GATEWAY, "application/json", body).await;
 	match error {
-		AdapterError::Provider {
-			code,
-			message,
-			http_status,
-			error_type,
-			param,
-			..
-		} => {
+		AdapterError::Provider { code, message, http_status, error_type, param, .. } => {
 			assert_eq!((code.as_str(), message.as_str(), http_status), ("upstream_error", "boom", Some(502)));
 			assert_eq!(error_type.as_deref(), Some("server_error"));
 			assert_eq!(param.as_deref(), Some("p"));

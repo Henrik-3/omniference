@@ -4,9 +4,11 @@ mod request;
 mod stream;
 pub(crate) mod tools;
 
-use crate::skins::Skin;
 use crate::skins::common::context::{SkinContext, SkinRequestMetadata};
-use crate::types::providers::openai::{Annotation, ResponseIncludable, response_reasoning_item};
+use crate::skins::Skin;
+use crate::types::providers::openai::{
+	Annotation, ResponseIncludable, response_reasoning_item,
+};
 use crate::types::providers::openai::{
 	Logprob, OpenAIResponsesResponse, Reasoning, ResponseBilling, ResponseFormatTextConfig, ResponseFunctionToolCall, ResponseOutputContent, ResponseOutputItem,
 	ResponseOutputMessage, ResponseOutputRefusal, ResponseOutputText, ResponseReasoningItem, ResponseStatus, ResponseTextConfig, ResponseUsage, ServiceTier,
@@ -344,7 +346,11 @@ impl OpenAIResponsesSkin {
 				if summary_requested && !block.text.is_empty() {
 					summary.push(response_reasoning_item::Summary::SummaryText { text: block.text.clone() });
 				}
-				let encrypted_content = if response_settings.encrypted_content_included { block.to_envelope() } else { None };
+				let encrypted_content = if response_settings.encrypted_content_included {
+					block.to_envelope()
+				} else {
+					None
+				};
 				if summary.is_empty() && encrypted_content.is_none() {
 					continue;
 				}
