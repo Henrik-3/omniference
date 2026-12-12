@@ -117,3 +117,46 @@ Omit `models` to use discovery. An explicit list must be nonempty with unique up
 In Rust 0.16, add `options: Default::default()` to existing `ProviderEndpoint` literals. Set `endpoint.options.models` to `Some(vec![ConfiguredModel { id: "publisher/chat-v2".into(), alias: Some("assistant".into()), ..Default::default() }])` to opt in. JSON keeps the settings directly on the endpoint.
 
 Hosts that construct `ModelRef` directly for an explicit list must set `model_id` to the exact upstream ID. The adapter sends `cloud/model` unchanged even on a provider named `cloud`. If the upstream expects `model`, put `model` in `model_id` and the qualified client name in `alias`. Automatic discovery keeps its existing prefix handling.
+
+## Managed open models on Vertex AI
+
+With `google-auth` enabled, register a separate provider for each project and location. Check the project's Model Garden access and copy the full model ID from its request example. Given a provider named `vertex` and the [shared ADC handle](#google-cloud-authentication), configure GLM as follows.
+
+```rust
+use omniference::{ConfiguredModel, vertex};
+
+provider.endpoint = vertex::managed_chat(
+    &project,
+    "global",
+    vec![ConfiguredModel {
+        id: "zai-org/glm-5.2-maas".into(),
+        alias: Some("glm".into()),
+        ..Default::default()
+    }],
+    auth.clone(),
+)?;
+server.add_provider(provider).await?;
+```
+
+Send Chat Completions to `vertex/glm`. The adapter sends `zai-org/glm-5.2-maas` to [Google's open model route](https://docs.cloud.google.com/gemini/platform/models/maas/call-open-model-apis) at `/v1/projects/{project}/locations/{location}/endpoints/openapi/chat/completions`. It skips discovery. The global host is `aiplatform.googleapis.com`. Regional configurations use `{location}-aiplatform.googleapis.com`. Global routing can process requests across regions. Choose an available regional model when residency matters.
+
+### Model compatibility
+
+These are documentation findings as of 13 December 2026. **No model or region has been verified live here.** Confirm availability and publisher spelling in the project before use.
+
+| Family | Route and location |
+| --- | --- |
+| [GLM 5.2](https://docs.cloud.google.com/gemini/platform/models/maas/zaiorg) | Global. The example uses the [publisher-qualified ID](https://docs.cloud.google.com/gemini/platform/models/capabilities/tuning/open-model-tuning). |
+| [DeepSeek V4.1 Flash and Flash 1017](https://docs.cloud.google.com/gemini/platform/models/maas/deepseek) | Global, same managed route. Check the enabled preview version. |
+| [GPT-OSS 120B](https://docs.cloud.google.com/gemini/platform/models/maas/openai) | Global, same route with `openai/gpt-oss-120b-maas`. |
+| [Llama 4 Scout and Maverick](https://docs.cloud.google.com/gemini/platform/models/partner-models/llama/use-llama) | Regional, e.g. `us-east5`. Use a separate provider with the `meta/` model ID. |
+| [Qwen 3, Coder and Next](https://docs.cloud.google.com/gemini/platform/models/deprecations/open-models) | Google lists shutdown on 21 October 2026 for these managed IDs. Check for a newer offering or use a compatible self-deployment. |
+
+The [saved cases](../tests/cases/openai_chat/openai_compat/vertex_tool_call) and [offline server tests](../tests/integration/google_auth/vertex.rs) use synthetic responses. They check a tool call, replay of its ID and reasoning, streamed usage, JSON schema forwarding and propagation of a simulated provider rejection. A 400 after forwarding can reflect a model restriction. Check the model's [tool support](https://docs.cloud.google.com/gemini/platform/models/maas/capabilities/function-calling) and [structured output support](https://docs.cloud.google.com/gemini/platform/models/maas/capabilities/structured-output) before enabling those features. Set pricing overrides on the provider name and full upstream ID using your Vertex rates in USD per million tokens. The test rates are illustrative.
+
+For one **billable** streaming check, configure ADC and `GOOGLE_CLOUD_PROJECT`, verify the chosen model is enabled, and unset `SKIP_LIVE_TESTS`. The test prints the model and location after a successful text stream.
+
+```sh
+LIVE_VERTEX_MANAGED=1 LIVE_VERTEX_LOCATION=global LIVE_VERTEX_MANAGED_MODEL=zai-org/glm-5.2-maas \
+  cargo test --features google-auth --test omniference_tests live_vertex_managed -- --ignored --nocapture
+```

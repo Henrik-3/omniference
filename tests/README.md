@@ -173,6 +173,8 @@ Run `SKIP_LIVE_TESTS=true cargo test --test omniference_tests explicit_models` t
 
 Run `SKIP_LIVE_TESTS=true cargo test --features google-auth --test omniference_tests integration::google_auth` to exercise shared credentials, concurrent refresh, expiry, failure recovery and streaming with local token and provider servers. The [live Vertex check](../docs/cloud-providers.md#google-cloud-authentication) is a separate opt-in request.
 
+The same feature suite covers [managed Vertex Chat Completions](../docs/cloud-providers.md#managed-open-models-on-vertex-ai) offline. Use the ignored `live_vertex_managed` test for a single paid stream. This target takes Google ADC and an explicit model instead of a static key and provider discovery.
+
 ## Live testing
 
 Everything above is offline. Three opt-in pieces talk to real providers (each is `#[ignore]`d and needs its own flag: `CASE_LIVE=1`, `LIVE_REASONING=1`); all of them reach the provider through

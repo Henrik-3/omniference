@@ -1,0 +1,41 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_chat/openai_compat/vertex_tool_call
+input_file: tests/cases/openai_chat/openai_compat/vertex_tool_call/client_request.json
+---
+{
+  "body": {
+    "choices": [
+      {
+        "finish_reason": "tool_calls",
+        "index": 0,
+        "message": {
+          "content": null,
+          "reasoning_content": "I need the code.",
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "function": {
+                "arguments": "{}",
+                "name": "lookup"
+              },
+              "id": "lookup_1",
+              "type": "function"
+            }
+          ]
+        }
+      }
+    ],
+    "created": 1,
+    "id": "glm-reply",
+    "model": "zai-org/glm-5.2-maas",
+    "object": "chat.completion",
+    "usage": {
+      "completion_tokens": 12,
+      "prompt_tokens": 20,
+      "total_tokens": 32
+    }
+  },
+  "content_type": "application/json",
+  "status": 200
+}

@@ -1,0 +1,80 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_chat/openai_compat/vertex_tool_result_roundtrip
+input_file: tests/cases/openai_chat/openai_compat/vertex_tool_result_roundtrip/client_request.json
+---
+[
+  {
+    "OpenAIChatCompletionChunk": {
+      "chunk": {
+        "choices": [
+          {
+            "delta": {
+              "content": "42",
+              "role": "assistant"
+            },
+            "finish_reason": null,
+            "index": 0
+          }
+        ],
+        "created": 2,
+        "id": "glm-final",
+        "model": "zai-org/glm-5.2-maas",
+        "object": "chat.completion.chunk"
+      }
+    }
+  },
+  {
+    "TextDelta": {
+      "content": "42"
+    }
+  },
+  {
+    "OpenAIChatCompletionChunk": {
+      "chunk": {
+        "choices": [
+          {
+            "delta": {},
+            "finish_reason": "stop",
+            "index": 0
+          }
+        ],
+        "created": 2,
+        "id": "glm-final",
+        "model": "zai-org/glm-5.2-maas",
+        "object": "chat.completion.chunk"
+      }
+    }
+  },
+  {
+    "OpenAIChatCompletionChunk": {
+      "chunk": {
+        "choices": [],
+        "created": 2,
+        "id": "glm-final",
+        "model": "zai-org/glm-5.2-maas",
+        "object": "chat.completion.chunk",
+        "usage": {
+          "completion_tokens": 1,
+          "prompt_tokens": 54,
+          "total_tokens": 55
+        }
+      }
+    }
+  },
+  {
+    "Tokens": {
+      "input": 54,
+      "output": 1
+    }
+  },
+  {
+    "OpenAIMetadata": {
+      "completion_tokens_details": null,
+      "prompt_tokens_details": null,
+      "service_tier": null,
+      "system_fingerprint": null
+    }
+  },
+  "Done"
+]
