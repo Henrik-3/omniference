@@ -72,3 +72,14 @@ base_url = "https://example-resource.services.ai.azure.com/anthropic"
 key_env = "AZURE_FOUNDRY_API_KEY"
 model = "claude-sonnet-5-5"
 vendor = "azure"
+
+# Mantle lists models using OpenAI discovery and serves Claude via Messages.
+[[target]]
+id = "bedrock_claude"
+adapter = "anthropic"
+base_url = "https://bedrock-mantle.eu-west-1.api.aws"
+key_env = "AWS_BEARER_TOKEN_BEDROCK"
+model = "anthropic.claude-sonnet-5"
+vendor = "amazon-bedrock"
+discovery_kind = "OpenAICompat"
+paths = { "/v1/messages" = "/anthropic/v1/messages" }

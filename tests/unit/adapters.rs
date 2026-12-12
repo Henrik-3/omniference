@@ -1080,6 +1080,42 @@ mod gemini_interactions {
 		assert!(call.get("signature").is_none());
 	}
 
+	#[tokio::test]
+	async fn vertex_interactions_accepts_project_path_and_bearer_configuration() {
+		let mut upstream = FakeUpstream::always(Reply::json(json!({
+			"status": "completed", "steps": [{"type": "model_output", "content": [{"type": "text", "text": "Done"}]}]
+		})))
+		.await;
+		let mut chat = request(upstream.base_url(), false);
+		let endpoint = &mut chat.model.provider.endpoint;
+		let path = "/v1/projects/test-project/locations/global/interactions";
+		endpoint.paths.insert("/v1/interactions".into(), path.into());
+		endpoint.api_key = None;
+		endpoint.extra_headers.insert("authorization".into(), "Bearer test-token".into());
+		chat.messages = tool_history(vec![
+			ContentPart::Reasoning(ReasoningBlock {
+				kind: ReasoningKind::Text,
+				text: String::new(),
+				signature: Some("thought-sig".into()),
+				data: None,
+				format: ReasoningBlock::FORMAT_GEMINI.into(),
+				id: None,
+				index: None,
+			}),
+			tool_call_part(),
+		]);
+		let events = GeminiAdapter.execute_chat(chat, CancellationToken::new()).await.unwrap().collect::<Vec<_>>().await;
+		assert!(matches!(events.last(), Some(StreamEvent::Done)));
+		let sent = &upstream.requests()[0];
+		assert_eq!(sent.uri, path);
+		assert_eq!(sent.header("authorization"), Some("Bearer test-token"));
+		assert_eq!(sent.header("x-goog-api-key"), None);
+		assert_eq!(sent.json["store"], false);
+		assert_eq!(sent.json["input"][1]["signature"], "thought-sig");
+		assert_eq!(sent.json["input"][2]["id"], "call_1");
+		assert_eq!(sent.json["input"][3]["call_id"], "call_1");
+	}
+
 	async fn sent_file(file_data: &str, filename: Option<&str>) -> Result<serde_json::Value, AdapterError> {
 		let mut upstream = FakeUpstream::sequence(vec![Reply::json(json!({
 			"id": "int_1",

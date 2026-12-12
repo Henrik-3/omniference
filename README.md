@@ -2,6 +2,8 @@
 
 A flexible, multi-protocol inference engine that provides a unified interface for interacting with various AI model providers such as Ollama, OpenAI, and others through a common API.
 
+[Claude Code and Codex compatibility](docs/agent-compatibility.md) · [Bedrock Claude setup and Vertex AI notes](docs/cloud-providers.md)
+
 ## Features
 
 - **Multi-provider support**: Ollama, OpenAI, and extensible architecture for more providers

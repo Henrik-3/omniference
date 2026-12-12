@@ -119,7 +119,7 @@ the coverage grid prints one block per inbound family. Other scenario names run 
 | ------- | ----- | --------- | --------- |
 | `openai_chat` | `/api/openai-compatible/v1/chat/completions` | `openai_compat`, `openai_responses` (ProviderKind `OpenAI`), `openrouter`, `anthropic`, `gemini` | `plain_text`, `multi_turn_system`, `image_input`, `tool_call`, `parallel_tool_calls`, `tool_result_roundtrip`, `reasoning`, `json_schema`, `refusal`, `max_tokens`, `usage`, `n_multiple`, `logprobs` |
 | `openai_responses` | `/api/openai/v1/responses` | same as chat | same as chat |
-| `anthropic_messages` | `/api/anthropic/v1/messages` | same as chat | same as chat without `n_multiple` and `logprobs`; no live checks |
+| `anthropic_messages` | `/api/anthropic/v1/messages` | same as chat | same as chat without `n_multiple` and `logprobs`, live with `CASE_FILTER=anthropic_messages/` |
 | `openai_embeddings` | `/api/openai/v1/embeddings` | `openai_compat`, `openai_responses` | `single_input`, `batch_input`, `base64_encoding`, `upstream_error` |
 | `openai_rerank` | `/api/openai/v1/rerank` | `openai_compat` | `ranked`, `return_documents`, `upstream_error` |
 | `openai_images` | `/api/openai/v1/images/generations` | `openai_compat`, `openai_responses`, `openrouter`, `gemini` | `generate`, `n_multiple`, `url_response` |
@@ -178,6 +178,8 @@ Credentials are read from environment variables only (a local `.env` is loaded b
 they are never printed, snapshotted or recorded, and every printed excerpt and recorded reply is run through
 `common::live::redact`.
 
+See [agent compatibility](../docs/agent-compatibility.md) for the local CLI tests and the [Bedrock cache check](../docs/cloud-providers.md) for the separate five-run live test.
+
 ### Live targets
 
 `tests/live_targets.toml` holds one `[[target]]` per real provider endpoint; several targets may share an adapter
@@ -192,15 +194,10 @@ unique, every `adapter` is a case directory with a live adapter and every `base_
 | `key_env`  | Environment variable holding the API key                                                                 |
 | `model`    | Default model (Part 2, and the matrix fallback described below)                                          |
 | `vendor`   | Optional vendor slug, passed as `ProviderConfig::catalog_provider_slug` and matched against `case.toml`  |
+| `discovery_kind` | Optional provider kind used for discovery while chat uses the selected adapter's protocol |
+| `paths` | Optional endpoint path replacements keyed by standard path |
 
-| Target       | Adapter            | Key                  | Base URL                                    | Model                         |
-| ------------ | ------------------ | -------------------- | ------------------------------------------- | ----------------------------- |
-| `mistral`    | `openai_compat`    | `MISTRAL_API_KEY`    | `https://api.mistral.ai`                    | `mistral-small-latest`        |
-| `openai`     | `openai_responses` | `OPENAI_API_KEY`     | `https://api.openai.com`                    | `gpt-5.4-mini`                |
-| `openrouter` | `openrouter`       | `OPENROUTER_API_KEY` | `https://openrouter.ai/api`                 | `anthropic/claude-sonnet-5.5` |
-| `anthropic`  | `anthropic`        | `ANTHROPIC_API_KEY`  | `https://api.anthropic.com`                 | `claude-sonnet-5-5`           |
-| `gemini`     | `gemini`           | `GEMINI_API_KEY`     | `https://generativelanguage.googleapis.com` | `gemini-3.7-flash`            |
-| `deepseek`   | `openai_compat`    | `DEEPSEEK_API_KEY`   | `https://api.deepseek.com`                  | `deepseek-flash`              |
+See [live_targets.toml](live_targets.toml) for all targets, credentials variable names, base URLs and default models.
 
 Every target runs all cases of its adapter directory. A scenario folder may hold a `case.toml` with
 `vendor = "<slug>"`; such a case runs only on targets of that adapter whose `vendor` matches (other keys in
@@ -232,8 +229,11 @@ target exposes it, and the target's `model` otherwise (so Mistral runs the `open
 ### Part 1: live case matrix
 
 ```bash
-# Every case of every target that has a key
+# OpenAI chat inbounds for every target that has a key
 CASE_LIVE=1 cargo test --test omniference_tests case_matrix_live -- --ignored --nocapture
+
+# Messages is opt-in. Start CASE_FILTER with anthropic_messages to select it.
+CASE_LIVE=1 CASE_FILTER=anthropic_messages/gemini/tool_call cargo test --test omniference_tests case_matrix_live -- --ignored --nocapture
 
 # One adapter, one target, or one scenario, with a newer model
 CASE_LIVE=1 CASE_FILTER=anthropic/ LIVE_MODEL_ANTHROPIC=claude-sonnet-5-5 cargo test --test omniference_tests case_matrix_live -- --ignored --nocapture

@@ -96,7 +96,9 @@ fn skip_reason(case: &Case) -> Option<&'static str> {
 	if case.known_bug() {
 		return Some("known bug");
 	}
-	if case.unsupported_reason().is_some() && SCRIPTED_FAILURE_PREFIXES.iter().any(|prefix| scenario.starts_with(prefix)) {
+	if case.id() == "anthropic_messages/openai_compat/litellm_47179"
+		|| (case.unsupported_reason().is_some() && SCRIPTED_FAILURE_PREFIXES.iter().any(|prefix| scenario.starts_with(prefix)))
+	{
 		return Some("scripted upstream failure cannot be reproduced live");
 	}
 	None
@@ -307,7 +309,28 @@ fn read_response(outcome: &mut Outcome, response: &Value) {
 	}
 }
 
-/// Normalizes a client-visible response (either inbound protocol, streaming or not) into an [`Outcome`].
+fn read_message_block(outcome: &mut Outcome, block: &Value) {
+	match block["type"].as_str() {
+		Some("text" | "text_delta") => outcome.text.push_str(block["text"].as_str().unwrap_or_default()),
+		Some("thinking" | "redacted_thinking") => outcome.reasoning_block = true,
+		Some("tool_use") => outcome.tool_calls.extend(block["name"].as_str().map(str::to_string)),
+		_ => {}
+	}
+}
+
+fn read_message(outcome: &mut Outcome, message: &Value) {
+	for block in message["content"].as_array().into_iter().flatten() {
+		read_message_block(outcome, block);
+	}
+	if let Some(reason) = message["stop_reason"].as_str() {
+		outcome.finish = Some(if reason == "max_tokens" { "length" } else { reason }.into());
+	}
+	if let Some(input) = message["usage"]["input_tokens"].as_u64() {
+		outcome.usage = Some((input, message["usage"]["output_tokens"].as_u64().unwrap_or_default()));
+	}
+}
+
+/// Normalizes a client-visible response into an [`Outcome`].
 fn outcome_from_http(inbound: &str, status: u16, content_type: &str, body: &[u8]) -> Outcome {
 	let text = String::from_utf8_lossy(body);
 	let mut outcome = Outcome {
@@ -321,6 +344,8 @@ fn outcome_from_http(inbound: &str, status: u16, content_type: &str, body: &[u8]
 			outcome.error = error_text(&value);
 		} else if inbound == "openai_chat" {
 			read_chat_completion(&mut outcome, &value);
+		} else if inbound == "anthropic_messages" {
+			read_message(&mut outcome, &value);
 		} else {
 			read_response(&mut outcome, &value);
 		}
@@ -339,6 +364,23 @@ fn outcome_from_http(inbound: &str, status: u16, content_type: &str, body: &[u8]
 		outcome.terminal = events.iter().any(|event| event["data"] == "[DONE]");
 		let chunks: Vec<Value> = events.iter().map(|event| event["data"].clone()).filter(Value::is_object).collect();
 		read_chat_chunks(&mut outcome, &chunks);
+	} else if inbound == "anthropic_messages" {
+		for event in events {
+			let data = &event["data"];
+			match data["type"].as_str() {
+				Some("message_start") => read_message(&mut outcome, &data["message"]),
+				Some("content_block_start") => read_message_block(&mut outcome, &data["content_block"]),
+				Some("content_block_delta") => read_message_block(&mut outcome, &data["delta"]),
+				Some("message_delta") => {
+					read_message(&mut outcome, &data["delta"]);
+					if let Some(output) = data["usage"]["output_tokens"].as_u64() {
+						outcome.usage = Some((data["usage"]["input_tokens"].as_u64().or(outcome.usage.map(|u| u.0)).unwrap_or_default(), output));
+					}
+				}
+				Some("message_stop") => outcome.terminal = true,
+				_ => {}
+			}
+		}
 	} else {
 		let last = events
 			.iter()
@@ -369,7 +411,8 @@ fn expect_from_request(request: &Value) -> Expect {
 	let schema = request["response_format"]["json_schema"]["schema"]
 		.as_object()
 		.map(|_| &request["response_format"]["json_schema"]["schema"])
-		.unwrap_or(&request["text"]["format"]["schema"]);
+		.or_else(|| request["text"]["format"].get("schema"))
+		.unwrap_or(&request["output_config"]["format"]["schema"]);
 	let required = schema["required"]
 		.as_array()
 		.into_iter()
@@ -511,7 +554,7 @@ fn classify(scenario: &str, unsupported: bool, expect: &Expect, outcome: &Outcom
 
 const CATALOG_MISMATCH: &str = "wrong catalog entry or missing vendor profile";
 
-/// Chat inbounds the live matrix replays; the Anthropic Messages skin is checked live through Claude Code instead.
+/// Chat inbounds the live matrix can replay.
 fn is_live_inbound(name: &str) -> bool {
 	live_inbounds("chat").contains(&name)
 }
@@ -519,7 +562,7 @@ fn is_live_inbound(name: &str) -> bool {
 /// Inbounds a model type is checked on live; only chat models have live checks so far.
 fn live_inbounds(model_type: &str) -> &'static [&'static str] {
 	match model_type {
-		"chat" => &["openai_chat", "openai_responses"],
+		"chat" => &["openai_chat", "openai_responses", "anthropic_messages"],
 		_ => &[],
 	}
 }
@@ -630,6 +673,11 @@ impl LiveOptions {
 			Some(filter) if self.exact => case_id == filter || label == filter,
 			Some(filter) => case_id.contains(filter.as_str()) || label.contains(filter.as_str()),
 		}
+	}
+
+	// Keep the cost of existing unfiltered live runs unchanged.
+	fn runs_inbound(&self, name: &str) -> bool {
+		is_live_inbound(name) && (name != "anthropic_messages" || self.filter.as_deref().is_some_and(|filter| filter.starts_with(name)))
 	}
 
 	fn runs_target(&self, target: &LiveTarget) -> bool {
@@ -804,7 +852,7 @@ async fn run_live(options: &LiveOptions) -> LiveReport {
 	let targets = options.targets;
 	let mut by_target: Vec<Vec<Planned>> = targets.iter().map(|_| Vec::new()).collect();
 	for case in discover_cases_in(&options.root) {
-		if !is_live_inbound(&case.inbound) {
+		if !options.runs_inbound(&case.inbound) {
 			continue;
 		}
 		let vendor = case.vendor();
@@ -972,7 +1020,7 @@ fn write_live_grid(out: &mut String, options: &LiveOptions, cell: impl Fn(&str) 
 		let _ = write!(out, "{number:>3}");
 	}
 	out.push('\n');
-	for inbound in INBOUNDS.iter().filter(|inbound| is_live_inbound(inbound.name)) {
+	for inbound in INBOUNDS.iter().filter(|inbound| options.runs_inbound(inbound.name)) {
 		for target in options.targets.iter().filter(|target| options.runs_target(target)) {
 			let _ = write!(out, "{:<40}", format!("{}/{}", inbound.name, target.id));
 			for scenario in SCENARIOS {
@@ -1414,6 +1462,23 @@ mod offline {
 			targets: live::targets(),
 			case_model: None,
 		}
+	}
+
+	#[test]
+	fn messages_require_an_explicit_filter_and_a_complete_stream() {
+		assert!(!options(no_env(), None, false).runs_inbound("anthropic_messages"));
+		assert!(options(no_env(), Some("anthropic_messages/anthropic/usage"), false).runs_inbound("anthropic_messages"));
+		let events = [
+			json!({"type":"message_start","message":{"usage":{"input_tokens":45,"output_tokens":1}}}),
+			json!({"type":"content_block_delta","delta":{"type":"text_delta","text":"hello"}}),
+			json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":17}}),
+		];
+		let sse = events.iter().map(|event| format!("data: {event}\n\n")).collect::<String>();
+		let result = outcome_from_http("anthropic_messages", 200, "text/event-stream", sse.as_bytes());
+		assert_eq!(result.usage, Some((45, 17)));
+		assert_eq!(result.text, "hello");
+		assert_eq!(result.finish.as_deref(), Some("length"));
+		assert_eq!(classify("plain_text", false, &Expect::default(), &result).verdict, Verdict::Fail);
 	}
 
 	#[test]
@@ -2029,7 +2094,7 @@ model = "m"
 		let result = &report.results["openai_chat/mistral/plain_text"];
 		assert_eq!(result.verdict, Verdict::Skip, "{:?}", result.notes);
 		assert_eq!(result.notes, vec!["model type `embedding` has no live checks on `openai_chat`".to_string()]);
-		assert_eq!(live_inbounds("chat"), ["openai_chat", "openai_responses"]);
+		assert_eq!(live_inbounds("chat"), ["openai_chat", "openai_responses", "anthropic_messages"]);
 	}
 
 	#[tokio::test(flavor = "multi_thread")]

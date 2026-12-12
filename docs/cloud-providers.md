@@ -1,0 +1,51 @@
+# Cloud provider notes
+
+## Claude on Amazon Bedrock Mantle
+
+Use the host root as the base URL. [AWS model discovery](https://docs.aws.amazon.com/bedrock/latest/userguide/models-get-info.html) returns an OpenAI-style list at `GET /v1/models`. [Messages](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-messages-api.html) uses `POST /anthropic/v1/messages`. Putting `/anthropic` in the base URL breaks discovery.
+
+These settings on a dedicated Claude provider select OpenAI-compatible discovery and the Anthropic adapter for chat. The [live target](../tests/live_targets.toml) uses the same combination.
+
+```rust
+use omniference::types::{Protocol, ProviderKind};
+
+provider.catalog_provider_slug = Some("amazon-bedrock".into());
+let endpoint = &mut provider.endpoint;
+endpoint.kind = ProviderKind::OpenAICompat;
+endpoint.base_url = "https://bedrock-mantle.eu-west-1.api.aws".into();
+endpoint.api_key = Some(std::env::var("AWS_BEARER_TOKEN_BEDROCK")?);
+endpoint.chat_protocol = Some(Protocol::Messages);
+endpoint.paths.insert("/v1/messages".into(), "/anthropic/v1/messages".into());
+```
+
+The gateway sends bearer auth on both routes. Use a [Bedrock API key](https://platform.claude.com/docs/en/build-with-claude/claude-in-amazon-bedrock) authorized for listing models and invoking Claude in the selected region. This configuration does not sign requests with SigV4. Mantle discovery can include models that cannot serve Messages. Limit this provider to Claude at the host level.
+
+For [Sonnet 5](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5.html), AWS lists Mantle in Ireland (`eu-west-1`), with model ID `anthropic.claude-sonnet-5`. The `eu.anthropic.*` cross-region IDs belong to Bedrock Runtime. The model card does not list Paris (`eu-west-3`) for this Mantle model. Check the model card and discovery before overriding `LIVE_BASE_BEDROCK_CLAUDE` or `LIVE_MODEL_BEDROCK_CLAUDE`.
+
+### Verification
+
+[Offline coverage](../tests/integration/bedrock.rs) checks discovery, paths, bearer headers, deferred tool definitions, references and upstream HTTP 400 propagation. **Live cache performance and the provider's mixed-content rejection remain unverified.**
+
+With the key supplied through the environment and `SKIP_LIVE_TESTS` unset, this opt-in check makes 21 inference requests plus discovery. Provider charges apply.
+
+```sh
+LIVE_BEDROCK=1 cargo test --test omniference_tests live_bedrock_cache -- --ignored --nocapture
+```
+
+Five runs use independent system prefixes of at least 4,096 tokens. R0 establishes the search tool. R1 adds the first deferred tool and references it in a tool result. R2 and R3 append further deferred tools and references. The test prints cache reads and writes for each round. It expects R0 and R1 to write cold prefixes and R2 and R3 to read at least the R1 prefix. One additional request mixes a reference and text in the same result and must return 400.
+
+## Gemini on Vertex AI
+
+**Decision, 12 December 2026.** Reuse the Gemini Interactions adapter for a global Vertex chat endpoint. A second implementation based on GenerateContent would duplicate the existing request, replay and streaming code. Vertex support still requires provider integration and live validation.
+
+Google's [Interactions API reference](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/models/interactions-api) documents the following endpoint, stateless execution with `store: false`, and signed steps.
+
+```text
+POST https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/interactions
+```
+
+The [developer guide](https://docs.cloud.google.com/gemini/platform/models/capabilities/interactions/developer-guide) shows OAuth bearer auth and a function result linked by `call_id` to the original function call. For Omniference, replay the prior steps including thought signatures and tool IDs in the request. Keep server-side storage disabled. The documented URL is global. It provides no basis for promising EU-only processing.
+
+The [offline adapter test](../tests/unit/adapters.rs) exercises the path override for `/v1/interactions`, a dummy bearer header with no API key, and a signed thought followed by a matching call and result. This checks the outgoing request only.
+
+Before enabling a Vertex target, share refreshable Google credentials with Claude on Google Cloud, resolve the project's available models during registration, and test the resulting discovery and inference requests. The existing Google AI discovery contract cannot be assumed for Vertex. Check streamed and non-streamed two-turn calls on a live model, including signature-only thoughts and parallel call IDs. Embeddings, image generation and regional endpoints need separate validation.

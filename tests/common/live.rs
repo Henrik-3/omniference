@@ -46,6 +46,9 @@ pub struct LiveTarget {
 	pub model: String,
 	#[serde(default)]
 	pub vendor: Option<String>,
+	pub discovery_kind: Option<ProviderKind>,
+	#[serde(default)]
+	pub paths: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -181,15 +184,15 @@ pub fn provider_config(target: &LiveTarget, proxy_url: String, api_key: String) 
 		name: PROVIDER_NAME.to_string(),
 		enabled: true,
 		endpoint: ProviderEndpoint {
-			kind: target.kind(),
+			kind: target.discovery_kind.clone().unwrap_or_else(|| target.kind()),
 			base_url: proxy_url,
 			api_key: Some(api_key),
 			extra_headers: BTreeMap::new(),
 			timeout: Some(REQUEST_TIMEOUT_MS),
 			reported_cost: None,
 			protocols: Vec::new(),
-			paths: Default::default(),
-			chat_protocol: None,
+			paths: target.paths.clone(),
+			chat_protocol: target.discovery_kind.as_ref().and_then(|_| target.kind().chat_protocol()),
 		},
 		catalog_provider_slug: target.vendor.clone(),
 		profile: None,
