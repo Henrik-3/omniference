@@ -1,6 +1,6 @@
 ---
 source: tests/unit/case_matrix.rs
-description: openai_chat/openai_compat/vertex_tool_call
+description: openai_chat/openai_compat/reasoning_tool_call
 input_file: tests/cases/openai_chat/openai_compat/reasoning_tool_call/client_request.json
 ---
 {

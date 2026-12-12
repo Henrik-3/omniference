@@ -1,6 +1,6 @@
 ---
 source: tests/unit/case_matrix.rs
-description: openai_chat/openai_compat/vertex_tool_result_roundtrip
+description: openai_chat/openai_compat/reasoning_tool_result
 input_file: tests/cases/openai_chat/openai_compat/reasoning_tool_result/client_request.json
 ---
 [
