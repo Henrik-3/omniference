@@ -120,7 +120,7 @@ Hosts that construct `ModelRef` directly for an explicit list must set `model_id
 
 ## Managed open models on Vertex AI
 
-With `google-auth` enabled, register a separate provider for each project and location. Check the project's Model Garden access and copy the full model ID from its request example. Given a provider named `vertex` and the [shared ADC handle](#google-cloud-authentication), configure GLM as follows.
+With `google-auth` enabled, register a separate provider for each project and location. Use lowercase project and location values with letters, digits and internal hyphens. Invalid input returns `AdapterError::Invalid`. Check the project's Model Garden access and copy the full model ID from its request example. Given a provider named `vertex` and the [shared ADC handle](#google-cloud-authentication), configure GLM as follows.
 
 ```rust
 use omniference::{ConfiguredModel, vertex};
@@ -152,9 +152,9 @@ These are documentation findings as of 13 December 2026. **No model or region ha
 | [Llama 4 Scout and Maverick](https://docs.cloud.google.com/gemini/platform/models/partner-models/llama/use-llama) | Regional, e.g. `us-east5`. Use a separate provider with the `meta/` model ID. |
 | [Qwen 3, Coder and Next](https://docs.cloud.google.com/gemini/platform/models/deprecations/open-models) | Google lists shutdown on 21 October 2026 for these managed IDs. Check for a newer offering or use a compatible self-deployment. |
 
-The [saved cases](../tests/cases/openai_chat/openai_compat/vertex_tool_call) and [offline server tests](../tests/integration/google_auth/vertex.rs) use synthetic responses. They check a tool call, replay of its ID and reasoning, streamed usage, JSON schema forwarding and propagation of a simulated provider rejection. A 400 after forwarding can reflect a model restriction. Check the model's [tool support](https://docs.cloud.google.com/gemini/platform/models/maas/capabilities/function-calling) and [structured output support](https://docs.cloud.google.com/gemini/platform/models/maas/capabilities/structured-output) before enabling those features. Set pricing overrides on the provider name and full upstream ID using your Vertex rates in USD per million tokens. The test rates are illustrative.
+The [generic Chat Completions cases](../tests/cases/openai_chat/openai_compat/reasoning_tool_call) and [offline server tests](../tests/integration/google_auth/vertex.rs) use synthetic responses. They check a tool call, replay of its ID and reasoning, streamed usage, JSON schema forwarding and propagation of a simulated provider rejection. A 400 after forwarding can reflect a model restriction. Check the model's [tool support](https://docs.cloud.google.com/gemini/platform/models/maas/capabilities/function-calling) and [structured output support](https://docs.cloud.google.com/gemini/platform/models/maas/capabilities/structured-output) before enabling those features. Set pricing overrides on the provider name and full upstream ID using your Vertex rates in USD per million tokens. The test rates are illustrative. **Whether a managed model accepts replayed `reasoning_content` remains unverified.**
 
-For one **billable** streaming check, configure ADC and `GOOGLE_CLOUD_PROJECT`, verify the chosen model is enabled, and unset `SKIP_LIVE_TESTS`. The test prints the model and location after a successful text stream.
+For one **billable** streaming check, configure ADC and `GOOGLE_CLOUD_PROJECT`, verify the chosen model is enabled, and unset `SKIP_LIVE_TESTS`. The test prints the model and location after a successful text stream. Add `LIVE_VERTEX_REPLAY=1` to send the [synthetic tool-result turn](../tests/cases/openai_chat/openai_compat/reasoning_tool_result/client_request.json) in place of the plain prompt. It still makes one request. A successful stream confirms acceptance of that payload, but cannot establish whether the provider used the reasoning.
 
 ```sh
 LIVE_VERTEX_MANAGED=1 LIVE_VERTEX_LOCATION=global LIVE_VERTEX_MANAGED_MODEL=zai-org/glm-5.2-maas \

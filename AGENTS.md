@@ -147,7 +147,7 @@ LIVE_REASONING=1 cargo test --test omniference_tests live_reasoning -- --ignored
 
 ### Adding Tests
 
-- Vertex managed open models use `vertex::managed_chat` with explicit publisher IDs, Google auth and the existing OpenAI Chat adapter. Keep synthetic cases under `openai_chat/openai_compat/vertex_*`. Test URLs, auth and registration in `tests/integration/google_auth/vertex.rs`. The ignored `live_vertex_managed` needs ADC, project, location, model and `LIVE_VERTEX_MANAGED=1`.
+- Vertex managed open models use `vertex::managed_chat` with explicit publisher IDs, Google auth and the existing OpenAI Chat adapter. Keep synthetic Chat Completions fixtures generic under `openai_chat/openai_compat`. Test URLs, auth and registration in `tests/integration/google_auth/vertex.rs`. The ignored `live_vertex_managed` needs ADC, project, location, model and `LIVE_VERTEX_MANAGED=1`. Set `LIVE_VERTEX_REPLAY=1` to exercise a synthetic tool-result turn in that one request.
 - Use `common::` helpers for test data
 - Live tests: check `common::should_skip_live_tests()` first
 - New adapter tests → `tests/unit/adapters.rs`
