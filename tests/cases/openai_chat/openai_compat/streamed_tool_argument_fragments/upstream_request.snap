@@ -1,6 +1,6 @@
 ---
 source: tests/unit/case_matrix.rs
-description: openai_chat/openai_compat/vertex_dedicated_tool_call
+description: openai_chat/openai_compat/streamed_tool_argument_fragments
 input_file: tests/cases/openai_chat/openai_compat/streamed_tool_argument_fragments/client_request.json
 ---
 {
