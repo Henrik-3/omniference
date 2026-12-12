@@ -35,6 +35,7 @@ mod provider_types {
 			protocols: Vec::new(),
 			paths: BTreeMap::from([("/v1/responses".to_string(), "/openai/v1/responses".to_string())]),
 			chat_protocol: None,
+			options: Default::default(),
 		};
 
 		assert_eq!(endpoint.url("/v1/responses"), "https://gateway.example/openai/v1/responses");
@@ -54,6 +55,7 @@ mod provider_types {
 			protocols: Vec::new(),
 			paths: Default::default(),
 			chat_protocol: None,
+			options: Default::default(),
 		};
 
 		assert_eq!(endpoint.kind, ProviderKind::OpenAICompat);
@@ -77,6 +79,7 @@ mod provider_types {
 			protocols: Vec::new(),
 			paths: Default::default(),
 			chat_protocol: None,
+			options: Default::default(),
 		};
 
 		assert_eq!(endpoint.extra_headers.len(), 1);
@@ -97,6 +100,7 @@ mod provider_types {
 				protocols: Vec::new(),
 				paths: Default::default(),
 				chat_protocol: None,
+				options: Default::default(),
 			},
 			enabled: true,
 			catalog_provider_slug: None,
@@ -125,6 +129,7 @@ mod provider_secret_redaction {
 			protocols: Vec::new(),
 			paths: Default::default(),
 			chat_protocol: None,
+			options: Default::default(),
 		};
 
 		let debug = format!("{endpoint:?}");

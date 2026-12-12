@@ -169,6 +169,8 @@ cargo test --test omniference_tests case_matrix_known_bugs -- --ignored
 `cargo insta review` works too if `cargo-insta` is installed. Never commit `.snap.new` files (gitignored).
 Every case runs even if one fails; the test panics at the end listing the failing cases.
 
+Run `SKIP_LIVE_TESTS=true cargo test --test omniference_tests explicit_models` to check [explicit model registration](../docs/cloud-providers.md#explicit-models-on-dedicated-deployments), refresh, listing, reconfiguration and routing on loopback.
+
 ## Live testing
 
 Everything above is offline. Three opt-in pieces talk to real providers (each is `#[ignore]`d and needs its own flag: `CASE_LIVE=1`, `LIVE_REASONING=1`); all of them reach the provider through

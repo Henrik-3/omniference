@@ -398,6 +398,7 @@ fn provider_config(kind: ProviderKind, base_url: String, vendor: Option<String>)
 			protocols,
 			paths: Default::default(),
 			chat_protocol: None,
+			options: Default::default(),
 		},
 		catalog_provider_slug: vendor,
 		profile: None,

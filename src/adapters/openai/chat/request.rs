@@ -38,7 +38,7 @@ impl OpenAIAdapter {
 		if let Some(original) = &ir.openai_chat_request {
 			let mut request = (**original).clone();
 			request.extra.retain(|key, _| !crate::adapters::common::extra_body::selects_other_models(key));
-			request.model = self.resolve_adapter_model_id(&ir.model.model_id, &ir.model.provider.name);
+			request.model = self.upstream_model_id(&ir.model);
 			request.stream = Some(ir.stream);
 			if ir.stream {
 				// Without usage in the stream the request could not be billed; the skin relays it only to clients that asked.
@@ -260,7 +260,7 @@ impl OpenAIAdapter {
 		.filter(|_| tools.is_some());
 
 		Ok(OpenAIChatRequest {
-			model: self.resolve_adapter_model_id(&ir.model.model_id, &ir.model.provider.name),
+			model: self.upstream_model_id(&ir.model),
 			messages,
 			temperature: ir.sampling.temperature,
 			top_p: ir.sampling.top_p,

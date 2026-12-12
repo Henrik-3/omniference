@@ -54,7 +54,7 @@ impl ChatAdapter for AnthropicAdapter {
 				object.retain(|key, _| !crate::adapters::common::extra_body::selects_other_models(key));
 				object.insert(
 					"model".to_string(),
-					serde_json::Value::String(self.resolve_adapter_model_id(&ir.model.model_id, &ir.model.provider.name)),
+					serde_json::Value::String(self.upstream_model_id(&ir.model)),
 				);
 				object.insert("stream".to_string(), serde_json::Value::Bool(ir.stream));
 				crate::adapters::common::extra_body::merge_extra_body(&body, &ir.extra_body)?

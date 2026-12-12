@@ -43,6 +43,8 @@
 //!             reported_cost: None,
 //!             protocols: Vec::new(),
 //!             chat_protocol: None,
+//!             paths: Default::default(),
+//!             options: Default::default(),
 //!         },
 //!         catalog_provider_slug: None,
 //!         profile: None,

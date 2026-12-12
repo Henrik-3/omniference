@@ -62,6 +62,7 @@ fn ir(base_url: &str, messages: Vec<Message>) -> ChatRequestIR {
 					protocols: Vec::new(),
 					paths: Default::default(),
 					chat_protocol: None,
+					options: Default::default(),
 				},
 				catalog_provider_slug: None,
 				profile: None,
@@ -356,6 +357,7 @@ mod discovery {
 			protocols: Vec::new(),
 			paths: Default::default(),
 			chat_protocol: None,
+			options: Default::default(),
 		}
 	}
 

@@ -118,6 +118,7 @@ mod image_wrappers {
 						protocols: Vec::new(),
 						paths: Default::default(),
 						chat_protocol: None,
+						options: Default::default(),
 					},
 					enabled: true,
 					catalog_provider_slug: None,
@@ -218,6 +219,7 @@ mod provider_registration {
 				protocols: Vec::new(),
 				paths: Default::default(),
 				chat_protocol: None,
+				options: Default::default(),
 			},
 			enabled: false,
 			catalog_provider_slug: None,
@@ -253,6 +255,7 @@ mod provider_registration {
 				protocols: Vec::new(),
 				paths: Default::default(),
 				chat_protocol: None,
+				options: Default::default(),
 			},
 			enabled: false,
 			catalog_provider_slug: None,
@@ -283,6 +286,7 @@ mod provider_registration {
 				protocols: Vec::new(),
 				paths: Default::default(),
 				chat_protocol: None,
+				options: Default::default(),
 			},
 			enabled: false, // Disabled
 			catalog_provider_slug: None,
@@ -427,6 +431,7 @@ mod model_discovery {
 				protocols: Vec::new(),
 				paths: Default::default(),
 				chat_protocol: None,
+				options: Default::default(),
 			},
 			enabled,
 			catalog_provider_slug: None,
@@ -510,6 +515,33 @@ mod model_discovery {
 		assert_eq!(report.failures.len(), 1);
 		assert!(report.failures[0].message.contains("discarded stale results"));
 		assert!(service.list_models().await.is_empty());
+	}
+
+	#[tokio::test]
+	async fn stale_discovery_cannot_replace_explicit_models() {
+		let started = Arc::new(Semaphore::new(0));
+		let resume = Arc::new(Semaphore::new(0));
+		let service = service_with_discovery_adapter(started.clone(), resume.clone());
+		service.provider_manager().write().await.register_provider(provider("changing", "block", true));
+		let old = service.clone();
+		let discovery = tokio::spawn(async move { old.discover_models_report().await.unwrap() });
+		tokio::time::timeout(std::time::Duration::from_secs(2), started.acquire())
+			.await
+			.unwrap()
+			.unwrap()
+			.forget();
+		let mut replacement = provider("changing", "explicit", true);
+		replacement.endpoint.options.models = Some(vec![omniference::ConfiguredModel {
+			id: "pinned".into(),
+			..Default::default()
+		}]);
+		service.register_provider(replacement).await.unwrap();
+		resume.add_permits(1);
+		let report = discovery.await.unwrap();
+		assert_eq!(report.failures.len(), 1);
+		assert!(service.get_model("changing/model").await.is_none());
+		assert!(service.get_model("changing/pinned").await.is_some());
+		assert_eq!(service.get_provider("changing").await.unwrap().endpoint.base_url, "explicit");
 	}
 
 	#[tokio::test]

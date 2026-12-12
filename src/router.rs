@@ -167,43 +167,43 @@ impl Router {
 
 	pub async fn route_image(&self, mut request: crate::types::ImageRequestIR) -> Result<crate::types::ImageResponse, anyhow::Error> {
 		let adapter = self.resolve_route(&request.model, image_protocol(&request.operation), request.request_id.as_deref())?;
-		request.model.model_id = adapter.resolve_adapter_model_id(&request.model.model_id, &request.model.provider.name);
+		request.model.model_id = adapter.upstream_model_id(&request.model);
 		adapter.execute_image(request).await.map_err(Into::into)
 	}
 
 	pub async fn route_embeddings(&self, mut request: crate::types::EmbeddingRequestIR) -> Result<crate::types::EmbeddingResponse, anyhow::Error> {
 		let adapter = self.resolve_route(&request.model, Protocol::Embeddings, request.metadata.get("request_id").map(String::as_str))?;
-		request.model.model_id = adapter.resolve_adapter_model_id(&request.model.model_id, &request.model.provider.name);
+		request.model.model_id = adapter.upstream_model_id(&request.model);
 		adapter.execute_embeddings(request).await.map_err(Into::into)
 	}
 
 	pub async fn route_rerank(&self, mut request: crate::types::RerankRequestIR) -> Result<crate::types::RerankResponse, anyhow::Error> {
 		let adapter = self.resolve_route(&request.model, Protocol::Rerank, request.metadata.get("request_id").map(String::as_str))?;
-		request.model.model_id = adapter.resolve_adapter_model_id(&request.model.model_id, &request.model.provider.name);
+		request.model.model_id = adapter.upstream_model_id(&request.model);
 		adapter.execute_rerank(request).await.map_err(Into::into)
 	}
 
 	pub async fn route_ocr(&self, mut request: crate::types::OcrRequestIR) -> Result<crate::types::OcrResponse, anyhow::Error> {
 		let adapter = self.resolve_route(&request.model, Protocol::Ocr, request.metadata.get("request_id").map(String::as_str))?;
-		request.model.model_id = adapter.resolve_adapter_model_id(&request.model.model_id, &request.model.provider.name);
+		request.model.model_id = adapter.upstream_model_id(&request.model);
 		adapter.execute_ocr(request).await.map_err(Into::into)
 	}
 
 	pub async fn route_decision(&self, mut request: crate::types::DecisionRequestIR) -> Result<crate::types::DecisionResponse, anyhow::Error> {
 		let adapter = self.resolve_for(&request.model, "decision", request.metadata.get("request_id").map(String::as_str))?;
-		request.model.model_id = adapter.resolve_adapter_model_id(&request.model.model_id, &request.model.provider.name);
+		request.model.model_id = adapter.upstream_model_id(&request.model);
 		adapter.execute_decision(request).await.map_err(Into::into)
 	}
 
 	pub async fn route_transcription(&self, mut request: crate::types::TranscriptionRequestIR) -> Result<crate::types::ByteStreamResponse, anyhow::Error> {
 		let adapter = self.resolve_route(&request.model, transcription_protocol(request.operation), request.metadata.get("request_id").map(String::as_str))?;
-		request.model.model_id = adapter.resolve_adapter_model_id(&request.model.model_id, &request.model.provider.name);
+		request.model.model_id = adapter.upstream_model_id(&request.model);
 		adapter.execute_transcription(request).await.map_err(Into::into)
 	}
 
 	pub async fn route_speech(&self, mut request: crate::types::SpeechRequestIR) -> Result<crate::types::ByteStreamResponse, anyhow::Error> {
 		let adapter = self.resolve_route(&request.model, Protocol::Speech, request.metadata.get("request_id").map(String::as_str))?;
-		request.model.model_id = adapter.resolve_adapter_model_id(&request.model.model_id, &request.model.provider.name);
+		request.model.model_id = adapter.upstream_model_id(&request.model);
 		adapter.execute_speech(request).await.map_err(Into::into)
 	}
 
