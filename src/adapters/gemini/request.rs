@@ -250,8 +250,9 @@ impl GeminiAdapter {
 		if sampling.frequency_penalty.is_some() {
 			return Err(AdapterError::invalid("Gemini Interactions v1 does not support frequency_penalty"));
 		}
-		if sampling.parallel_tool_calls.is_some() {
-			return Err(AdapterError::invalid("Gemini Interactions v1 does not support parallel_tool_calls"));
+		// Interactions already permits multiple calls per turn and cannot force a single call.
+		if sampling.parallel_tool_calls == Some(false) {
+			return Err(AdapterError::invalid("Gemini Interactions v1 cannot disable parallel_tool_calls"));
 		}
 		if sampling.logit_bias.is_some() {
 			return Err(AdapterError::invalid("Gemini Interactions v1 does not support logit_bias"));

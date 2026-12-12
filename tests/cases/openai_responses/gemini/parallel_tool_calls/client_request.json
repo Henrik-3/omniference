@@ -1,6 +1,7 @@
 {
  "model": "gemini-3.5-flash-lite",
  "stream": true,
+ "parallel_tool_calls": true,
  "tools": [
   {
    "type": "function",

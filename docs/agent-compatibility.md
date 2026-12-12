@@ -1,6 +1,10 @@
 # Claude Code and Codex compatibility
 
-**Local client check, 12 December 2026.** Claude Code 2.1.346 and Codex CLI 0.177.3 each completed a streamed text turn through Omniference against both a Messages and a Responses upstream. These checks ran the installed clients with recorded SSE replies. They cover one native and one converted route per client. **Live provider results are pending for all rows.** A configured target means there is a way to run the check.
+**Local client check, 12 December 2026.** Claude Code 2.1.346 and Codex CLI 0.177.3 each completed a streamed text turn through Omniference against both a Messages and a Responses upstream. These checks ran the installed clients with recorded SSE replies. They cover one native and one converted route per client. Both clients also passed the [four-turn edit workflow](../tests/integration/agent_clients/script.rs) against all five scripted adapter families (Anthropic, OpenAI Responses, Mistral Chat Completions, Gemini and OpenRouter). Each client read a file in a temporary Git repository, fixed a calculation, ran Python tests and returned the result. The harness checks the tool IDs, the returned file contents, the test output and the exact edit. Claude used Read, Edit and Bash. Codex used exec_command, including an apply_patch command. This exercises the clients and the gateway with predetermined tool choices.
+
+Codex enables parallel tool calls. Gemini Interactions allows multiple calls by default, so the adapter accepts `parallel_tool_calls: true` without forwarding that field. Explicitly disabling parallel calls still returns 400.
+
+**Live provider results are pending for all rows.** A configured target means there is a way to run the check.
 
 Claude Code uses `/api/anthropic/v1/messages`. Codex uses `/api/openai/v1/responses`. Native routes retain the original protocol, subject to vendor rules. Converted routes translate through the shared request and event types. A model must itself support the feature.
 
@@ -53,7 +57,7 @@ Function conversion wraps a custom tool in a function with one string input, fla
 
 ## Reproduce the checks
 
-The [CLI tests](../tests/integration/agent_clients.rs) use temporary homes, dummy credentials and a local fake provider. Run them with both executables on PATH.
+The [CLI tests](../tests/integration/agent_clients/) use temporary homes, dummy credentials and a local fake provider. Run them with both executables, Git and Python 3 on PATH.
 
 ```sh
 SKIP_LIVE_TESTS=true cargo test --test omniference_tests integration::agent_clients -- --ignored
