@@ -1,59 +1,23 @@
 use crate::common::{
 	self,
+	claude_cache::{cache_counts, rounds, send, verify_cache},
 	live::{self, Credentials, LiveTarget},
 	upstream::{FakeUpstream, Reply},
 };
-use axum::{
-	Router,
-	body::{Body, to_bytes},
-	http::{Request, StatusCode},
-};
+use axum::http::StatusCode;
 use serde_json::{Value, json};
-use tower::ServiceExt;
 
 fn target() -> &'static LiveTarget {
 	LiveTarget::find("bedrock_claude").unwrap()
 }
 
-fn rounds(model: &str) -> Vec<Value> {
-	let mut body = json!({
-		"model": format!("live/{model}"), "max_tokens": 64,
-		"system":[{"type":"text","text":format!("{} Reply briefly. {}",uuid::Uuid::new_v4()," context".repeat(4608)), "cache_control":{"type":"ephemeral"}}],
-		"messages":[{"role":"user","content":"Find the weather tool."}]
-	});
-	let mut requests = vec![body.clone()];
-	// R1 changes the cached tool prefix. R2 and R3 add only deferred definitions.
-	body["tools"] = json!([{"name":"search_tools","input_schema":{"type":"object","properties":{}}}]);
-	for (i, name) in ["weather", "forecast", "humidity"].into_iter().enumerate() {
-		body["tools"]
-			.as_array_mut()
-			.unwrap()
-			.push(json!({"name":name,"input_schema":{"type":"object","properties":{}},"defer_loading":true}));
-		let id = format!("toolu_search_{i}");
-		body["messages"].as_array_mut().unwrap().extend([
-			json!({"role":"assistant","content":[{"type":"tool_use","id":id,"name":"search_tools","input":{}}]}),
-			json!({"role":"user","content":[{"type":"tool_result","tool_use_id":id,"content":[{"type":"tool_reference","tool_name":name}]}]}),
-		]);
-		requests.push(body.clone());
-	}
-	let mut mixed = requests[1].clone();
+fn mixed_result(model: &str) -> Value {
+	let mut mixed = rounds(model).swap_remove(1);
 	mixed["messages"][2]["content"][0]["content"]
 		.as_array_mut()
 		.unwrap()
 		.push(json!({"type":"text","text":"mixed"}));
-	requests.push(mixed);
-	requests
-}
-
-async fn send(app: &Router, body: &Value, expected: StatusCode) -> Value {
-	let request = Request::post("/api/anthropic/v1/messages")
-		.header("content-type", "application/json")
-		.header("anthropic-version", "2023-06-01")
-		.body(Body::from(body.to_string()))
-		.unwrap();
-	let response = app.clone().oneshot(request).await.unwrap();
-	assert_eq!(response.status(), expected);
-	serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap()).unwrap()
+	mixed
 }
 
 #[tokio::test]
@@ -81,7 +45,7 @@ async fn mantle_discovery_and_messages() {
 	let app = harness.server.app();
 	let requests = rounds(model);
 	send(&app, &requests[3], StatusCode::OK).await;
-	let error = send(&app, &requests[4], StatusCode::BAD_REQUEST).await;
+	let error = send(&app, &mixed_result(model), StatusCode::BAD_REQUEST).await;
 	assert_eq!(error["type"], "error");
 	for req in upstream.requests() {
 		assert_eq!(req.header("authorization"), Some("Bearer test-mantle-key"));
@@ -92,10 +56,6 @@ async fn mantle_discovery_and_messages() {
 	for field in ["system", "tools", "messages"] {
 		assert_eq!(sent[0].json[field], requests[3][field]);
 	}
-}
-
-fn cache_counts(usage: &Value) -> Option<(u64, u64)> {
-	Some((usage["cache_read_input_tokens"].as_u64()?, usage["cache_creation_input_tokens"].as_u64()?))
 }
 
 #[test]
@@ -137,32 +97,6 @@ async fn live_bedrock_cache() {
 	let model = target().model(&env);
 	assert!(harness.exposes(&model).await, "model absent from Mantle discovery");
 	let app = harness.server.app();
-	let mut failures = Vec::new();
-	for run in 1..=5 {
-		let requests = rounds(&model);
-		let mut prefix = None;
-		for (round, body) in requests[..4].iter().enumerate() {
-			let response = send(&app, body, StatusCode::OK).await;
-			let Some((read, write)) = cache_counts(&response["usage"]) else {
-				println!("run={run} R{round} missing or invalid cache counters");
-				failures.push((run, round));
-				continue;
-			};
-			println!("run={run} R{round} cache_read={read} cache_write={write}");
-			if round == 1 {
-				prefix = Some(write);
-			}
-			let valid = match round {
-				0 | 1 => write >= 4096 && read == 0,
-				_ => prefix.is_some_and(|tokens| read >= tokens.max(4096)),
-			};
-			if !valid {
-				failures.push((run, round));
-			}
-		}
-		if run == 1 {
-			send(&app, &requests[4], StatusCode::BAD_REQUEST).await;
-		}
-	}
-	assert!(failures.is_empty(), "unexpected cache counts (run, round): {failures:?}");
+	verify_cache(&app, &model).await;
+	send(&app, &mixed_result(&model), StatusCode::BAD_REQUEST).await;
 }

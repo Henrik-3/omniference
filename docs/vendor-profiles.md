@@ -65,6 +65,7 @@ Two profiles that match a host equally closely, an unknown dialect name or an in
 | `azure` | `.openai.azure.com`, `.services.ai.azure.com` | none | none |
 | `cortecs` | `api.cortecs.ai` | Chat, Responses, Messages | none |
 | `deepseek` | `api.deepseek.com` | none | none |
+| `google-vertex` | Explicit slug only | Messages | Move the Claude model into the prediction URL and the API version into the body |
 | `mistral` | `api.mistral.ai` | Chat, Responses | `[request.responses]` rejects `previous_response_id`, `conversation`, `moderation`, `prompt`; `[request.chat]` drops `messages[].thinking_blocks` (Mistral answers 422 `extra_forbidden`) |
 | `openrouter` | `openrouter.ai` | Responses | none |
 | `zai` | `api.z.ai` | none | none |
@@ -214,6 +215,7 @@ Hooks that exist today:
 | ---- | ----- | ------ | ------- |
 | `patch_request` | all three | after the base adapter built the request | no change |
 | `route` | `MessagesDialect` | on the JSON body after `extra_body`, raw-forwarded bodies included | no change |
+| `prediction_url` | `MessagesDialect` | after request rules, before ordered serialization | normal Messages path and version header |
 | `delta_reasoning` | `ChatDialect` | for each streamed delta | `reasoning_content`, else `reasoning` |
 | `message_reasoning` | `ChatDialect` | for a non-streamed message | `reasoning_content`, else `reasoning` |
 | `replays_reasoning` | `ResponsesDialect` | for each reasoning block of an earlier turn | only `openai-responses-v1` blocks |
@@ -254,6 +256,8 @@ block to the upstream that produced it; such a block goes out as a `reasoning` i
 with `provider_order: "custom"`. Cortecs never falls back beyond `allowed_providers`, so a caller that wants
 fallbacks lists every provider in `order`; the routing replaces a client's own `allowed_providers`, and an `only` that leaves no provider is refused. The client can't
 set provider routing through a skin, so this is tested in `tests/unit/vendor_profiles.rs`, not as a case.
+
+The [Google-managed Claude helper](cloud-providers.md#google-managed-vertex) selects `google-vertex` explicitly. Its endpoint base URL includes `/v1/projects/{project}/locations/{location}`. The Messages dialect appends `/publishers/anthropic/models/{model}` and the prediction method, removes `model` from the body and sets `anthropic_version`. Google hosts serve several protocols, so this profile has no host match. Anthropic-managed workspaces use the standard Anthropic adapter with the `anthropic` catalog slug.
 
 ## Testing
 

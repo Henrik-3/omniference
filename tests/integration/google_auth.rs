@@ -1,3 +1,5 @@
+mod claude;
+
 use crate::common::{
 	self, live,
 	upstream::{FakeUpstream, Reply},

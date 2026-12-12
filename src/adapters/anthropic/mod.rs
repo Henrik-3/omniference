@@ -80,19 +80,23 @@ impl ChatAdapter for AnthropicAdapter {
 				payload
 			}
 		};
-		if let Some(vendor) = &vendor {
+		let prediction = if let Some(vendor) = &vendor {
 			vendor.messages_dialect().route(&mut payload, &ir)?;
 			vendor.rules_for(Protocol::Messages).apply(&mut payload, vendor.vendor_name())?;
-		}
+			vendor.messages_dialect().prediction_url(&mut payload, &ir)?
+		} else {
+			None
+		};
 
 		let client = crate::adapters::common::http::shared_http_client().clone();
-		let url = ir.model.provider.endpoint.url(Protocol::Messages.path());
-
-		let mut request = client
-			.post(&url)
-			.header("content-type", "application/json")
-			.header("anthropic-version", version.as_deref().unwrap_or(ANTHROPIC_VERSION))
-			.body(request::messages_wire_body(&payload)?);
+		let mut request = match &prediction {
+			Some(url) => client.post(url),
+			None => client
+				.post(ir.model.provider.endpoint.url(Protocol::Messages.path()))
+				.header("anthropic-version", version.as_deref().unwrap_or(ANTHROPIC_VERSION)),
+		}
+		.header("content-type", "application/json")
+		.body(request::messages_wire_body(&payload)?);
 		if let Some(beta) = beta.as_deref() {
 			request = request.header("anthropic-beta", beta);
 		}
@@ -102,7 +106,7 @@ impl ChatAdapter for AnthropicAdapter {
 		if let Some(api_key) = &ir.model.provider.endpoint.api_key {
 			// Routers that also speak Messages take their usual bearer key; only Anthropic itself reads `x-api-key`.
 			request = match ir.model.provider.endpoint.kind {
-				ProviderKind::Anthropic => request.header("x-api-key", api_key),
+				ProviderKind::Anthropic if prediction.is_none() => request.header("x-api-key", api_key),
 				_ => request.bearer_auth(api_key),
 			};
 		}
