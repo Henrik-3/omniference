@@ -35,6 +35,7 @@ src/
 │   └── system_one.rs # System One decisions
 ├── router.rs        # AdapterRegistry + Router + Route (native, converted or unserved routes per protocol)
 ├── google_auth.rs   # Optional Google ADC and shared access token credentials (google-auth)
+├── vertex.rs        # OpenAI-compatible Vertex AI endpoints (google-auth)
 ├── service.rs       # OmniferenceService and ProviderManager (providers, discovered models, model resolution)
 ├── server.rs        # OmniferenceServer (HTTP + Axum)
 ├── engine.rs        # OmniferenceEngine (high-level API)
@@ -147,6 +148,8 @@ LIVE_REASONING=1 cargo test --test omniference_tests live_reasoning -- --ignored
 
 ### Adding Tests
 
+- Dedicated Vertex Model Garden Chat deployments use `vertex::dedicated_chat` with the dedicated DNS name and resource ID separate from the served model ID. Match both the endpoint ID and region to the dedicated DNS name. Test deployment isolation, the default path and bearer header in `tests/integration/google_auth/vertex.rs`. The ignored `live_vertex_dedicated` needs `LIVE_VERTEX_DEDICATED=1`, ADC and deployment settings from `docs/cloud-providers.md`.
+- Vertex managed open models use `vertex::managed_chat` with explicit publisher IDs, Google auth and the existing OpenAI Chat adapter. Keep synthetic Chat Completions fixtures generic under `openai_chat/openai_compat`. Test URLs, auth and registration in `tests/integration/google_auth/vertex.rs`. The ignored `live_vertex_managed` needs ADC, project, location, model and `LIVE_VERTEX_MANAGED=1`. Set `LIVE_VERTEX_REPLAY=1` to exercise a synthetic tool-result turn in that one request.
 - Use `common::` helpers for test data
 - Live tests: check `common::should_skip_live_tests()` first
 - New adapter tests → `tests/unit/adapters.rs`

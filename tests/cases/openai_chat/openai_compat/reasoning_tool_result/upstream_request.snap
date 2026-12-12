@@ -1,0 +1,64 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_chat/openai_compat/reasoning_tool_result
+input_file: tests/cases/openai_chat/openai_compat/reasoning_tool_result/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "max_tokens": 1024,
+        "messages": [
+          {
+            "content": "Use lookup to retrieve the code.",
+            "role": "user"
+          },
+          {
+            "reasoning_content": "I need the code.",
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "function": {
+                  "arguments": "{}",
+                  "name": "lookup"
+                },
+                "id": "lookup_1",
+                "type": "function"
+              }
+            ]
+          },
+          {
+            "content": "42",
+            "role": "tool",
+            "tool_call_id": "lookup_1"
+          }
+        ],
+        "model": "zai-org/glm-5.2-maas",
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "tools": [
+          {
+            "function": {
+              "description": "Get the code.",
+              "name": "lookup",
+              "parameters": {
+                "properties": {},
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/chat/completions"
+    }
+  ]
+}

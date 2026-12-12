@@ -1,0 +1,50 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_chat/openai_compat/streamed_tool_argument_fragments
+input_file: tests/cases/openai_chat/openai_compat/streamed_tool_argument_fragments/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "messages": [
+          {
+            "content": "Look up item 42.",
+            "role": "user"
+          }
+        ],
+        "model": "org/served-chat",
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "tools": [
+          {
+            "function": {
+              "name": "lookup",
+              "parameters": {
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/chat/completions"
+    }
+  ]
+}

@@ -173,11 +173,19 @@ Run `SKIP_LIVE_TESTS=true cargo test --test omniference_tests explicit_models` t
 
 Run `SKIP_LIVE_TESTS=true cargo test --features google-auth --test omniference_tests integration::google_auth` to exercise shared credentials, concurrent refresh, expiry, failure recovery and streaming with local token and provider servers. The [live Vertex check](../docs/cloud-providers.md#google-cloud-authentication) is a separate opt-in request.
 
+The same feature suite covers [managed Vertex Chat Completions](../docs/cloud-providers.md#managed-open-models-on-vertex-ai) offline. Use the ignored `live_vertex_managed` test for a single paid stream. This target takes Google ADC and an explicit model instead of a static key and provider discovery.
+
+For [dedicated Vertex deployments](../docs/cloud-providers.md#dedicated-vertex-ai-deployments), the same suite checks two endpoints serving the same model. The ignored `live_vertex_dedicated` test uses a separate opt-in flag and sends one billable request to the configured endpoint.
+
 ## Live testing
 
-Everything above is offline. Three opt-in pieces talk to real providers (each is `#[ignore]`d and needs its own flag: `CASE_LIVE=1`, `LIVE_REASONING=1`); all of them reach the provider through
-`FakeUpstream::proxy` so the request omniference really sent and the provider's real reply are observable.
-The providers are the targets listed in `tests/live_targets.toml`. Targets without a key are skipped and reported as skipped, and nothing runs when `SKIP_LIVE_TESTS=true`. A target whose base URL is not an `http(s)` URL is likewise skipped (`LIVE_BASE_<ID> is not an http(s) URL`; the value is never shown).
+Paid tests are ignored by default and require explicit opt-in. Set `SKIP_LIVE_TESTS=true` to disable them even when their flags are present.
+
+- `LIVE_GOOGLE_AUTH=1` enables one [Gemini streaming request](../docs/cloud-providers.md#google-cloud-authentication).
+- `LIVE_VERTEX_MANAGED=1` enables one [managed Vertex Chat request](../docs/cloud-providers.md#managed-open-models-on-vertex-ai). Add `LIVE_VERTEX_REPLAY=1` to send the saved reasoning and tool-result turn instead of a plain prompt.
+- `LIVE_VERTEX_DEDICATED=1` enables one [dedicated Vertex Chat request](../docs/cloud-providers.md#dedicated-vertex-ai-deployments). Leave `LIVE_VERTEX_CHAT_PATH` unset to check the default v1beta1 path.
+
+These Google checks require `--features google-auth`, ADC and the linked target settings. The case matrix and reasoning checks use `CASE_LIVE=1` or `LIVE_REASONING=1` with targets listed in `tests/live_targets.toml`. They use `FakeUpstream::proxy` to observe requests and replies. Targets without a key are skipped and reported as skipped, and nothing runs when `SKIP_LIVE_TESTS=true`. A target whose base URL is not an `http(s)` URL is likewise skipped (`LIVE_BASE_<ID> is not an http(s) URL`; the value is never shown).
 Credentials are read from environment variables only (a local `.env` is loaded by `common::initialize_test_env`);
 they are never printed, snapshotted or recorded, and every printed excerpt and recorded reply is run through
 `common::live::redact`.

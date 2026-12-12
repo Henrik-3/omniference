@@ -16,6 +16,8 @@ use serde_json::json;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
+mod vertex;
+
 // Exercise the real SDK's cache with a local OAuth token endpoint.
 fn credentials(tokens: &FakeUpstream) -> GoogleAuth {
 	let user = json!({"type":"authorized_user","client_id":"test-client","client_secret":"fixture-secret","refresh_token":"fixture-refresh"});
