@@ -1,0 +1,32 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_responses/openai_compat/azure_prompt_filter_results
+input_file: tests/cases/openai_responses/openai_compat/azure_prompt_filter_results/client_request.json
+---
+[
+  {
+    "TextDelta": {
+      "content": ""
+    }
+  },
+  {
+    "TextDelta": {
+      "content": "Mars."
+    }
+  },
+  {
+    "Tokens": {
+      "input": 9,
+      "output": 3
+    }
+  },
+  {
+    "OpenAIMetadata": {
+      "completion_tokens_details": null,
+      "prompt_tokens_details": null,
+      "service_tier": null,
+      "system_fingerprint": null
+    }
+  },
+  "Done"
+]

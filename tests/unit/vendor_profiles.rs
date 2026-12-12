@@ -82,6 +82,16 @@ fn profile_files_reject_unknown_fields() {
 }
 
 #[test]
+fn leading_dot_host_matches_every_subdomain() {
+	let builtin = builtin_profiles().expect("built-in profiles load");
+	let slug = |url: &str| resolve_with(&provider(url, None, None), builtin, &[]).unwrap().and_then(|resolved| resolved.slug);
+	assert_eq!(slug("https://My-Resource.openai.azure.com/openai").as_deref(), Some("azure"));
+	assert_eq!(slug("https://res.services.ai.azure.com/anthropic").as_deref(), Some("azure"));
+	assert_eq!(slug("https://openai.azure.com"), None);
+	assert_eq!(slug("https://evilopenai.azure.com"), None);
+}
+
+#[test]
 fn vendor_comes_from_slug_then_host() {
 	let builtin = [
 		profile("slug = \"mistral\"\nhosts = [\"api.mistral.ai\"]"),
