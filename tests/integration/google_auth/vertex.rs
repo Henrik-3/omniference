@@ -61,8 +61,21 @@ async fn managed_routes_by_project_and_location() {
 		endpoint.url(CHAT),
 		"https://us-central1-aiplatform.googleapis.com/v1/projects/project-1/locations/us-central1/endpoints/openapi/chat/completions"
 	);
-	for (project, location) in [("", "global"), ("p/q", "global"), ("p", "bad/region"), ("p", "region.example")] {
-		assert!(managed_chat(project, location, models(GLM), auth.clone()).is_err());
+	assert_eq!(endpoint.chat_protocol, None);
+	assert_eq!(endpoint.main_chat_protocol(), Some(omniference::Protocol::Chat));
+	for (project, location) in [
+		("", "global"),
+		("p/q", "global"),
+		("p", "bad/region"),
+		("p", "region.example"),
+		("p", "Global"),
+		("p", "-us"),
+		("p", "us-"),
+	] {
+		assert!(matches!(
+			managed_chat(project, location, models(GLM), auth.clone()),
+			Err(omniference::AdapterError::Invalid(_))
+		));
 	}
 }
 
@@ -70,10 +83,8 @@ async fn managed_routes_by_project_and_location() {
 async fn managed_tool_round_trip_keeps_reasoning_usage_and_publisher_id() {
 	let tokens = FakeUpstream::always(token("access")).await;
 	let mut upstream = FakeUpstream::sequence(vec![
-		Reply::json(serde_json::from_str(include_str!("../../cases/openai_chat/openai_compat/vertex_tool_call/upstream_response.json")).unwrap()),
-		Reply::sse(include_str!(
-			"../../cases/openai_chat/openai_compat/vertex_tool_result_roundtrip/upstream_response.sse"
-		)),
+		Reply::json(serde_json::from_str(include_str!("../../cases/openai_chat/openai_compat/reasoning_tool_call/upstream_response.json")).unwrap()),
+		Reply::sse(include_str!("../../cases/openai_chat/openai_compat/reasoning_tool_result/upstream_response.sse")),
 	])
 	.await;
 	let mut endpoint = managed_chat("project-1", "global", models(GLM), credentials(&tokens)).unwrap();
@@ -98,7 +109,7 @@ async fn managed_tool_round_trip_keeps_reasoning_usage_and_publisher_id() {
 	let model = service.get_model("zai-org/assistant").await.unwrap();
 	assert_eq!(model.pricing.unwrap().input, 2.5);
 
-	let mut body: Value = serde_json::from_str(include_str!("../../cases/openai_chat/openai_compat/vertex_tool_call/client_request.json")).unwrap();
+	let mut body: Value = serde_json::from_str(include_str!("../../cases/openai_chat/openai_compat/reasoning_tool_call/client_request.json")).unwrap();
 	body["model"] = json!("zai-org/assistant");
 	let reply = chat(&mut server, &body, StatusCode::OK).await;
 	assert_eq!(reply["usage"]["prompt_tokens"], 20);
@@ -154,13 +165,21 @@ async fn managed_forwards_schema_and_surfaces_model_rejections() {
 	assert_eq!(calls[1].json["logprobs"], true);
 }
 
-async fn live_turn(mut endpoint: ProviderEndpoint) {
+fn text_prompt() -> Value {
+	json!({"messages":[{"role":"user","content":"Reply with OK."}],"stream":true,"max_tokens":512})
+}
+
+fn replay_prompt() -> Value {
+	serde_json::from_str(include_str!("../../cases/openai_chat/openai_compat/reasoning_tool_result/client_request.json")).unwrap()
+}
+
+async fn live_turn(mut endpoint: ProviderEndpoint, mut body: Value) {
 	let proxy = FakeUpstream::proxy(&endpoint.base_url).await;
 	endpoint.base_url = proxy.base_url();
 	endpoint.timeout = Some(180_000);
 	let mut server = OmniferenceServer::new();
 	register(&mut server, "vertex", endpoint).await;
-	let body = json!({"model":"vertex/assistant","messages":[{"role":"user","content":"Reply with OK."}],"stream":true,"max_tokens":512});
+	body["model"] = json!("vertex/assistant");
 	let chunks = chat(&mut server, &body, StatusCode::OK).await;
 	assert!(
 		chunks
@@ -172,20 +191,22 @@ async fn live_turn(mut endpoint: ProviderEndpoint) {
 }
 
 #[tokio::test]
-async fn managed_probe_forwards_one_stream() {
+async fn managed_probe_forwards_one_replay_stream() {
 	let tokens = FakeUpstream::always(token("access")).await;
 	let mut upstream = FakeUpstream::always(Reply::sse(include_str!(
-		"../../cases/openai_chat/openai_compat/vertex_tool_result_roundtrip/upstream_response.sse"
+		"../../cases/openai_chat/openai_compat/reasoning_tool_result/upstream_response.sse"
 	)))
 	.await;
 	let mut endpoint = managed_chat("project-1", "global", models(GLM), credentials(&tokens)).unwrap();
 	endpoint.base_url = upstream.base_url();
-	live_turn(endpoint).await;
+	live_turn(endpoint, replay_prompt()).await;
 	let calls = upstream.requests();
 	assert_eq!(calls.len(), 1);
 	assert_eq!(calls[0].header("authorization"), Some("Bearer access"));
 	assert_eq!(calls[0].json["model"], GLM);
 	assert_eq!(calls[0].json["stream"], true);
+	assert_eq!(calls[0].json["messages"][1]["reasoning_content"], "I need the code.");
+	assert_eq!(calls[0].json["messages"][2]["tool_call_id"], "lookup_1");
 }
 
 #[tokio::test]
@@ -200,8 +221,9 @@ async fn live_vertex_managed() {
 	let location = env("LIVE_VERTEX_LOCATION").expect("set LIVE_VERTEX_LOCATION");
 	let model = env("LIVE_VERTEX_MANAGED_MODEL").expect("set LIVE_VERTEX_MANAGED_MODEL after checking Model Garden access");
 	let endpoint = managed_chat(&project, &location, models(&model), GoogleAuth::application_default().unwrap()).unwrap();
-	live_turn(endpoint).await;
-	eprintln!("Verified managed Vertex streaming for {model} in {location}");
+	let replay = live::env_flag(&env, "LIVE_VERTEX_REPLAY");
+	live_turn(endpoint, if replay { replay_prompt() } else { text_prompt() }).await;
+	eprintln!("Verified managed Vertex streaming for {model} in {location}, reasoning replay request={replay}");
 }
 
 const DNS: &str = "mg-east.us-east5-12345.prediction.vertexai.goog";
@@ -338,6 +360,6 @@ async fn live_vertex_dedicated() {
 		assert!(path.starts_with('/') && path.ends_with("/chat/completions"), "expected a Chat Completions path");
 		endpoint.paths.insert(CHAT.into(), path);
 	}
-	live_turn(endpoint).await;
+	live_turn(endpoint, text_prompt()).await;
 	eprintln!("Verified dedicated Vertex streaming for {model} in {region} on {container}");
 }

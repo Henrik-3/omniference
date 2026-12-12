@@ -1,13 +1,12 @@
 ---
 source: tests/unit/case_matrix.rs
 description: openai_chat/openai_compat/vertex_tool_result_roundtrip
-input_file: tests/cases/openai_chat/openai_compat/vertex_tool_result_roundtrip/client_request.json
+input_file: tests/cases/openai_chat/openai_compat/reasoning_tool_result/client_request.json
 ---
-{
-  "content_type": "text/event-stream",
-  "events": [
-    {
-      "data": {
+[
+  {
+    "OpenAIChatCompletionChunk": {
+      "chunk": {
         "choices": [
           {
             "delta": {
@@ -22,11 +21,17 @@ input_file: tests/cases/openai_chat/openai_compat/vertex_tool_result_roundtrip/c
         "id": "glm-final",
         "model": "zai-org/glm-5.2-maas",
         "object": "chat.completion.chunk"
-      },
-      "event": null
-    },
-    {
-      "data": {
+      }
+    }
+  },
+  {
+    "TextDelta": {
+      "content": "42"
+    }
+  },
+  {
+    "OpenAIChatCompletionChunk": {
+      "chunk": {
         "choices": [
           {
             "delta": {},
@@ -38,11 +43,12 @@ input_file: tests/cases/openai_chat/openai_compat/vertex_tool_result_roundtrip/c
         "id": "glm-final",
         "model": "zai-org/glm-5.2-maas",
         "object": "chat.completion.chunk"
-      },
-      "event": null
-    },
-    {
-      "data": {
+      }
+    }
+  },
+  {
+    "OpenAIChatCompletionChunk": {
+      "chunk": {
         "choices": [],
         "created": 2,
         "id": "glm-final",
@@ -53,13 +59,22 @@ input_file: tests/cases/openai_chat/openai_compat/vertex_tool_result_roundtrip/c
           "prompt_tokens": 54,
           "total_tokens": 55
         }
-      },
-      "event": null
-    },
-    {
-      "data": "[DONE]",
-      "event": null
+      }
     }
-  ],
-  "status": 200
-}
+  },
+  {
+    "Tokens": {
+      "input": 54,
+      "output": 1
+    }
+  },
+  {
+    "OpenAIMetadata": {
+      "completion_tokens_details": null,
+      "prompt_tokens_details": null,
+      "service_tier": null,
+      "system_fingerprint": null
+    }
+  },
+  "Done"
+]

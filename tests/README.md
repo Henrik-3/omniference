@@ -179,9 +179,13 @@ For [dedicated Vertex deployments](../docs/cloud-providers.md#dedicated-vertex-a
 
 ## Live testing
 
-Everything above is offline. Three opt-in pieces talk to real providers (each is `#[ignore]`d and needs its own flag: `CASE_LIVE=1`, `LIVE_REASONING=1`); all of them reach the provider through
-`FakeUpstream::proxy` so the request omniference really sent and the provider's real reply are observable.
-The providers are the targets listed in `tests/live_targets.toml`. Targets without a key are skipped and reported as skipped, and nothing runs when `SKIP_LIVE_TESTS=true`. A target whose base URL is not an `http(s)` URL is likewise skipped (`LIVE_BASE_<ID> is not an http(s) URL`; the value is never shown).
+Paid tests are ignored by default and require explicit opt-in. Set `SKIP_LIVE_TESTS=true` to disable them even when their flags are present.
+
+- `LIVE_GOOGLE_AUTH=1` enables one [Gemini streaming request](../docs/cloud-providers.md#google-cloud-authentication).
+- `LIVE_VERTEX_MANAGED=1` enables one [managed Vertex Chat request](../docs/cloud-providers.md#managed-open-models-on-vertex-ai). Add `LIVE_VERTEX_REPLAY=1` to send the saved reasoning and tool-result turn instead of a plain prompt.
+- `LIVE_VERTEX_DEDICATED=1` enables one [dedicated Vertex Chat request](../docs/cloud-providers.md#dedicated-vertex-ai-deployments). Leave `LIVE_VERTEX_CHAT_PATH` unset to check the default v1beta1 path.
+
+These Google checks require `--features google-auth`, ADC and the linked target settings. The case matrix and reasoning checks use `CASE_LIVE=1` or `LIVE_REASONING=1` with targets listed in `tests/live_targets.toml`. They use `FakeUpstream::proxy` to observe requests and replies. Targets without a key are skipped and reported as skipped, and nothing runs when `SKIP_LIVE_TESTS=true`. A target whose base URL is not an `http(s)` URL is likewise skipped (`LIVE_BASE_<ID> is not an http(s) URL`; the value is never shown).
 Credentials are read from environment variables only (a local `.env` is loaded by `common::initialize_test_env`);
 they are never printed, snapshotted or recorded, and every printed excerpt and recorded reply is run through
 `common::live::redact`.
@@ -189,8 +193,6 @@ they are never printed, snapshotted or recorded, and every printed excerpt and r
 The offline `integration::agent_clients` tests use installed CLIs, Git and Python 3. They exercise streaming and multi-turn tool calls in a fresh temporary repository per route with no paid inference. The recovery run checks that a failed read and two parallel results survive a round trip, including signed reasoning on supported routes. MCP tests use a local stdio process with a single read-only lookup. Only that fixture gets automatic MCP approval in an isolated CLI home. CI pins the two CLI versions in `.github/workflows/tests.yml`. See [agent compatibility](../docs/agent-compatibility.md) for the local CLI tests and the [Bedrock cache check](../docs/cloud-providers.md) for the separate five-run live test.
 
 The [live agent benchmark](../docs/agent-compatibility.md#live-agent-benchmark) is a separate paid test. Select one client and target with `LIVE_AGENT=1 AGENT_BENCH=codex/openai` or `LIVE_AGENT=1 AGENT_BENCH=claude/anthropic` for a paired comparison. Read the `AGENT_REPORT` JSON for the actual outcome. CI sets `SKIP_LIVE_TESTS=true` to disable paid runs.
-
-The ignored [dedicated Vertex test](../docs/cloud-providers.md#dedicated-vertex-ai-deployments) requires `google-auth`, ADC, deployment settings and `LIVE_VERTEX_DEDICATED=1`. It sends one paid stream. Leave `LIVE_VERTEX_CHAT_PATH` unset to check the default v1beta1 path.
 
 ### Live targets
 
