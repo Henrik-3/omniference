@@ -2,7 +2,7 @@
 mod script;
 mod wire;
 
-use std::{fs, path::Path, process::Output};
+use std::{fs, path::PathBuf, process::Output};
 use tempfile::TempDir;
 
 use crate::common::{
@@ -70,8 +70,9 @@ async fn connect(id: &str, upstream: &FakeUpstream) -> LiveHarness {
 
 struct Repo {
 	_root: TempDir,
-	home: std::path::PathBuf,
-	work: std::path::PathBuf,
+	home: PathBuf,
+	work: PathBuf,
+	lookup: Option<PathBuf>,
 }
 
 impl Repo {
@@ -84,7 +85,20 @@ impl Repo {
 		assert!(std::process::Command::new("git").current_dir(&work).args(["init", "-q"]).status().unwrap().success());
 		fs::write(work.join("calculator.py"), BROKEN).unwrap();
 		fs::write(work.join("check.py"), CHECK).unwrap();
-		Self { _root: root, home, work }
+		Self {
+			_root: root,
+			home,
+			work,
+			lookup: None,
+		}
+	}
+
+	fn with_lookup() -> Self {
+		let mut repo = Self::new();
+		let path = repo.home.join("lookup.py");
+		fs::write(&path, include_str!("lookup.py")).unwrap();
+		repo.lookup = Some(path);
+		repo
 	}
 
 	fn verify(&self) {
@@ -112,13 +126,14 @@ async fn run(harness: &mut LiveHarness, repo: &Repo, binary: &str, model: &str, 
 	let base = format!("http://{}", listener.local_addr().unwrap());
 	let app = harness.server.app();
 	let gateway = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-	let mut cmd = client(binary, model, &repo.home, &repo.work, &base);
+	let mut cmd = client(binary, model, repo, &base);
 	let result = timeout(Duration::from_secs(45), cmd.arg(prompt).output()).await;
 	gateway.abort();
 	result.expect("agent timed out").expect("launch agent")
 }
 
-fn client(binary: &str, model: &str, home: &Path, work: &Path, base: &str) -> Command {
+fn client(binary: &str, model: &str, repo: &Repo, base: &str) -> Command {
+	let Repo { home, work, lookup, .. } = repo;
 	let mut cmd = Command::new(binary);
 	cmd.env_clear()
 		.env("PATH", std::env::var_os("PATH").unwrap())
@@ -126,6 +141,10 @@ fn client(binary: &str, model: &str, home: &Path, work: &Path, base: &str) -> Co
 		.current_dir(work)
 		.kill_on_drop(true);
 	if binary == "claude" {
+		if let Some(mcp) = lookup {
+			let config = json!({"mcpServers":{"fixture":{"command":"python3","args":["-I",mcp]}}});
+			cmd.env("ENABLE_TOOL_SEARCH", "true").args(["--mcp-config", &config.to_string()]);
+		}
 		cmd.env("ANTHROPIC_BASE_URL", format!("{base}/api/anthropic"))
 			.env("ANTHROPIC_API_KEY", "fake")
 			.env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
@@ -135,9 +154,13 @@ fn client(binary: &str, model: &str, home: &Path, work: &Path, base: &str) -> Co
 				"--model",
 				model,
 				"--tools",
-				"Read,Edit,Bash",
+				"Read,Edit,Bash,ToolSearch",
 				"--allowedTools",
-				"Read Edit Bash(python3 -B check.py)",
+				if lookup.is_some() {
+					"Read Edit Bash(python3 -B check.py) ToolSearch mcp__fixture__lookup"
+				} else {
+					"Read Edit Bash(python3 -B check.py) ToolSearch"
+				},
 				"--strict-mcp-config",
 				"--",
 			]);
@@ -159,6 +182,16 @@ fn client(binary: &str, model: &str, home: &Path, work: &Path, base: &str) -> Co
 			"-c",
 			"model_providers.local_test.wire_api='responses'",
 		]);
+		if let Some(mcp) = lookup {
+			cmd.args([
+				"-c",
+				"mcp_servers.fixture.command='python3'",
+				"-c",
+				"mcp_servers.fixture.default_tools_approval_mode='approve'",
+				"-c",
+				&format!("mcp_servers.fixture.args=['-I','{}']", mcp.display()),
+			]);
+		}
 	}
 	cmd
 }
