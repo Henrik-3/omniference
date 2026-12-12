@@ -1,15 +1,14 @@
-use crate::common::{live, upstream::Exchange};
+use crate::common::{
+	live,
+	upstream::{CapturedResponse, Exchange},
+};
 use omniference::catalog::{ModelPricing, UsageBreakdown, compute_cost};
 use serde_json::{Value, json};
 use std::time::SystemTime;
 
 // Read the provider wire on both legs. Some protocols send cumulative counters
 // on several events and Messages splits input and output across events.
-fn counters(exchange: &Exchange) -> Option<Value> {
-	let response = exchange.response.as_ref()?;
-	if !response.status.is_success() {
-		return None;
-	}
+fn counters(response: &CapturedResponse) -> Option<Value> {
 	let mut usage = serde_json::Map::new();
 	let mut merge = |data: &Value| {
 		for part in [data, &data["message"], &data["response"], &data["interaction"]] {
@@ -53,6 +52,9 @@ fn tokens(v: &Value, adapter: &str) -> Option<UsageBreakdown> {
 			usage.cached_input_tokens = get(&v["input_tokens_details"]["cached_tokens"])
 				.or_else(|| get(&v["prompt_tokens_details"]["cached_tokens"]))
 				.unwrap_or_default();
+			usage.cache_write_tokens = get(&v["input_tokens_details"]["cache_write_tokens"])
+				.or_else(|| get(&v["prompt_tokens_details"]["cache_write_tokens"]))
+				.unwrap_or_default();
 			usage.reasoning_tokens = get(&v["output_tokens_details"]["reasoning_tokens"])
 				.or_else(|| get(&v["completion_tokens_details"]["reasoning_tokens"]))
 				.unwrap_or_default();
@@ -70,7 +72,12 @@ pub(super) fn totals(calls: &[Exchange], adapter: &str, pricing: Option<&ModelPr
 	let mut usd = complete.then_some(0.0);
 	let mut estimated = false;
 	for call in calls {
-		let raw = counters(call).unwrap_or_default();
+		// Treat HTTP rejections (including retries) as unbilled. With no
+		// captured reply we cannot tell whether the provider billed the call.
+		if call.response.as_ref().is_some_and(|response| !response.status.is_success()) {
+			continue;
+		}
+		let raw = call.response.as_ref().and_then(counters).unwrap_or_default();
 		let usage = tokens(&raw, adapter);
 		let price = raw["cost"].as_f64().or_else(|| {
 			let tier = call.request.json["service_tier"].as_str();
@@ -115,4 +122,46 @@ fn normalize_usage() {
 	assert_eq!((chat.input_tokens, chat.cached_input_tokens), (12, 5));
 	assert!(tokens(&json!({"input_tokens":1}), "openai_responses").is_none());
 	assert!(totals(&[], "anthropic", None, SystemTime::now())["usd"].is_null());
+}
+
+#[tokio::test]
+async fn retries_do_not_erase_usage_or_cache_write_cost() {
+	use crate::common::upstream::{FakeUpstream, Reply};
+	use axum::http::StatusCode;
+	let fake = FakeUpstream::start(|request| match request.path.as_str() {
+		"/retry" => Reply::json(json!({})).status(StatusCode::TOO_MANY_REQUESTS),
+		"/overloaded" => Reply::json(json!({})).status(StatusCode::from_u16(529).unwrap()),
+		"/ok" => Reply::json(json!({"usage":{"input_tokens":10,"output_tokens":2,"input_tokens_details":{"cache_write_tokens":4}}})),
+		"/unknown" => Reply::json(json!({})),
+		_ => unreachable!(),
+	})
+	.await;
+	let mut recorder = FakeUpstream::proxy(&fake.base_url()).await;
+	let client = reqwest::Client::new();
+	for path in ["retry", "overloaded", "ok", "unknown"] {
+		client.post(format!("{}/{path}", recorder.base_url())).send().await.unwrap().bytes().await.unwrap();
+	}
+	let calls = recorder.exchanges();
+	assert_eq!(calls.len(), 4);
+	let pricing = ModelPricing {
+		input: 1.,
+		output: 2.,
+		cache_write: Some(3.),
+		..Default::default()
+	};
+	let report = |calls: &[Exchange]| totals(calls, "openai_responses", Some(&pricing), SystemTime::now());
+	let failed = report(&calls[..2]);
+	assert_eq!(failed["input_tokens"], 0);
+	assert_eq!(failed["usd"], 0.0);
+	let retry = report(&calls[..3]);
+	assert_eq!(retry["input_tokens"], 10);
+	assert_eq!(retry["output_tokens"], 2);
+	assert_eq!(retry["cache_write_tokens"], 4);
+	// Six regular input tokens, four cache writes, two output tokens.
+	assert!((retry["usd"].as_f64().unwrap() - 22.0 / 1_000_000.0).abs() < 1e-12);
+	let missing = report(&calls);
+	assert!(missing["input_tokens"].is_null() && missing["usd"].is_null());
+	let mut incomplete = calls;
+	incomplete[3].response = None;
+	assert!(report(&incomplete)["usd"].is_null());
 }

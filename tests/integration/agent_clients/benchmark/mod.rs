@@ -11,7 +11,10 @@ use omniference::catalog::ModelPricing;
 use serde_json::{Value, json};
 use std::{
 	fs,
-	sync::atomic::{AtomicUsize, Ordering},
+	sync::{
+		Arc,
+		atomic::{AtomicUsize, Ordering},
+	},
 	time::{Duration, Instant, SystemTime},
 };
 use tokio::time::timeout;
@@ -33,15 +36,16 @@ impl Trial<'_> {
 	}
 
 	// Both routes share the recorder. Only it sees the provider key on the direct leg.
-	async fn recorder(&self, direct: bool) -> FakeUpstream {
+	async fn recorder(&self, direct: bool) -> (FakeUpstream, Arc<AtomicUsize>) {
 		assert!(!direct || self.native());
 		let route = script::route(self.target);
 		let path = self.target.paths.get(route).map(String::as_str).unwrap_or(route);
 		let model = self.model.to_owned();
-		let count = AtomicUsize::new(0);
+		let attempts = Arc::new(AtomicUsize::new(0));
+		let count = attempts.clone();
 		let key = self.credentials.api_key.clone();
 		let claude = self.binary == "claude";
-		FakeUpstream::proxy_with(&self.credentials.base_url, move |request: &mut CapturedRequest| {
+		let recorder = FakeUpstream::proxy_with(&self.credentials.base_url, move |request: &mut CapturedRequest| {
 			if request.method == "GET" {
 				return !direct;
 			}
@@ -57,11 +61,12 @@ impl Trial<'_> {
 			}
 			true
 		})
-		.await
+		.await;
+		(recorder, attempts)
 	}
 
 	async fn measure(&mut self, repo: &Repo, direct: bool) -> Value {
-		let mut recorder = self.recorder(direct).await;
+		let (mut recorder, attempts) = self.recorder(direct).await;
 		let mut gateway = None;
 		let base = if direct {
 			if self.binary == "claude" {
@@ -95,7 +100,9 @@ impl Trial<'_> {
 		let fixed = fs::read_to_string(repo.work.join("calculator.py")).is_ok_and(|s| s == FIXED);
 		let unchanged = fs::read_to_string(repo.work.join("check.py")).is_ok_and(|s| s == CHECK);
 		let checked = calls.iter().any(|x| saw_check(&x.request.json));
+		let rejected = attempts.load(Ordering::Relaxed).saturating_sub(REQUEST_LIMIT);
 		let error = match result {
+			_ if rejected > 0 => Some("request_budget_exceeded"),
 			Err(_) => Some("timeout"),
 			Ok(Err(_)) => Some("launch"),
 			Ok(Ok(out)) if !out.status.success() => Some("client"),
@@ -104,7 +111,7 @@ impl Trial<'_> {
 			_ if !checked => Some("missing_check"),
 			_ => None,
 		};
-		json!({"success":error.is_none(),"error":error,"elapsed_ms":elapsed,"requests":calls.len(),
+		json!({"success":error.is_none(),"error":error,"elapsed_ms":elapsed,"requests":calls.len(),"over_budget":rejected,
 			"http_statuses":calls.iter().map(|x|x.response.as_ref().map(|r|r.status.as_u16())).collect::<Vec<_>>(),
 			"fixed":fixed,"check_unchanged":unchanged,"checks_passed":checked,
 			"usage":metrics::totals(&calls,&self.target.adapter,self.pricing.as_ref(),start)})
@@ -271,16 +278,18 @@ async fn recorder_enforces_model_route_and_request_budget() {
 		credentials: &credentials,
 		pricing: None,
 	};
-	let mut recorder = trial.recorder(true).await;
+	let (mut recorder, attempts) = trial.recorder(true).await;
 	let client = reqwest::Client::new();
 	let send = |path: &str, model: &str| client.post(format!("{}{path}", recorder.base_url())).json(&json!({"model":model})).send();
 	for (path, model) in [("/v1/responses", "other"), ("/v1/messages", trial.model)] {
 		assert_eq!(send(path, model).await.unwrap().status(), 403);
 	}
+	assert_eq!(attempts.load(Ordering::Relaxed), 0);
 	for i in 0..=REQUEST_LIMIT {
 		let response = send("/v1/responses", trial.model).await.unwrap();
 		assert_eq!(response.status(), if i < REQUEST_LIMIT { 200 } else { 403 });
 		response.bytes().await.unwrap();
+		assert_eq!(attempts.load(Ordering::Relaxed), i + 1);
 	}
 	assert_eq!(fake.requests_to("/v1/responses").len(), REQUEST_LIMIT);
 	let calls = recorder.exchanges();
