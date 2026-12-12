@@ -7,7 +7,12 @@ use axum::{
 	body::{Body, to_bytes},
 	http::{Request, StatusCode},
 };
-use omniference::{ConfiguredModel, OmniferenceServer, ProviderEndpoint, catalog::ModelPricing, google_auth::GoogleAuth, vertex::managed_chat};
+use omniference::{
+	ConfiguredModel, OmniferenceServer, ProviderEndpoint,
+	catalog::ModelPricing,
+	google_auth::GoogleAuth,
+	vertex::{dedicated_chat, managed_chat},
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -219,4 +224,142 @@ async fn live_vertex_managed() {
 	let replay = live::env_flag(&env, "LIVE_VERTEX_REPLAY");
 	live_turn(endpoint, if replay { replay_prompt() } else { text_prompt() }).await;
 	eprintln!("Verified managed Vertex streaming for {model} in {location}, reasoning replay request={replay}");
+}
+
+const DNS: &str = "mg-east.us-east5-12345.prediction.vertexai.goog";
+const SERVED: &str = "org/served-chat";
+
+#[tokio::test]
+async fn dedicated_uses_the_resource_path_and_trusted_prediction_host() {
+	let tokens = FakeUpstream::always(token("access")).await;
+	let auth = credentials(&tokens);
+	let build = |region: &str, id: &str, dns: &str| dedicated_chat("project-2", region, id, dns, models(SERVED), auth.clone());
+	for (region, id) in [("us-east5", "mg-other"), ("us-east", "mg-east"), ("us-west1", "mg-east")] {
+		assert!(matches!(build(region, id, DNS), Err(omniference::AdapterError::Invalid(_))), "{region}/{id}");
+	}
+	for name in [
+		DNS.to_string(),
+		format!("https://{DNS}/"),
+		format!("HTTPS://{}.:443/", DNS.to_ascii_uppercase()),
+		format!("{DNS}."),
+		format!("{DNS}:443"),
+	] {
+		let endpoint = build("us-east5", "mg-east", &name).unwrap();
+		assert_eq!(
+			endpoint.url(CHAT),
+			format!("https://{DNS}/v1beta1/projects/project-2/locations/us-east5/endpoints/mg-east/chat/completions")
+		);
+		assert_eq!(endpoint.main_chat_protocol(), Some(omniference::Protocol::Chat));
+	}
+	for name in [
+		"",
+		"elsewhere.example",
+		"http://mg-east.us-east5-12345.prediction.vertexai.goog",
+		"other.example/path.prediction.vertexai.goog",
+		"user@mg-east.us-east5-12345.prediction.vertexai.goog",
+		"mg-east.us-east5-.prediction.vertexai.goog",
+		"mg-east.us-east5-12345.prediction.vertexai.goog:8443",
+		"mg-east.us-east5-12345.prediction.vertexai.goog/extra",
+	] {
+		assert!(matches!(build("us-east5", "mg-east", name), Err(omniference::AdapterError::Invalid(_))));
+	}
+	assert!(matches!(build("global", "mg-east", DNS), Err(omniference::AdapterError::Invalid(_))));
+	assert!(matches!(build("us-east5", "../mg-east", DNS), Err(omniference::AdapterError::Invalid(_))));
+}
+
+#[tokio::test]
+async fn dedicated_keeps_two_deployments_of_one_model_separate() {
+	let mut tokens = FakeUpstream::always(token("deployment-access")).await;
+	let auth = credentials(&tokens);
+	let mut east = FakeUpstream::always(Reply::sse(include_str!(
+		"../../cases/openai_chat/openai_compat/streamed_tool_argument_fragments/upstream_response.sse"
+	)))
+	.await;
+	let mut west = FakeUpstream::always(Reply::json(json!({"error":{"message":"tool unavailable"}})).status(StatusCode::BAD_REQUEST)).await;
+	let mut a = dedicated_chat("project-2", "us-east5", "mg-east", DNS, models(SERVED), auth.clone()).unwrap();
+	let mut b = dedicated_chat("project-3", "us-west1", "222", "222.us-west1-456.prediction.vertexai.goog", models(SERVED), auth).unwrap();
+	a.base_url = east.base_url();
+	b.base_url = west.base_url();
+	b.paths
+		.insert(CHAT.into(), "/v1/projects/project-3/locations/us-west1/endpoints/222/chat/completions".into());
+	let mut server = OmniferenceServer::new();
+	register(&mut server, "east", a).await;
+	register(&mut server, "west", b).await;
+	assert_eq!(server.service().discover_models().await.unwrap().len(), 2);
+	let mut body: Value = serde_json::from_str(include_str!(
+		"../../cases/openai_chat/openai_compat/streamed_tool_argument_fragments/client_request.json"
+	))
+	.unwrap();
+	body["model"] = json!("east/assistant");
+	let chunks = chat(&mut server, &body, StatusCode::OK).await;
+	assert_eq!(chunks[0]["choices"][0]["delta"]["tool_calls"][0]["id"], "lookup_1");
+	assert_eq!(chunks[3]["choices"][0]["finish_reason"], "tool_calls");
+	assert_eq!(chunks[4]["usage"]["total_tokens"], 25);
+	assert!(west.requests().is_empty());
+	body["model"] = json!("west/assistant");
+	body["stream"] = json!(false);
+	body.as_object_mut().unwrap().remove("stream_options");
+	let error = chat(&mut server, &body, StatusCode::BAD_REQUEST).await;
+	assert!(error["error"]["message"].as_str().unwrap().contains("tool unavailable"));
+	for (upstream, path, stream) in [
+		(&mut east, "/v1beta1/projects/project-2/locations/us-east5/endpoints/mg-east/chat/completions", true),
+		(&mut west, "/v1/projects/project-3/locations/us-west1/endpoints/222/chat/completions", false),
+	] {
+		let requests = upstream.requests();
+		assert_eq!(requests.len(), 1);
+		assert_eq!(requests[0].path, path);
+		assert_eq!(requests[0].header("authorization"), Some("Bearer deployment-access"));
+		assert_eq!(requests[0].json["model"], SERVED);
+		assert_eq!(requests[0].json["stream"], stream);
+		assert_eq!(requests[0].json["tools"][0]["function"]["name"], "lookup");
+	}
+	assert_eq!(tokens.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn dedicated_applies_stream_idle_timeout() {
+	use crate::common::upstream::Step;
+	use futures_util::StreamExt;
+	use omniference::{ChatAdapter, StreamEvent, adapters::OpenAIAdapter};
+	use tokio_util::sync::CancellationToken;
+
+	let tokens = FakeUpstream::always(token("access")).await;
+	let mut upstream = FakeUpstream::always(Reply::sse(": start\n\n").then(Step::Stall)).await;
+	let mut config = common::create_ollama_endpoint();
+	config.endpoint = dedicated_chat("project-2", "us-east5", "mg-east", DNS, models(SERVED), credentials(&tokens)).unwrap();
+	config.endpoint.base_url = upstream.base_url();
+	config.endpoint.timeout = Some(500);
+	let stream = OpenAIAdapter
+		.execute_chat(super::prompt(config, SERVED, true), CancellationToken::new())
+		.await
+		.unwrap();
+	let events = tokio::time::timeout(std::time::Duration::from_secs(5), stream.collect::<Vec<_>>()).await.unwrap();
+	assert!(events.iter().any(|e| matches!(e, StreamEvent::Error { code, .. } if code == "timeout")));
+	let calls = upstream.requests();
+	assert_eq!(calls.len(), 1);
+	assert_eq!(calls[0].path, "/v1beta1/projects/project-2/locations/us-east5/endpoints/mg-east/chat/completions");
+	assert_eq!(calls[0].header("authorization"), Some("Bearer access"));
+}
+
+#[tokio::test]
+#[ignore = "one paid dedicated Vertex chat request with ADC"]
+async fn live_vertex_dedicated() {
+	let env = live::process_env();
+	if common::should_skip_live_tests() || !live::env_flag(&env, "LIVE_VERTEX_DEDICATED") {
+		return;
+	}
+	common::initialize_test_env();
+	let project = env("GOOGLE_CLOUD_PROJECT").expect("set GOOGLE_CLOUD_PROJECT");
+	let region = env("LIVE_VERTEX_LOCATION").expect("set LIVE_VERTEX_LOCATION");
+	let id = env("LIVE_VERTEX_ENDPOINT_ID").expect("set LIVE_VERTEX_ENDPOINT_ID");
+	let dns = env("LIVE_VERTEX_DEDICATED_DNS").expect("set LIVE_VERTEX_DEDICATED_DNS");
+	let model = env("LIVE_VERTEX_SERVED_MODEL").expect("set LIVE_VERTEX_SERVED_MODEL");
+	let container = env("LIVE_VERTEX_CONTAINER").expect("set LIVE_VERTEX_CONTAINER to the deployed container and version");
+	let mut endpoint = dedicated_chat(&project, &region, &id, &dns, models(&model), GoogleAuth::application_default().unwrap()).unwrap();
+	if let Some(path) = env("LIVE_VERTEX_CHAT_PATH") {
+		assert!(path.starts_with('/') && path.ends_with("/chat/completions"), "expected a Chat Completions path");
+		endpoint.paths.insert(CHAT.into(), path);
+	}
+	live_turn(endpoint, text_prompt()).await;
+	eprintln!("Verified dedicated Vertex streaming for {model} in {region} on {container}");
 }
