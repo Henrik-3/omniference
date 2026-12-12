@@ -82,6 +82,8 @@
 //!
 
 // Core modules
+#[cfg(feature = "google-auth")]
+pub mod google_auth;
 pub mod catalog;
 pub mod reported_cost;
 pub mod router;

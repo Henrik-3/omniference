@@ -422,7 +422,7 @@ async fn open(
 		call = call.bearer_auth(api_key);
 	}
 	let timeout = if streaming { endpoint_timeout(endpoint) } else { None };
-	let response = send_with_timeout(body(call), timeout, streaming).await?;
+	let response = send_with_timeout(body(call), endpoint, streaming).await?;
 	if !response.status().is_success() {
 		// The error body of a streamed call is read under the same idle bound as its headers.
 		let error = crate::adapters::common::upstream::http_error(response, endpoint, &model.provider.name);

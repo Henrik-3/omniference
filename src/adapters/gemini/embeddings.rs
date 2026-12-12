@@ -62,7 +62,7 @@ pub(super) async fn embeddings(adapter: &GeminiAdapter, request: EmbeddingReques
 	if let Some(api_key) = &endpoint.api_key {
 		call = call.header("x-goog-api-key", api_key);
 	}
-	let response = send_with_timeout(call, None, false).await?;
+	let response = send_with_timeout(call, endpoint, false).await?;
 	if !response.status().is_success() {
 		return Err(crate::adapters::common::upstream::http_error(response, endpoint, &request.model.provider.name).await);
 	}

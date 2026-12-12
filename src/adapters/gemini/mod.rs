@@ -37,7 +37,7 @@ impl ChatAdapter for GeminiAdapter {
 			}
 			request = Self::configure_request(request, endpoint);
 
-			let response = crate::adapters::common::http::send_with_timeout(request, crate::adapters::common::http::endpoint_timeout(endpoint), false).await?;
+			let response = crate::adapters::common::http::send_with_timeout(request, endpoint, false).await?;
 			if !response.status().is_success() {
 				return Err(crate::adapters::common::upstream::http_error(response, endpoint, provider_name).await);
 			}
@@ -121,7 +121,7 @@ impl ChatAdapter for GeminiAdapter {
 		let client = crate::adapters::common::http::shared_http_client().clone();
 		let mut call = client.post(endpoint.url("/v1/interactions")).json(&payload);
 		call = Self::configure_request(call, endpoint);
-		let response = crate::adapters::common::http::send_with_timeout(call, crate::adapters::common::http::endpoint_timeout(endpoint), false).await?;
+		let response = crate::adapters::common::http::send_with_timeout(call, endpoint, false).await?;
 		if !response.status().is_success() {
 			return Err(crate::adapters::common::upstream::http_error(response, endpoint, &request.model.provider.name).await);
 		}
@@ -165,7 +165,7 @@ impl ChatAdapter for GeminiAdapter {
 		let mut request = client.post(endpoint.url("/v1/interactions")).json(&payload);
 		request = Self::configure_request(request, endpoint);
 		let timeout = crate::adapters::common::http::endpoint_timeout(endpoint);
-		let response = crate::adapters::common::http::send_with_timeout(request, timeout, ir.stream).await?;
+		let response = crate::adapters::common::http::send_with_timeout(request, &ir.model.provider.endpoint, ir.stream).await?;
 		if !response.status().is_success() {
 			return Err(crate::adapters::common::upstream::http_error(response, endpoint, &ir.model.provider.name).await);
 		}

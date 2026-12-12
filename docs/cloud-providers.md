@@ -48,7 +48,46 @@ The [developer guide](https://docs.cloud.google.com/gemini/platform/models/capab
 
 The [offline adapter test](../tests/unit/adapters.rs) exercises the path override for `/v1/interactions`, a dummy bearer header with no API key, and a signed thought followed by a matching call and result. This checks the outgoing request only.
 
-Before enabling a Vertex target, share refreshable Google credentials with Claude on Google Cloud, resolve the project's available models during registration, and test the resulting discovery and inference requests. The existing Google AI discovery contract cannot be assumed for Vertex. Check streamed and non-streamed two-turn calls on a live model, including signature-only thoughts and parallel call IDs. Embeddings, image generation and regional endpoints need separate validation.
+Use the shared credentials below with an explicit list of models available in the project. Automatic Vertex discovery and live compatibility checks are pending. The existing Google AI discovery contract cannot be assumed for Vertex. Check streamed and non-streamed two-turn calls on a live model, including signature-only thoughts and parallel call IDs. Embeddings, image generation and regional endpoints need separate validation.
+
+## Google Cloud authentication
+
+Enable the optional `google-auth` Cargo feature. Set up [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials) for the process. The [Google SDK](https://docs.rs/google-cloud-auth/latest/google_cloud_auth/credentials/struct.Builder.html) can use an attached service account, local ADC from `gcloud auth application-default login` or a supported credential file via `GOOGLE_APPLICATION_CREDENTIALS`.
+
+Create one handle per identity inside the Tokio runtime and clone it across trusted endpoints. Gemini Interactions and OpenAI-compatible Chat Completions can share token caching and refresh for discovery, streaming and non-streaming calls. Project, location and path routing stay in the endpoint configuration.
+
+The [offline tests](../tests/integration/google_auth.rs) check bearer headers and error redaction against local servers. Claude on Vertex requires separate integration work tracked in [HEN-126](https://linear.app/henrik3/issue/HEN-126). This feature does not implement Vertex-specific Claude routing or request translation.
+
+For example, given an existing `ProviderConfig` named `provider` and an available Vertex model ID named `model`, configure Gemini as follows.
+
+```rust
+use omniference::{ConfiguredModel, ProviderKind, google_auth::GoogleAuth};
+
+let auth = GoogleAuth::application_default()?;
+let project = std::env::var("GOOGLE_CLOUD_PROJECT")?;
+let endpoint = &mut provider.endpoint;
+endpoint.kind = ProviderKind::Google;
+endpoint.base_url = "https://aiplatform.googleapis.com".into();
+endpoint.paths.insert(
+    "/v1/interactions".into(),
+    format!("/v1/projects/{project}/locations/global/interactions"),
+);
+endpoint.api_key = None;
+endpoint.options.google_auth = Some(auth.clone());
+endpoint.options.models = Some(vec![ConfiguredModel {
+    id: model,
+    ..Default::default()
+}]);
+server.add_provider(provider).await?;
+```
+
+The handle is runtime-only. Attach it again after deserialization. Remove static authorization and API-key headers from the endpoint and any vendor profile. Mixed credentials and request construction failures stop the call before sending and return a generic HTTP 500. Token refresh failures return HTTP 502 and leave the request unsent. The SDK retries transient failures in the background. If credentials are revoked or misconfigured, repair the ADC setup and register a fresh handle. Existing API-key configurations require no change.
+
+The optional live check sends one **billable** streaming request to the global Vertex endpoint. Configure ADC, set `GOOGLE_CLOUD_PROJECT` and `LIVE_VERTEX_MODEL` to an accessible project and model, and leave `SKIP_LIVE_TESTS` unset.
+
+```sh
+LIVE_GOOGLE_AUTH=1 cargo test --features google-auth --test omniference_tests live_google_auth -- --ignored --nocapture
+```
 
 ## Explicit models on dedicated deployments
 

@@ -51,7 +51,7 @@ impl ChatAdapter for OpenAIResponsesAdapter {
 			request = request.header(key, value);
 		}
 
-		let resp = crate::adapters::common::http::send_with_timeout(request, crate::adapters::common::http::endpoint_timeout(endpoint), false).await?;
+		let resp = crate::adapters::common::http::send_with_timeout(request, endpoint, false).await?;
 
 		if !resp.status().is_success() {
 			return Err(crate::adapters::common::upstream::http_error(resp, endpoint, provider_name).await);
@@ -192,7 +192,7 @@ impl OpenAIResponsesAdapter {
 
 		request = crate::adapters::common::http::vendor_and_endpoint_headers(request, &ir.model.provider);
 
-		let resp = crate::adapters::common::http::send_with_timeout(request, timeout, ir.stream).await?;
+		let resp = crate::adapters::common::http::send_with_timeout(request, &ir.model.provider.endpoint, ir.stream).await?;
 
 		if !resp.status().is_success() {
 			return Err(crate::adapters::common::upstream::http_error(resp, &ir.model.provider.endpoint, &ir.model.provider.name).await);

@@ -171,6 +171,8 @@ Every case runs even if one fails; the test panics at the end listing the failin
 
 Run `SKIP_LIVE_TESTS=true cargo test --test omniference_tests explicit_models` to check [explicit model registration](../docs/cloud-providers.md#explicit-models-on-dedicated-deployments), refresh, listing, reconfiguration and routing on loopback.
 
+Run `SKIP_LIVE_TESTS=true cargo test --features google-auth --test omniference_tests integration::google_auth` to exercise shared credentials, concurrent refresh, expiry, failure recovery and streaming with local token and provider servers. The [live Vertex check](../docs/cloud-providers.md#google-cloud-authentication) is a separate opt-in request.
+
 ## Live testing
 
 Everything above is offline. Three opt-in pieces talk to real providers (each is `#[ignore]`d and needs its own flag: `CASE_LIVE=1`, `LIVE_REASONING=1`); all of them reach the provider through

@@ -9,9 +9,26 @@ pub(crate) fn endpoint_timeout(endpoint: &crate::types::ProviderEndpoint) -> Opt
 
 pub(crate) async fn send_with_timeout(
 	request: reqwest::RequestBuilder,
-	timeout: Option<std::time::Duration>,
+	endpoint: &crate::types::ProviderEndpoint,
 	streaming: bool,
 ) -> Result<reqwest::Response, AdapterError> {
+	let timeout = endpoint_timeout(endpoint);
+	#[cfg(feature = "google-auth")]
+	if let Some(auth) = &endpoint.options.google_auth {
+		let wait = timeout.unwrap_or(std::time::Duration::from_secs(30));
+		let (request, bearer) = tokio::time::timeout(wait, auth.authorize(request))
+			.await
+			.map_err(|_| AdapterError::http("Google access token refresh timed out; check the credential source and endpoint timeout"))??;
+		let mut response = send(request, timeout, streaming).await?;
+		if !response.status().is_success() {
+			response.extensions_mut().insert(bearer);
+		}
+		return Ok(response);
+	}
+	send(request, timeout, streaming).await
+}
+
+async fn send(request: reqwest::RequestBuilder, timeout: Option<std::time::Duration>, streaming: bool) -> Result<reqwest::Response, AdapterError> {
 	if streaming {
 		let result = match timeout {
 			Some(duration) => match tokio::time::timeout(duration, request.send()).await {

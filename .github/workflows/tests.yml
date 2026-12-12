@@ -33,6 +33,10 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test --all-targets
+      - name: Lint Google authentication
+        run: cargo clippy --all-targets --features google-auth -- -D warnings
+      - name: Test Google authentication offline
+        run: cargo test --features google-auth --test omniference_tests integration::google_auth
 
   # Codex cannot initialize its sandbox loopback on hosted Ubuntu 24.04.
   agent-clients:

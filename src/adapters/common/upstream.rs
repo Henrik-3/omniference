@@ -9,7 +9,14 @@ const MIN_TOKEN_CHARS: usize = 16;
 pub async fn http_error(response: reqwest::Response, endpoint: &ProviderEndpoint, provider_name: &str) -> AdapterError {
 	let status = response.status().as_u16();
 	let hints = crate::adapters::UpstreamHints::from_headers(response.headers());
+	#[cfg(feature = "google-auth")]
+	let bearer = response.extensions().get::<crate::google_auth::Bearer>().cloned();
 	let body = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
+	#[cfg(feature = "google-auth")]
+	let body = match bearer {
+		Some(value) => value.redact(&body),
+		None => body,
+	};
 	let mut parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
 	if parsed.is_null() {
 		parsed = sse_data_json(&body).unwrap_or(Value::Null);
