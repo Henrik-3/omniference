@@ -190,6 +190,8 @@ The offline `integration::agent_clients` tests use installed CLIs, Git and Pytho
 
 The [live agent benchmark](../docs/agent-compatibility.md#live-agent-benchmark) is a separate paid test. Select one client and target with `LIVE_AGENT=1 AGENT_BENCH=codex/openai` or `LIVE_AGENT=1 AGENT_BENCH=claude/anthropic` for a paired comparison. Read the `AGENT_REPORT` JSON for the actual outcome. CI sets `SKIP_LIVE_TESTS=true` to disable paid runs.
 
+The ignored [dedicated Vertex test](../docs/cloud-providers.md#dedicated-vertex-ai-deployments) requires `google-auth`, ADC, deployment settings and `LIVE_VERTEX_DEDICATED=1`. It sends one paid stream. Leave `LIVE_VERTEX_CHAT_PATH` unset to check the default v1beta1 path.
+
 ### Live targets
 
 `tests/live_targets.toml` holds one `[[target]]` per real provider endpoint; several targets may share an adapter

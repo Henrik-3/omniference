@@ -50,14 +50,19 @@ pub fn dedicated_chat(
 	auth: GoogleAuth,
 ) -> Result<ProviderEndpoint, AdapterError> {
 	if !valid_segment(project) || !valid_segment(region) || region == "global" || !valid_segment(endpoint_id) {
-		return Err(AdapterError::internal("invalid dedicated Vertex project, region or endpoint ID"));
+		return Err(AdapterError::invalid("invalid dedicated Vertex project, region or endpoint ID"));
 	}
-	let host = dedicated_dns.strip_prefix("https://").unwrap_or(dedicated_dns).trim_end_matches('/');
-	let valid_dns = host
+	let dns = dedicated_dns.to_ascii_lowercase();
+	let authority = dns.strip_prefix("https://").unwrap_or(&dns).trim_end_matches('/');
+	let host = authority.strip_suffix(":443").unwrap_or(authority);
+	let host = host.strip_suffix('.').unwrap_or(host);
+	let uid = host
 		.strip_suffix(".prediction.vertexai.goog")
-		.is_some_and(|prefix| prefix.split_once('.').is_some_and(|(id, zone)| valid_segment(id) && valid_segment(zone)));
-	if !valid_dns {
-		return Err(AdapterError::internal("expected a dedicated Vertex prediction hostname"));
+		.and_then(|prefix| prefix.strip_prefix(&format!("{endpoint_id}.{region}-")));
+	if !uid.is_some_and(valid_segment) {
+		return Err(AdapterError::invalid(
+			"expected a dedicated Vertex prediction hostname matching the endpoint ID and region",
+		));
 	}
 	let path = format!("/v1beta1/projects/{project}/locations/{region}/endpoints/{endpoint_id}/chat/completions");
 	Ok(chat_endpoint(format!("https://{host}"), path, models, auth))

@@ -212,13 +212,22 @@ async fn dedicated_uses_the_resource_path_and_trusted_prediction_host() {
 	let tokens = FakeUpstream::always(token("access")).await;
 	let auth = credentials(&tokens);
 	let build = |region: &str, id: &str, dns: &str| dedicated_chat("project-2", region, id, dns, models(SERVED), auth.clone());
-	for name in [DNS.to_string(), format!("https://{DNS}/")] {
+	for (region, id) in [("us-east5", "mg-other"), ("us-east", "mg-east"), ("us-west1", "mg-east")] {
+		assert!(matches!(build(region, id, DNS), Err(omniference::AdapterError::Invalid(_))), "{region}/{id}");
+	}
+	for name in [
+		DNS.to_string(),
+		format!("https://{DNS}/"),
+		format!("HTTPS://{}.:443/", DNS.to_ascii_uppercase()),
+		format!("{DNS}."),
+		format!("{DNS}:443"),
+	] {
 		let endpoint = build("us-east5", "mg-east", &name).unwrap();
 		assert_eq!(
 			endpoint.url(CHAT),
 			format!("https://{DNS}/v1beta1/projects/project-2/locations/us-east5/endpoints/mg-east/chat/completions")
 		);
-		assert_eq!(endpoint.chat_protocol, Some(omniference::Protocol::Chat));
+		assert_eq!(endpoint.main_chat_protocol(), Some(omniference::Protocol::Chat));
 	}
 	for name in [
 		"",
@@ -226,11 +235,14 @@ async fn dedicated_uses_the_resource_path_and_trusted_prediction_host() {
 		"http://mg-east.us-east5-12345.prediction.vertexai.goog",
 		"other.example/path.prediction.vertexai.goog",
 		"user@mg-east.us-east5-12345.prediction.vertexai.goog",
+		"mg-east.us-east5-.prediction.vertexai.goog",
+		"mg-east.us-east5-12345.prediction.vertexai.goog:8443",
+		"mg-east.us-east5-12345.prediction.vertexai.goog/extra",
 	] {
-		assert!(build("us-east5", "mg-east", name).is_err());
+		assert!(matches!(build("us-east5", "mg-east", name), Err(omniference::AdapterError::Invalid(_))));
 	}
-	assert!(build("global", "mg-east", DNS).is_err());
-	assert!(build("us-east5", "../mg-east", DNS).is_err());
+	assert!(matches!(build("global", "mg-east", DNS), Err(omniference::AdapterError::Invalid(_))));
+	assert!(matches!(build("us-east5", "../mg-east", DNS), Err(omniference::AdapterError::Invalid(_))));
 }
 
 #[tokio::test]
@@ -238,7 +250,7 @@ async fn dedicated_keeps_two_deployments_of_one_model_separate() {
 	let mut tokens = FakeUpstream::always(token("deployment-access")).await;
 	let auth = credentials(&tokens);
 	let mut east = FakeUpstream::always(Reply::sse(include_str!(
-		"../../cases/openai_chat/openai_compat/vertex_dedicated_tool_call/upstream_response.sse"
+		"../../cases/openai_chat/openai_compat/streamed_tool_argument_fragments/upstream_response.sse"
 	)))
 	.await;
 	let mut west = FakeUpstream::always(Reply::json(json!({"error":{"message":"tool unavailable"}})).status(StatusCode::BAD_REQUEST)).await;
@@ -252,7 +264,10 @@ async fn dedicated_keeps_two_deployments_of_one_model_separate() {
 	register(&mut server, "east", a).await;
 	register(&mut server, "west", b).await;
 	assert_eq!(server.service().discover_models().await.unwrap().len(), 2);
-	let mut body: Value = serde_json::from_str(include_str!("../../cases/openai_chat/openai_compat/vertex_dedicated_tool_call/client_request.json")).unwrap();
+	let mut body: Value = serde_json::from_str(include_str!(
+		"../../cases/openai_chat/openai_compat/streamed_tool_argument_fragments/client_request.json"
+	))
+	.unwrap();
 	body["model"] = json!("east/assistant");
 	let chunks = chat(&mut server, &body, StatusCode::OK).await;
 	assert_eq!(chunks[0]["choices"][0]["delta"]["tool_calls"][0]["id"], "lookup_1");
@@ -287,7 +302,7 @@ async fn dedicated_applies_stream_idle_timeout() {
 	use tokio_util::sync::CancellationToken;
 
 	let tokens = FakeUpstream::always(token("access")).await;
-	let upstream = FakeUpstream::always(Reply::sse(": start\n\n").then(Step::Stall)).await;
+	let mut upstream = FakeUpstream::always(Reply::sse(": start\n\n").then(Step::Stall)).await;
 	let mut config = common::create_ollama_endpoint();
 	config.endpoint = dedicated_chat("project-2", "us-east5", "mg-east", DNS, models(SERVED), credentials(&tokens)).unwrap();
 	config.endpoint.base_url = upstream.base_url();
@@ -297,7 +312,11 @@ async fn dedicated_applies_stream_idle_timeout() {
 		.await
 		.unwrap();
 	let events = tokio::time::timeout(std::time::Duration::from_secs(5), stream.collect::<Vec<_>>()).await.unwrap();
-	assert!(events.iter().any(|e| matches!(e,StreamEvent::Error{code,..} if code=="timeout")));
+	assert!(events.iter().any(|e| matches!(e, StreamEvent::Error { code, .. } if code == "timeout")));
+	let calls = upstream.requests();
+	assert_eq!(calls.len(), 1);
+	assert_eq!(calls[0].path, "/v1beta1/projects/project-2/locations/us-east5/endpoints/mg-east/chat/completions");
+	assert_eq!(calls[0].header("authorization"), Some("Bearer access"));
 }
 
 #[tokio::test]

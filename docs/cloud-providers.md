@@ -163,9 +163,9 @@ LIVE_VERTEX_MANAGED=1 LIVE_VERTEX_LOCATION=global LIVE_VERTEX_MANAGED_MODEL=zai-
 
 ## Dedicated Vertex AI deployments
 
-Use `vertex::dedicated_chat` with `google-auth` for an existing [Model Garden dedicated public endpoint](https://docs.cloud.google.com/gemini-enterprise-agent-platform/machine-learning/predictions/using-dedicated-endpoints) serving OpenAI Chat Completions. This helper selects the Chat protocol explicitly. Custom `predict` and `rawPredict` payloads are outside its scope.
+Use `vertex::dedicated_chat` with `google-auth` for an existing [Model Garden dedicated public endpoint](https://docs.cloud.google.com/gemini-enterprise-agent-platform/machine-learning/predictions/using-dedicated-endpoints) serving OpenAI Chat Completions. The OpenAI-compatible adapter uses its native Chat protocol. Custom `predict` and `rawPredict` payloads are outside its scope.
 
-Copy the endpoint resource ID and [dedicatedEndpointDns](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/rest/v1/projects.locations.endpoints) from the same deployment. Pass the hostname or its HTTPS URL. Use the exact name accepted in the container's `model` field as the configured model ID. The endpoint resource ID goes in the URL only.
+Copy the endpoint resource ID and [dedicatedEndpointDns](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/rest/v1/projects.locations.endpoints) from the same deployment. Pass the hostname or its HTTPS URL. The hostname must identify the supplied endpoint ID and region. The builder normalizes DNS case, a trailing dot and port 443. Mismatches return `AdapterError::Invalid` before registration. Use the exact name accepted in the container's `model` field as the configured model ID. The endpoint resource ID goes in the URL only.
 
 ```rust
 use omniference::{ConfiguredModel, vertex};
@@ -187,7 +187,7 @@ provider.endpoint.timeout = Some(120_000);
 server.add_provider(provider).await?;
 ```
 
-The default path follows [Google's vLLM example](https://docs.cloud.google.com/gemini/platform/models/open-models/use-vllm) and uses `/v1beta1/projects/{project}/locations/{region}/endpoints/{endpoint_id}/chat/completions`. If the deployment specifies another Chat path, set `provider.endpoint.paths.insert("/v1/chat/completions".into(), deployment_path);` before registration. The path is relative to the dedicated host. Register each deployment under its own provider name and use qualified requests such as `west/assistant` and `east/assistant` even when both serve the same upstream model.
+The default path follows [Google's vLLM example](https://docs.cloud.google.com/gemini/platform/models/open-models/use-vllm) and uses `/v1beta1/projects/{project}/locations/{region}/endpoints/{endpoint_id}/chat/completions`. **The default v1beta1 route has only been tested offline.** If the deployment specifies another Chat path, set `provider.endpoint.paths.insert("/v1/chat/completions".into(), deployment_path);` before registration. The path is relative to the dedicated host. Register each deployment under its own provider name and use qualified requests such as `west/assistant` and `east/assistant` even when both serve the same upstream model.
 
 ### Container configuration
 
