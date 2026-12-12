@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use futures_util::StreamExt;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 use tokio_util::sync::CancellationToken;
 
@@ -80,24 +81,71 @@ enum CostSinkMessage {
 		metadata: BTreeMap<String, String>,
 		usage: UsageBreakdown,
 	},
+	Shutdown,
 }
 
 pub struct QueuedCostSink {
 	sender: tokio::sync::mpsc::UnboundedSender<CostSinkMessage>,
+	closed: AtomicBool,
+	drained: Arc<AtomicBool>,
+	finished: CancellationToken,
 }
+
+/// The cost sink's worker stopped (a panic in the `AsyncCostSink`, or the runtime shut down)
+/// before it had handed every queued message to the `AsyncCostSink`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("asynchronous cost sink stopped before every queued message was recorded")]
+pub struct CostSinkStopped;
 
 impl QueuedCostSink {
 	pub fn spawn(sink: Arc<dyn AsyncCostSink>) -> Arc<dyn CostSink> {
+		Self::start(sink)
+	}
+
+	/// Like `spawn`, but keeps the concrete type so the host can call `shutdown`.
+	pub fn start(sink: Arc<dyn AsyncCostSink>) -> Arc<Self> {
 		let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+		let finished = CancellationToken::new();
+		let worker_finished = finished.clone().drop_guard();
+		let drained = Arc::new(AtomicBool::new(false));
+		let worker_drained = drained.clone();
 		tokio::spawn(async move {
+			let _finished = worker_finished;
 			while let Some(message) = receiver.recv().await {
 				match message {
 					CostSinkMessage::Record(record) => sink.record(record).await,
 					CostSinkMessage::TerminalUsage { finalization, metadata, usage } => sink.terminal_usage(finalization, &metadata, &usage).await,
+					CostSinkMessage::Shutdown => receiver.close(),
 				}
 			}
+			worker_drained.store(true, Ordering::Release);
 		});
-		Arc::new(Self { sender })
+		Arc::new(Self {
+			sender,
+			closed: AtomicBool::new(false),
+			drained,
+			finished,
+		})
+	}
+
+	/// Stops accepting messages and waits until every message queued before has been handed
+	/// to the `AsyncCostSink`. Messages sent from the moment it is called are logged and dropped,
+	/// so call it only once every response body and stream has been dropped: `CostMiddleware`
+	/// records a dropped stream's cost when it drops.
+	///
+	/// # Errors
+	///
+	/// `CostSinkStopped` when the worker ended before draining the queue; every call, also one
+	/// made after the worker ended, returns the same result.
+	pub async fn shutdown(&self) -> Result<(), CostSinkStopped> {
+		self.closed.store(true, Ordering::Release);
+		let _ = self.sender.send(CostSinkMessage::Shutdown);
+		self.finished.cancelled().await;
+		if self.drained.load(Ordering::Acquire) { Ok(()) } else { Err(CostSinkStopped) }
+	}
+
+	fn send(&self, message: CostSinkMessage) -> bool {
+		!self.closed.load(Ordering::Acquire) && self.sender.send(message).is_ok()
 	}
 }
 
@@ -108,7 +156,7 @@ impl CostSink for QueuedCostSink {
 			metadata: metadata.clone(),
 			usage: usage.clone(),
 		};
-		if self.sender.send(message).is_err() {
+		if !self.send(message) {
 			tracing::error!("asynchronous cost sink stopped before terminal usage could be recorded");
 		}
 	}
@@ -129,7 +177,7 @@ impl CostSink for QueuedCostSink {
 	}
 
 	fn record_with_context(&self, record: &CostRecord) {
-		if self.sender.send(CostSinkMessage::Record(record.clone())).is_err() {
+		if !self.send(CostSinkMessage::Record(record.clone())) {
 			tracing::error!(provider = %record.provider, model = %record.model, "asynchronous cost sink stopped before cost could be recorded");
 		}
 	}
