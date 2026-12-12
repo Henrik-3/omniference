@@ -35,6 +35,20 @@ jobs:
         run: cargo test --all-targets
       - name: Test Google authentication offline
         run: cargo test --features google-auth --test omniference_tests integration::google_auth
+
+  # Codex cannot initialize its sandbox loopback on hosted Ubuntu 24.04.
+  agent-clients:
+    name: Sandboxed agent workflows
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Compile agent tests
+        run: cargo test --test omniference_tests --no-run
       - name: Install pinned agent clients
         run: |
           npm install --prefix "$RUNNER_TEMP/agents" --no-audit --no-fund @anthropic-ai/claude-code@2.1.346 @openai/codex@0.177.3
