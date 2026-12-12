@@ -204,6 +204,10 @@ pub fn provider_config(target: &LiveTarget, proxy_url: String, api_key: String) 
 /// discovering models through the proxy.
 pub async fn connect(target: &'static LiveTarget, credentials: &Credentials, secrets: Vec<String>) -> Result<LiveHarness, String> {
 	let proxy = FakeUpstream::proxy(&credentials.base_url).await;
+	connect_via(target, credentials, secrets, proxy).await
+}
+
+pub async fn connect_via(target: &'static LiveTarget, credentials: &Credentials, secrets: Vec<String>, proxy: FakeUpstream) -> Result<LiveHarness, String> {
 	let mut server = OmniferenceServer::new();
 	let config = provider_config(target, proxy.base_url(), credentials.api_key.clone());
 	server

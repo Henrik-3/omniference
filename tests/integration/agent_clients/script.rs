@@ -50,6 +50,17 @@ fn result<'a>(body: &'a Value, id: &str) -> Option<&'a Value> {
 async fn workflow(binary: &'static str, id: &str) {
 	eprintln!("running {binary}/{id}");
 	let repo = Repo::new();
+	let turns = edit_turns(binary, &repo);
+	let requests = play(binary, id, &repo, TASK, turns).await;
+	for (i, call_id, needle) in [(1, "read00001", "return a - b"), (2, "edit00002", "calculator.py"), (3, "test00003", "checks passed")] {
+		let body = &requests[i].json;
+		let value = result(body, call_id).unwrap_or_else(|| panic!("{binary}/{id}: missing {call_id}"));
+		assert!(value.to_string().contains(needle), "{binary}/{id}: {value}");
+	}
+	repo.verify();
+}
+
+pub(super) fn edit_turns(binary: &str, repo: &Repo) -> Vec<Vec<Call>> {
 	let file = repo.work.join("calculator.py");
 	let calls = if binary == "claude" {
 		[
@@ -88,38 +99,15 @@ async fn workflow(binary: &'static str, id: &str) {
 			},
 		]
 	};
-	let turns = calls.into_iter().map(|call| vec![call]).collect();
-	let requests = play(binary, id, &repo, TASK, turns).await;
-	for (i, call_id, needle) in [(1, "read00001", "return a - b"), (2, "edit00002", "calculator.py"), (3, "test00003", "checks passed")] {
-		let body = &requests[i].json;
-		let value = result(body, call_id).unwrap_or_else(|| panic!("{binary}/{id}: missing {call_id}"));
-		assert!(value.to_string().contains(needle), "{binary}/{id}: {value}");
-	}
-	repo.verify();
+	calls.into_iter().map(|call| vec![call]).collect()
 }
 
 async fn play(binary: &str, id: &str, repo: &Repo, prompt: &str, turns: Vec<Vec<Call>>) -> Vec<crate::common::upstream::CapturedRequest> {
 	let target = LiveTarget::find(id).unwrap();
 	let model = target.model.as_str();
-	let path = match target.adapter.as_str() {
-		"anthropic" => "/v1/messages",
-		"openai_compat" => "/v1/chat/completions",
-		"gemini" => "/v1/interactions",
-		_ => "/v1/responses",
-	};
+	let path = route(target);
 	let count = turns.len() + 1;
-	let step = AtomicUsize::new(0);
-	let mut upstream = FakeUpstream::start(move |request| {
-		if request.method == "GET" {
-			if request.path == "/v1/images/models" {
-				return Reply::json(json!({"data":[]}));
-			}
-			return Reply::json(live::model_list(target.kind(), model, Some("last")));
-		}
-		let turn = step.fetch_add(1, Ordering::SeqCst);
-		wire::reply(path, model, turn, turns.get(turn).map(Vec::as_slice).unwrap_or_default(), "FIX_VERIFIED")
-	})
-	.await;
+	let mut upstream = scripted(target, turns).await;
 	let mut harness = connect(id, &upstream).await;
 	let output = run(&mut harness, repo, binary, model, prompt).await;
 	let requests = upstream.requests_to(path);
@@ -263,4 +251,30 @@ async fn codex_lookup() {
 		let lookup = result(&requests[1].json, "lookup002").unwrap();
 		assert!(lookup.to_string().contains("fixture-result-4821"), "{lookup}");
 	}
+}
+
+pub(super) fn route(target: &LiveTarget) -> &'static str {
+	match target.adapter.as_str() {
+		"anthropic" => "/v1/messages",
+		"openai_compat" => "/v1/chat/completions",
+		"gemini" => "/v1/interactions",
+		_ => "/v1/responses",
+	}
+}
+
+pub(super) async fn scripted(target: &'static LiveTarget, turns: Vec<Vec<Call>>) -> FakeUpstream {
+	let model = target.model.as_str();
+	let path = route(target);
+	let step = AtomicUsize::new(0);
+	FakeUpstream::start(move |request| {
+		if request.method == "GET" {
+			if request.path == "/v1/images/models" {
+				return Reply::json(json!({"data":[]}));
+			}
+			return Reply::json(live::model_list(target.kind(), model, Some("last")));
+		}
+		let turn = step.fetch_add(1, Ordering::SeqCst);
+		wire::reply(path, model, turn, turns.get(turn).map(Vec::as_slice).unwrap_or_default(), "FIX_VERIFIED")
+	})
+	.await
 }

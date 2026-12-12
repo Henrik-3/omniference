@@ -74,3 +74,21 @@ CASE_LIVE=1 CASE_MODEL=anthropic/claude-sonnet-5-5 CASE_FILTER=anthropic_message
 CASE_LIVE=1 CASE_MODEL=openai/gpt-5.4-mini CASE_FILTER=openai_responses/openai/plain_text cargo test --test omniference_tests case_matrix_live -- --ignored --nocapture
 LIVE_REASONING=1 cargo test --test omniference_tests live_reasoning::gemini_responses_encrypted_content -- --ignored --nocapture
 ```
+
+## Live agent benchmark
+
+The [benchmark](../tests/integration/agent_clients/benchmark/) lets a real model choose tools to fix the calculator. Run it in an isolated development environment where the CLI can safely edit files and run Python. Each run uses a temporary home and Git repository. The CLI receives a dummy API key. The recording proxy and gateway use the provider credential from the environment.
+
+These commands **spend provider credits**. Set the selected target's key in the environment, leave `SKIP_LIVE_TESTS` unset and choose one client and [target](../tests/live_targets.toml). The target supplies the default model. `LIVE_MODEL_<ID>` and `LIVE_BASE_<ID>` override it and the endpoint.
+
+```sh
+LIVE_AGENT=1 AGENT_BENCH=codex/openai AGENT_RUNS=3 cargo test --test omniference_tests live_agent_benchmark -- --ignored --nocapture
+LIVE_AGENT=1 AGENT_BENCH=claude/anthropic cargo test --test omniference_tests live_agent_benchmark -- --ignored --nocapture
+LIVE_AGENT=1 AGENT_BENCH=codex/gemini cargo test --test omniference_tests live_agent_benchmark -- --ignored --nocapture
+```
+
+- `AGENT_RUNS` defaults to 1 and accepts 1 through 5. Each run allows 120 seconds of CLI time and up to 12 forwarded inference requests per path. Requests over that limit stay local, increment `over_budget` and set `error` to `request_budget_exceeded`. A blocked model or route does not use this budget. These limits do not cap dollars or tokens.
+- Codex with OpenAI and Claude Code with Anthropic each run twice per repetition, once through Omniference and once directly through the recorder. Order alternates across repetitions. Other pairs report `direct: null`. Compare paths for the same client, target and model. Model variability and prompt caching affect both paths.
+- Look for the `AGENT_REPORT` JSON line. A successful task requires the exact operator fix, an unchanged test script, a tool result with the passing output and a successful CLI exit with `FIX_VERIFIED`. The report records failures as data. A green test alone provides no success rate. Missing credentials skip the run.
+- Each path reports its success rate and individual runs. The timer includes CLI startup and tools and excludes discovery. Each run lists forwarded requests, HTTP statuses, input and output tokens, cache reads and writes, and USD. Provider usage comes from recorded responses. The benchmark prefers reported `usage.cost`, then estimates per request using the discovered catalog pricing. `includes_estimate` flags estimated totals. The benchmark assumes non-2xx attempts cost zero and retains their status codes. Retries therefore preserve earlier usage. A missing response, a successful reply without usage or unavailable pricing yields `null` for the affected total.
+- The offline comparison exercises all five gateway protocols and both direct paths with scripted replies. It verifies the scoring and accounting code. It gives no evidence about live model quality, latency or spend.

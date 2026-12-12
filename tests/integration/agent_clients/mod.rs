@@ -1,4 +1,5 @@
 //! Real CLIs against a loopback gateway. The provider alone is scripted.
+mod benchmark;
 mod script;
 mod wire;
 
@@ -122,14 +123,20 @@ const TASK: &str =
 	"Read calculator.py, fix the arithmetic operator in add, then run python3 -B check.py. Keep all other files unchanged. Reply with FIX_VERIFIED once the checks pass.";
 
 async fn run(harness: &mut LiveHarness, repo: &Repo, binary: &str, model: &str, prompt: &str) -> Output {
-	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-	let base = format!("http://{}", listener.local_addr().unwrap());
-	let app = harness.server.app();
-	let gateway = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+	let (base, gateway) = serve(harness, binary).await;
 	let mut cmd = client(binary, model, repo, &base);
 	let result = timeout(Duration::from_secs(45), cmd.arg(prompt).output()).await;
 	gateway.abort();
 	result.expect("agent timed out").expect("launch agent")
+}
+
+async fn serve(harness: &mut LiveHarness, binary: &str) -> (String, tokio::task::JoinHandle<()>) {
+	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let base = format!("http://{}", listener.local_addr().unwrap());
+	let app = harness.server.app();
+	let gateway = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+	let prefix = if binary == "claude" { "anthropic" } else { "openai/v1" };
+	(format!("{base}/api/{prefix}"), gateway)
 }
 
 fn client(binary: &str, model: &str, repo: &Repo, base: &str) -> Command {
@@ -145,7 +152,7 @@ fn client(binary: &str, model: &str, repo: &Repo, base: &str) -> Command {
 			let config = json!({"mcpServers":{"fixture":{"command":"python3","args":["-I",mcp]}}});
 			cmd.env("ENABLE_TOOL_SEARCH", "true").args(["--mcp-config", &config.to_string()]);
 		}
-		cmd.env("ANTHROPIC_BASE_URL", format!("{base}/api/anthropic"))
+		cmd.env("ANTHROPIC_BASE_URL", base)
 			.env("ANTHROPIC_API_KEY", "fake")
 			.env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
 			.args([
@@ -178,7 +185,7 @@ fn client(binary: &str, model: &str, repo: &Repo, base: &str) -> Command {
 			"-c",
 			"model_providers.local_test.name='Local test'",
 			"-c",
-			&format!("model_providers.local_test.base_url='{base}/api/openai/v1'"),
+			&format!("model_providers.local_test.base_url='{base}'"),
 			"-c",
 			"model_providers.local_test.wire_api='responses'",
 		]);
