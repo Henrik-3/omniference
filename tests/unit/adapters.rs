@@ -1426,6 +1426,16 @@ mod gemini_interactions {
 	}
 
 	#[tokio::test]
+	async fn gemini_rejects_disabling_parallel_calls_before_transport() {
+		let mut upstream = FakeUpstream::sequence(Vec::new()).await;
+		let mut chat = request(upstream.base_url(), false);
+		chat.sampling.parallel_tool_calls = Some(false);
+		let result = GeminiAdapter.execute_chat(chat, CancellationToken::new()).await;
+		assert!(matches!(result, Err(AdapterError::Invalid(message)) if message.contains("parallel_tool_calls")));
+		assert!(upstream.requests().is_empty());
+	}
+
+	#[tokio::test]
 	async fn removed_v1_sampling_fields_fail_before_transport() {
 		let mut upstream = FakeUpstream::sequence(Vec::new()).await;
 		let base_url = upstream.base_url();

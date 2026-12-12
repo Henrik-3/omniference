@@ -316,45 +316,7 @@ fn adapter_for(kind: ProviderKind) -> Arc<dyn ChatAdapter> {
 	}
 }
 
-pub(super) fn model_list(kind: ProviderKind, native: &str, page_token: Option<&str>) -> Value {
-	match kind {
-		ProviderKind::Anthropic => match page_token {
-			None => json!({
-				"data": [{"type": "model", "id": "other-model", "display_name": "Other", "created_at": "2025-01-01T00:00:00Z"}],
-				"has_more": true,
-				"first_id": "other-model",
-				"last_id": "other-model"
-			}),
-			Some(_) => json!({
-				"data": [{"type": "model", "id": native, "display_name": native, "created_at": "2025-01-01T00:00:00Z"}],
-				"has_more": false,
-				"first_id": native,
-				"last_id": native
-			}),
-		},
-		ProviderKind::OpenRouter => json!({
-			"data": [{
-				"id": native,
-				"name": native,
-				"context_length": 128000,
-				"pricing": {"prompt": "0", "completion": "0"},
-				"architecture": {"modality": "text->text", "input_modalities": ["text"], "output_modalities": ["text"]},
-				"supported_parameters": []
-			}]
-		}),
-		ProviderKind::Google => match page_token {
-			None => json!({
-				"models": [{"name": "models/other-model", "displayName": "Other", "supportedGenerationMethods": ["generateContent"]}],
-				"nextPageToken": "page-2"
-			}),
-			Some(_) => json!({
-				"models": [{"name": format!("models/{native}"), "displayName": native, "supportedGenerationMethods": ["generateContent"]}]
-			}),
-		},
-		ProviderKind::Custom(name) if name == "system_one" => json!({"models": [{"name": native, "description": native, "release_date": "2026-10-14"}]}),
-		_ => json!({"object": "list", "data": [{"id": native, "object": "model", "created": 1, "owned_by": "case"}]}),
-	}
-}
+pub(super) use crate::common::live::model_list;
 
 fn is_discovery(request: &CapturedRequest) -> bool {
 	request.method == axum::http::Method::GET
