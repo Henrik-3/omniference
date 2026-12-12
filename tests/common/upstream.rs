@@ -248,12 +248,17 @@ fn stream_body(steps: Vec<Step>) -> Body {
 	})
 }
 
+type ProxyFilter = Arc<dyn Fn(&mut CapturedRequest) -> bool + Send + Sync>;
 type Responder = Arc<dyn Fn(&CapturedRequest) -> Reply + Send + Sync>;
 
 #[derive(Clone)]
 enum Mode {
 	Scripted(Responder),
-	Proxy { client: reqwest::Client, target: Arc<str> },
+	Proxy {
+		client: reqwest::Client,
+		target: Arc<str>,
+		filter: ProxyFilter,
+	},
 }
 
 #[derive(Clone)]
@@ -283,6 +288,11 @@ impl FakeUpstream {
 	/// path prefix), relay the response chunk by chunk without buffering, and capture both sides.
 	/// Read them back with [`FakeUpstream::exchanges`].
 	pub async fn proxy(target_base_url: &str) -> Self {
+		Self::proxy_with(target_base_url, |_| true).await
+	}
+
+	/// Apply the caller's request budget and authentication before forwarding.
+	pub async fn proxy_with(target_base_url: &str, filter: impl Fn(&mut CapturedRequest) -> bool + Send + Sync + 'static) -> Self {
 		let client = reqwest::Client::builder()
 			.redirect(reqwest::redirect::Policy::none())
 			.connect_timeout(Duration::from_secs(15))
@@ -290,6 +300,7 @@ impl FakeUpstream {
 			.expect("build proxy client");
 		Self::launch(Mode::Proxy {
 			client,
+			filter: Arc::new(filter),
 			target: target_base_url.trim_end_matches('/').into(),
 		})
 		.await
@@ -412,7 +423,12 @@ async fn handle(State(state): State<ServerState>, request: Request) -> Response<
 			let _ = state.captured.send(captured);
 			reply.into_response()
 		}
-		Mode::Proxy { client, target } => {
+		Mode::Proxy { client, target, filter } => {
+			let mut captured = captured;
+			if !filter(&mut captured) {
+				return Reply::new(StatusCode::FORBIDDEN, "text/plain", "outside benchmark scope or request budget").into_response();
+			}
+			mark_sensitive(&mut captured.headers);
 			let _ = state.captured.send(captured.clone());
 			forward(client, &target, captured, state.responses.clone()).await
 		}
