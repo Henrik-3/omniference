@@ -89,6 +89,8 @@ pub mod reported_cost;
 pub mod router;
 pub mod stream;
 pub mod types;
+#[cfg(feature = "google-auth")]
+pub mod vertex;
 
 // Service layer
 pub mod service;

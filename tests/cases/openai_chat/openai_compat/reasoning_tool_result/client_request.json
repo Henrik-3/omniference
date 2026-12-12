@@ -1,0 +1,47 @@
+{
+	"model": "zai-org/glm-5.2-maas",
+	"messages": [
+		{
+			"role": "user",
+			"content": "Use lookup to retrieve the code."
+		},
+		{
+			"role": "assistant",
+			"content": null,
+			"reasoning_content": "I need the code.",
+			"tool_calls": [
+				{
+					"id": "lookup_1",
+					"type": "function",
+					"function": {
+						"name": "lookup",
+						"arguments": "{}"
+					}
+				}
+			]
+		},
+		{
+			"role": "tool",
+			"tool_call_id": "lookup_1",
+			"content": "42"
+		}
+	],
+	"tools": [
+		{
+			"type": "function",
+			"function": {
+				"name": "lookup",
+				"description": "Get the code.",
+				"parameters": {
+					"type": "object",
+					"properties": {}
+				}
+			}
+		}
+	],
+	"stream": true,
+	"max_tokens": 1024,
+	"stream_options": {
+		"include_usage": true
+	}
+}

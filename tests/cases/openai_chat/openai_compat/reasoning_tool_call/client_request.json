@@ -1,0 +1,24 @@
+{
+	"model": "zai-org/glm-5.2-maas",
+	"messages": [
+		{
+			"role": "user",
+			"content": "Use lookup to retrieve the code."
+		}
+	],
+	"tools": [
+		{
+			"type": "function",
+			"function": {
+				"name": "lookup",
+				"description": "Get the code.",
+				"parameters": {
+					"type": "object",
+					"properties": {}
+				}
+			}
+		}
+	],
+	"stream": false,
+	"max_tokens": 1024
+}

@@ -1,0 +1,7 @@
+data: {"id":"glm-final","created":2,"model":"zai-org/glm-5.2-maas","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","content":"42"},"finish_reason":null}]}
+
+data: {"id":"glm-final","created":2,"model":"zai-org/glm-5.2-maas","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: {"id":"glm-final","created":2,"model":"zai-org/glm-5.2-maas","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":54,"completion_tokens":1,"total_tokens":55}}
+
+data: [DONE]
