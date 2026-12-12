@@ -54,7 +54,11 @@ Use the shared credentials below with an explicit list of models available in th
 
 Enable the optional `google-auth` Cargo feature. Set up [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials) for the process. The [Google SDK](https://docs.rs/google-cloud-auth/latest/google_cloud_auth/credentials/struct.Builder.html) can use an attached service account, local ADC from `gcloud auth application-default login` or a supported credential file via `GOOGLE_APPLICATION_CREDENTIALS`.
 
-Create one handle per identity inside the Tokio runtime and clone it across trusted endpoints. This shares token caching and refresh across Gemini, Anthropic Messages, OpenAI Chat and Responses, including discovery, streaming and non-streaming calls. Project, location and path routing stay in the endpoint configuration. For example, given an existing `ProviderConfig` named `provider` and an available Vertex model ID named `model`, configure Gemini as follows.
+Create one handle per identity inside the Tokio runtime and clone it across trusted endpoints. Gemini Interactions and OpenAI-compatible Chat Completions can share token caching and refresh for discovery, streaming and non-streaming calls. Project, location and path routing stay in the endpoint configuration.
+
+The [offline tests](../tests/integration/google_auth.rs) check bearer headers and error redaction against local servers. Claude on Vertex requires separate integration work tracked in [HEN-126](https://linear.app/henrik3/issue/HEN-126). This feature does not implement Vertex-specific Claude routing or request translation.
+
+For example, given an existing `ProviderConfig` named `provider` and an available Vertex model ID named `model`, configure Gemini as follows.
 
 ```rust
 use omniference::{ConfiguredModel, ProviderKind, google_auth::GoogleAuth};
@@ -77,7 +81,7 @@ endpoint.options.models = Some(vec![ConfiguredModel {
 server.add_provider(provider).await?;
 ```
 
-The handle is runtime-only. Attach it again after deserialization. Remove static authorization and API-key headers from the endpoint and any vendor profile. Mixed credentials fail before sending. A token refresh failure leaves the request unsent. The SDK retries transient failures in the background. If credentials are revoked or misconfigured, repair the ADC setup and register a fresh handle. Existing API-key configurations require no change.
+The handle is runtime-only. Attach it again after deserialization. Remove static authorization and API-key headers from the endpoint and any vendor profile. Mixed credentials and request construction failures stop the call before sending and return a generic HTTP 500. Token refresh failures return HTTP 502 and leave the request unsent. The SDK retries transient failures in the background. If credentials are revoked or misconfigured, repair the ADC setup and register a fresh handle. Existing API-key configurations require no change.
 
 The optional live check sends one **billable** streaming request to the global Vertex endpoint. Configure ADC, set `GOOGLE_CLOUD_PROJECT` and `LIVE_VERTEX_MODEL` to an accessible project and model, and leave `SKIP_LIVE_TESTS` unset.
 

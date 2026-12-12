@@ -92,7 +92,7 @@ async fn shared_credentials_refresh_once_for_concurrent_discovery_and_streams() 
 }
 
 #[tokio::test]
-async fn one_source_authenticates_all_cloud_protocols() {
+async fn adapters_attach_shared_bearer_headers_and_redact_errors_on_loopback() {
 	let mut tokens = FakeUpstream::always(token("shared-access")).await;
 	let auth = credentials(&tokens);
 	let adapters: [&dyn ChatAdapter; 4] = [&GeminiAdapter, &AnthropicAdapter, &OpenAIAdapter, &OpenAIResponsesAdapter];
@@ -135,15 +135,54 @@ async fn failed_refresh_is_sanitized_and_static_keys_are_exclusive() {
 	let mut upstream = FakeUpstream::always(Reply::json(json!({"data":[]}))).await;
 	let mut config = provider(upstream.base_url(), ProviderKind::OpenAICompat, credentials(&tokens));
 	let error = OpenAIAdapter.discover_models("cloud", &config.endpoint).await.unwrap_err();
-	assert!(error.to_string().contains("refresh failed"));
+	assert!(matches!(&error, omniference::AdapterError::Http(message) if message.contains("refresh failed")));
 	assert!(!format!("{error:?}").contains("fixture-"));
 	config.endpoint.api_key = Some("static".into());
 	let error = OpenAIAdapter.discover_models("cloud", &config.endpoint).await.unwrap_err();
-	assert!(error.to_string().contains("static API keys"));
+	assert!(matches!(&error, omniference::AdapterError::Internal(message) if message.contains("static API keys")));
 	assert!(upstream.requests().is_empty());
 	config.endpoint.options.google_auth = None;
 	OpenAIAdapter.discover_models("cloud", &config.endpoint).await.unwrap();
 	assert_eq!(upstream.requests()[0].header("authorization"), Some("Bearer static"));
+}
+
+#[tokio::test]
+async fn google_configuration_errors_are_private_server_errors() {
+	use axum::{
+		body::{Body, to_bytes},
+		http::Request,
+	};
+	use omniference::{ConfiguredModel, OmniferenceServer};
+	use tower::ServiceExt;
+
+	let tokens = FakeUpstream::always(token("access")).await;
+	let mut upstream = FakeUpstream::always(Reply::json(json!({}))).await;
+	let auth = credentials(&tokens);
+	for mixed in [true, false] {
+		let mut config = provider(upstream.base_url(), ProviderKind::OpenAICompat, auth.clone());
+		config.endpoint.options.models = Some(vec![ConfiguredModel {
+			id: "model".into(),
+			..Default::default()
+		}]);
+		if mixed {
+			config.endpoint.api_key = Some("fixture-key".into());
+		} else {
+			config.endpoint.extra_headers.insert("invalid header".into(), "fixture-value".into());
+		}
+		let mut server = OmniferenceServer::new();
+		server.add_provider(config).await.unwrap();
+		let request = Request::post("/api/openai-compatible/v1/chat/completions")
+			.header("content-type", "application/json")
+			.body(Body::from(json!({"model":"cloud/model","messages":[{"role":"user","content":"Hello"}]}).to_string()))
+			.unwrap();
+		let response = server.app().oneshot(request).await.unwrap();
+		assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+		let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+		let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+		assert_eq!(body["error"]["code"], "internal_error");
+		assert_eq!(body["error"]["message"], "The inference service encountered an internal error");
+	}
+	assert!(upstream.requests().is_empty());
 }
 
 #[tokio::test]
@@ -159,7 +198,7 @@ async fn transient_token_failure_recovers() {
 	OpenAIAdapter.discover_models("cloud", &config.endpoint).await.unwrap();
 	elapse(301).await;
 	let error = OpenAIAdapter.discover_models("cloud", &config.endpoint).await.unwrap_err();
-	assert!(error.to_string().contains("refresh failed"));
+	assert!(matches!(&error, omniference::AdapterError::Http(message) if message.contains("refresh failed")));
 	assert_eq!(upstream.requests().len(), 1);
 	elapse(15).await;
 	// The SDK refreshes in the background. Wait for it to publish the next token.

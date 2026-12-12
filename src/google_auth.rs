@@ -20,12 +20,12 @@ impl GoogleAuth {
 	/// Load Application Default Credentials in the active Tokio runtime, with the
 	/// Cloud Platform scope. Supports service accounts and local user ADC.
 	pub fn application_default() -> Result<Self, AdapterError> {
-		tokio::runtime::Handle::try_current().map_err(|_| AdapterError::invalid("initialize Google credentials inside a Tokio runtime"))?;
+		tokio::runtime::Handle::try_current().map_err(|_| AdapterError::internal("initialize Google credentials inside a Tokio runtime"))?;
 		Builder::default()
 			.with_scopes(["https://www.googleapis.com/auth/cloud-platform"])
 			.build_access_token_credentials()
 			.map(Self)
-			.map_err(|_| AdapterError::invalid("cannot load Google Application Default Credentials; check GOOGLE_APPLICATION_CREDENTIALS or configure local ADC"))
+			.map_err(|_| AdapterError::internal("cannot load Google Application Default Credentials; check GOOGLE_APPLICATION_CREDENTIALS or configure local ADC"))
 	}
 
 	/// Use a Google credential source supplied by the embedding application.
@@ -35,12 +35,12 @@ impl GoogleAuth {
 
 	pub(crate) async fn authorize(&self, builder: RequestBuilder) -> Result<(RequestBuilder, Bearer), AdapterError> {
 		let (client, request) = builder.build_split();
-		let mut request = request.map_err(|_| AdapterError::invalid("unable to build Google Cloud request"))?;
+		let mut request = request.map_err(|_| AdapterError::internal("unable to build Google Cloud request"))?;
 		if ["authorization", "x-goog-api-key", "x-api-key", "api-key"]
 			.iter()
 			.any(|name| request.headers().contains_key(*name))
 		{
-			return Err(AdapterError::invalid(
+			return Err(AdapterError::internal(
 				"Google authentication requires removing static API keys and authorization headers",
 			));
 		}
