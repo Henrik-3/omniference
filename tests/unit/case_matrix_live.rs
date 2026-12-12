@@ -96,9 +96,7 @@ fn skip_reason(case: &Case) -> Option<&'static str> {
 	if case.known_bug() {
 		return Some("known bug");
 	}
-	if case.id() == "anthropic_messages/openai_compat/litellm_47179"
-		|| (case.unsupported_reason().is_some() && SCRIPTED_FAILURE_PREFIXES.iter().any(|prefix| scenario.starts_with(prefix)))
-	{
+	if case.scripted_failure() || (case.unsupported_reason().is_some() && SCRIPTED_FAILURE_PREFIXES.iter().any(|prefix| scenario.starts_with(prefix))) {
 		return Some("scripted upstream failure cannot be reproduced live");
 	}
 	None
@@ -1437,6 +1435,7 @@ mod offline {
 		] {
 			assert!(skip_reason(&case("openai_chat", "anthropic", scenario)).is_none(), "{scenario} should run live");
 		}
+		assert!(skip_reason(&case("anthropic_messages", "openai_compat", "litellm_47179")).is_some());
 		assert!(skip_reason(&case("openai_chat", "openai_compat", "stream_error_midway")).is_some());
 		assert!(skip_reason(&case("openai_chat", "anthropic", "error_tool_input")).is_some());
 		assert_eq!(check_for("reasoning_nonstreaming"), Check::Reasoning);
