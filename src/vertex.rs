@@ -16,7 +16,7 @@ pub fn managed_chat(project: &str, location: &str, models: Vec<ConfiguredModel>,
 	Ok(chat_endpoint(base_url, path, models, auth))
 }
 
-fn valid_segment(value: &str) -> bool {
+pub(crate) fn valid_segment(value: &str) -> bool {
 	!value.is_empty() && !value.starts_with('-') && !value.ends_with('-') && value.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 

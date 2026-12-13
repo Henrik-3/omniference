@@ -42,6 +42,8 @@ Enable `google-auth` and create one [GoogleAuth handle](#google-cloud-authentica
 
 Supply the project, location and exact publisher model IDs enabled in Model Garden. [Google-managed Claude](https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/google-managed) has no Anthropic Models API. An explicit list skips discovery on startup and refresh.
 
+Both Claude helpers accept domain-scoped project IDs such as `example.com:proj`. Use a lowercase location. The Vertex helper checks each upstream ID when building the provider. Supply one path segment such as `claude-sonnet-4-6@default`, without a publisher prefix. Aliases stay local to Omniference.
+
 ```rust
 use omniference::{ConfiguredModel, google_auth::{GoogleAuth, claude}};
 
@@ -62,6 +64,18 @@ Calling `vertex/sonnet` selects the exact model ID in the [prediction URL](https
 | `global` | `aiplatform.googleapis.com` |
 | `eu` or `us` | `aiplatform.eu.rep.googleapis.com` or `aiplatform.us.rep.googleapis.com` |
 | A single region such as `us-east5` | `us-east5-aiplatform.googleapis.com` |
+
+### Converted Chat and Responses requests
+
+The adapter enables [automatic prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) by default with a top-level `cache_control`. [Google rejects caching requests for projects where caching has been disabled](https://docs.cloud.google.com/gemini/platform/models/partner-models/claude/prompt-caching). For those projects, set `drop = ["cache_control"]` under `[request.messages]` in the provider profile. This removes only the top-level field. Clients sending raw Messages must also omit block-level breakpoints.
+
+A deferred tool alone needs no extra header. A Responses `additional_tools` turn can introduce a tool by reference in a mid-conversation system message. For that change the adapter sends `anthropic-beta: mid-conversation-tool-changes-2026-07-01`. Use a [model that supports tool changes on Google-managed Claude](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages). The beta does not cover inline tool definitions.
+
+To check acceptance on Vertex, configure ADC, `GOOGLE_CLOUD_PROJECT`, `LIVE_VERTEX_LOCATION` and `LIVE_GOOGLE_CLAUDE_MODEL`. Leave `SKIP_LIVE_TESTS` unset. Each run sends **one billable request**. Choose `chat` for the default cache field, `deferred` for a Responses tool reference without the beta, or `additional_tools` for the beta. A successful response verifies acceptance of that request. Use the separate cache test below to measure reuse.
+
+```sh
+LIVE_VERTEX_CLAUDE_PROBE=chat cargo test --features google-auth --test omniference_tests live_vertex_claude_converted -- --ignored --nocapture
+```
 
 ### Anthropic-managed workspace
 

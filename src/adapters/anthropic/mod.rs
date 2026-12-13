@@ -83,7 +83,7 @@ impl ChatAdapter for AnthropicAdapter {
 		let prediction = if let Some(vendor) = &vendor {
 			vendor.messages_dialect().route(&mut payload, &ir)?;
 			vendor.rules_for(Protocol::Messages).apply(&mut payload, vendor.vendor_name())?;
-			vendor.messages_dialect().prediction_url(&mut payload, &ir)?
+			vendor.messages_dialect().prepare_prediction(&mut payload, &ir)?
 		} else {
 			None
 		};

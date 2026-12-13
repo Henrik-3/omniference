@@ -6,7 +6,7 @@
 //! real vendor needs it, one named difference per hook.
 
 mod cortecs;
-mod google_vertex;
+pub(crate) mod google_vertex;
 mod mistral;
 mod openrouter;
 
@@ -70,7 +70,7 @@ pub trait ResponsesDialect: Send + Sync {
 pub trait MessagesDialect: Send + Sync {
 	/// Move the model and version to a prediction API's wire format after request rules.
 	/// A prediction URL replaces the Messages URL and its version header.
-	fn prediction_url(&self, _body: &mut Value, _ir: &ChatRequestIR) -> Result<Option<String>, AdapterError> {
+	fn prepare_prediction(&self, _body: &mut Value, _ir: &ChatRequestIR) -> Result<Option<String>, AdapterError> {
 		Ok(None)
 	}
 

@@ -10,7 +10,7 @@ use axum::{
 	http::{Request, StatusCode},
 };
 use omniference::{
-	ConfiguredModel, OmniferenceServer, ProviderKind,
+	AdapterError, ConfiguredModel, OmniferenceServer, ProviderConfig, ProviderKind,
 	google_auth::{
 		GoogleAuth,
 		claude::{anthropic_managed, vertex},
@@ -44,23 +44,48 @@ async fn google_hosts_follow_the_selected_location() {
 		let config = vertex("live", "project-1", location, vec![model(SONNET)], auth.clone()).unwrap();
 		assert_eq!(config.endpoint.base_url, format!("https://{host}/v1/projects/project-1/locations/{location}"));
 	}
-	assert!(vertex("live", "project/1", "global", vec![model(SONNET)], auth.clone()).is_err());
-	assert!(vertex("live", "project-1", "bad.region", vec![model(SONNET)], auth.clone()).is_err());
-	assert!(anthropic_managed("live", "project-1", "wrkspc_bad/id", auth).is_err());
+	for (project, location) in [
+		("project/1", "global"),
+		("example..com:proj", "global"),
+		("example.com:a:b", "global"),
+		("project-1", "bad.region"),
+		("project-1", "Global"),
+		("project-1", "-us"),
+	] {
+		assert!(matches!(
+			vertex("live", project, location, vec![model(SONNET)], auth.clone()),
+			Err(AdapterError::Invalid(_))
+		));
+	}
+	let legacy = vertex("live", "example.com:proj", "global", vec![model(SONNET)], auth.clone()).unwrap();
+	assert_eq!(
+		legacy.endpoint.base_url,
+		"https://aiplatform.googleapis.com/v1/projects/example.com:proj/locations/global"
+	);
+	let workspace = anthropic_managed("live", "example.com:proj", "wrkspc_Ab123", auth.clone()).unwrap();
+	assert!(workspace.endpoint.base_url.contains("/projects/example.com:proj/"));
+	assert!(matches!(anthropic_managed("live", "project-1", "wrkspc_bad/id", auth), Err(AdapterError::Invalid(_))));
 }
 
 #[tokio::test]
 async fn vertex_requires_one_model_path_segment() {
 	let mut tokens = FakeUpstream::always(token("access")).await;
-	let mut upstream = FakeUpstream::always(Reply::json(json!({}))).await;
-	let mut invalid = model("publisher/model");
-	invalid.alias = Some("invalid".into());
-	let mut config = vertex("live", "project-1", "global", vec![invalid], credentials(&tokens)).unwrap();
-	config.endpoint.base_url = upstream.base_url();
-	let mut server = OmniferenceServer::new();
-	server.add_provider(config).await.unwrap();
-	send(&server.app(), &rounds("invalid")[0], StatusCode::INTERNAL_SERVER_ERROR).await;
-	assert!(tokens.requests().is_empty() && upstream.requests().is_empty());
+	let auth = credentials(&tokens);
+	for id in ["", ".", "..", "publisher/model", "model?x", "model#fragment", "model%2Fname", "a:b"] {
+		let mut invalid = model(id);
+		invalid.alias = Some("valid".into());
+		assert!(
+			matches!(
+				vertex("live", "project-1", "global", vec![model(SONNET), invalid], auth.clone()),
+				Err(AdapterError::Invalid(_))
+			),
+			"{id}"
+		);
+	}
+	let mut valid = model(HAIKU);
+	valid.alias = Some("local/quick".into());
+	assert!(vertex("live", "project-1", "global", vec![valid], auth).is_ok());
+	assert!(tokens.requests().is_empty());
 }
 
 #[tokio::test]
@@ -186,7 +211,7 @@ async fn vertex_cache_probe_exercises_five_independent_prefixes() {
 	}
 }
 
-async fn probe(mut config: omniference::ProviderConfig, model_id: &str) {
+async fn probe(mut config: ProviderConfig, model_id: &str) {
 	let proxy = FakeUpstream::proxy(&config.endpoint.base_url).await;
 	config.endpoint.base_url = proxy.base_url();
 	config.endpoint.timeout = Some(180_000);
@@ -225,4 +250,80 @@ async fn live_google_claude_cache() {
 	};
 	probe(config, &id).await;
 	eprintln!("Verified cache reuse for {id} via {route}");
+}
+
+async fn converted_request(mut config: ProviderConfig, id: &str, case: &str) {
+	let (path, fixture) = match case {
+		"chat" => (
+			"/api/openai-compatible/v1/chat/completions",
+			include_str!("../../cases/openai_chat/anthropic/google-vertex_plain_text/client_request.json"),
+		),
+		"deferred" => (
+			"/api/openai/v1/responses",
+			include_str!("../../cases/openai_responses/anthropic/tool_reference_output/client_request.json"),
+		),
+		"additional_tools" => (
+			"/api/openai/v1/responses",
+			include_str!("../../cases/openai_responses/anthropic/additional_tools/client_request.json"),
+		),
+		_ => panic!("choose chat, deferred or additional_tools"),
+	};
+	let mut body: Value = serde_json::from_str(fixture).unwrap();
+	body["model"] = json!(format!("live/{id}"));
+	let mut proxy = FakeUpstream::proxy(&config.endpoint.base_url).await;
+	config.endpoint.base_url = proxy.base_url();
+	config.endpoint.timeout = Some(180_000);
+	let mut server = OmniferenceServer::new();
+	server.add_provider(config).await.unwrap();
+	let request = Request::post(path)
+		.header("content-type", "application/json")
+		.body(Body::from(body.to_string()))
+		.unwrap();
+	let response = server.app().oneshot(request).await.unwrap();
+	assert_eq!(response.status(), StatusCode::OK, "{case}");
+	let calls = proxy.requests();
+	assert_eq!(calls.len(), 1);
+	let call = &calls[0];
+	assert_eq!(call.path, format!("/publishers/anthropic/models/{id}:rawPredict"));
+	assert_eq!(call.json["cache_control"], json!({"type":"ephemeral"}));
+	let addition = case == "additional_tools";
+	assert_eq!(call.header("anthropic-beta"), addition.then_some("mid-conversation-tool-changes-2026-07-01"));
+	if case != "chat" {
+		assert_eq!(call.json["tools"][1]["defer_loading"], true);
+	}
+	if addition {
+		let block = &call.json["messages"][3]["content"][0];
+		assert_eq!(block["type"], "tool_addition");
+		assert_eq!(block["tool"]["type"], "tool_reference");
+	}
+}
+
+#[tokio::test]
+async fn vertex_converted_requests_cache_and_only_tool_additions_need_beta() {
+	let tokens = FakeUpstream::always(token("access")).await;
+	let upstream = FakeUpstream::always(Reply::json(serde_json::from_str(RESPONSE).unwrap())).await;
+	let id = "claude-haiku-5-5@default";
+	let mut config = vertex("live", "project-1", "global", vec![model(id)], credentials(&tokens)).unwrap();
+	config.endpoint.base_url = upstream.base_url();
+	for case in ["chat", "deferred", "additional_tools"] {
+		converted_request(config.clone(), id, case).await;
+	}
+}
+
+#[tokio::test]
+#[ignore = "one paid Claude request with LIVE_VERTEX_CLAUDE_PROBE and ADC"]
+async fn live_vertex_claude_converted() {
+	let env = live::process_env();
+	if common::should_skip_live_tests() {
+		return;
+	}
+	let Some(case) = env("LIVE_VERTEX_CLAUDE_PROBE") else {
+		return;
+	};
+	common::initialize_test_env();
+	let project = env("GOOGLE_CLOUD_PROJECT").expect("set GOOGLE_CLOUD_PROJECT");
+	let location = env("LIVE_VERTEX_LOCATION").expect("set LIVE_VERTEX_LOCATION");
+	let id = env("LIVE_GOOGLE_CLAUDE_MODEL").expect("set LIVE_GOOGLE_CLAUDE_MODEL");
+	let config = vertex("live", &project, &location, vec![model(&id)], GoogleAuth::application_default().unwrap()).unwrap();
+	converted_request(config, &id, &case).await;
 }

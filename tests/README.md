@@ -184,6 +184,8 @@ Paid tests are ignored by default and require explicit opt-in. Set `SKIP_LIVE_TE
 - `LIVE_GOOGLE_AUTH=1` enables one [Gemini streaming request](../docs/cloud-providers.md#google-cloud-authentication).
 - `LIVE_VERTEX_MANAGED=1` enables one [managed Vertex Chat request](../docs/cloud-providers.md#managed-open-models-on-vertex-ai). Add `LIVE_VERTEX_REPLAY=1` to send the saved reasoning and tool-result turn instead of a plain prompt.
 - `LIVE_VERTEX_DEDICATED=1` enables one [dedicated Vertex Chat request](../docs/cloud-providers.md#dedicated-vertex-ai-deployments). Leave `LIVE_VERTEX_CHAT_PATH` unset to check the default v1beta1 path.
+- `LIVE_VERTEX_CLAUDE_PROBE=chat`, `deferred` or `additional_tools` sends one [converted Claude request on Vertex](../docs/cloud-providers.md#converted-chat-and-responses-requests) per run.
+- `LIVE_GOOGLE_CLAUDE=1` enables [20 Claude cache requests](../docs/cloud-providers.md#cache-verification) on the selected Vertex or workspace route.
 
 These Google checks require `--features google-auth`, ADC and the linked target settings. The case matrix and reasoning checks use `CASE_LIVE=1` or `LIVE_REASONING=1` with targets listed in `tests/live_targets.toml`. They use `FakeUpstream::proxy` to observe requests and replies. Targets without a key are skipped and reported as skipped, and nothing runs when `SKIP_LIVE_TESTS=true`. A target whose base URL is not an `http(s)` URL is likewise skipped (`LIVE_BASE_<ID> is not an http(s) URL`; the value is never shown).
 Credentials are read from environment variables only (a local `.env` is loaded by `common::initialize_test_env`);

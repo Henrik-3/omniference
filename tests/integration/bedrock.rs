@@ -97,6 +97,6 @@ async fn live_bedrock_cache() {
 	let model = target().model(&env);
 	assert!(harness.exposes(&model).await, "model absent from Mantle discovery");
 	let app = harness.server.app();
-	verify_cache(&app, &model).await;
 	send(&app, &mixed_result(&model), StatusCode::BAD_REQUEST).await;
+	verify_cache(&app, &model).await;
 }

@@ -215,7 +215,7 @@ Hooks that exist today:
 | ---- | ----- | ------ | ------- |
 | `patch_request` | all three | after the base adapter built the request | no change |
 | `route` | `MessagesDialect` | on the JSON body after `extra_body`, raw-forwarded bodies included | no change |
-| `prediction_url` | `MessagesDialect` | after request rules, before ordered serialization | normal Messages path and version header |
+| `prepare_prediction` | `MessagesDialect` | after request rules, before ordered serialization | normal Messages path and version header |
 | `delta_reasoning` | `ChatDialect` | for each streamed delta | `reasoning_content`, else `reasoning` |
 | `message_reasoning` | `ChatDialect` | for a non-streamed message | `reasoning_content`, else `reasoning` |
 | `replays_reasoning` | `ResponsesDialect` | for each reasoning block of an earlier turn | only `openai-responses-v1` blocks |
