@@ -1,0 +1,30 @@
+---
+source: tests/unit/case_matrix.rs
+description: anthropic_messages/anthropic/google-vertex_plain_text
+input_file: tests/cases/anthropic_messages/anthropic/google-vertex_plain_text/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "anthropic_version": "vertex-2023-10-16",
+        "max_tokens": 64,
+        "messages": [
+          {
+            "content": "Reply with OK.",
+            "role": "user"
+          }
+        ],
+        "stream": true,
+        "system": "Keep it short."
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/publishers/anthropic/models/claude-sonnet-4-6@default:streamRawPredict"
+    }
+  ]
+}

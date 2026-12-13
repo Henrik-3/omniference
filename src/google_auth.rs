@@ -1,4 +1,6 @@
 //! Runtime-only Google Cloud credentials shared across provider protocols.
+pub mod claude;
+
 use crate::adapters::AdapterError;
 use google_cloud_auth::credentials::{AccessTokenCredentials, Builder};
 use reqwest::{

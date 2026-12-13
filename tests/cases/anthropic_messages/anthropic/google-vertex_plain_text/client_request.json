@@ -1,0 +1,12 @@
+{
+	"model": "claude-sonnet-4-6@default",
+	"max_tokens": 64,
+	"messages": [
+		{
+			"role": "user",
+			"content": "Reply with OK."
+		}
+	],
+	"stream": true,
+	"system": "Keep it short."
+}

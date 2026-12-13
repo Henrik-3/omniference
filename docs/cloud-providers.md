@@ -34,6 +34,74 @@ LIVE_BEDROCK=1 cargo test --test omniference_tests live_bedrock_cache -- --ignor
 
 Five runs use independent system prefixes of at least 4,096 tokens. R0 caches the system prompt without tools. R1 introduces the always-loaded search tool, adds the first deferred tool and references it in a tool result. The search tool changes the prefix ahead of the system breakpoint, so R0 and R1 should both be cold writes. R2 and R3 add only deferred tools and references. [Anthropic's caching guide](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-use-with-prompt-caching) places those definitions outside the cached prefix. Each round should therefore read at least the R1 write count. The test logs both counters and collects missing or invalid counts as failures across runs. One additional request mixes a reference and text in the same result and must return 400.
 
+## Claude on Google Cloud
+
+Enable `google-auth` and create one [GoogleAuth handle](#google-cloud-authentication) per identity. Both routes use the Anthropic adapter and accept requests at `/api/anthropic/v1/messages`. Choose the provider according to where inference should run.
+
+### Google-managed Vertex
+
+Supply the project, location and exact publisher model IDs enabled in Model Garden. [Google-managed Claude](https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/google-managed) has no Anthropic Models API. An explicit list skips discovery on startup and refresh.
+
+Both Claude helpers accept domain-scoped project IDs such as `example.com:proj`. Use a lowercase location. The Vertex helper checks each upstream ID when building the provider. Supply one path segment such as `claude-sonnet-4-6@default`, without a publisher prefix. Aliases stay local to Omniference.
+
+```rust
+use omniference::{ConfiguredModel, google_auth::{GoogleAuth, claude}};
+
+let auth = GoogleAuth::application_default()?;
+let project = std::env::var("GOOGLE_CLOUD_PROJECT")?;
+let model = ConfiguredModel {
+    id: "claude-sonnet-4-6@default".into(),
+    alias: Some("sonnet".into()),
+    ..Default::default()
+};
+server.add_provider(claude::vertex("vertex", &project, "eu", vec![model], auth.clone())?).await?;
+```
+
+Calling `vertex/sonnet` selects the exact model ID in the [prediction URL](https://docs.cloud.google.com/gemini/platform/models/partner-models/claude/use-claude). The method is `:rawPredict` for JSON and `:streamRawPredict` for SSE. The adapter sends `anthropic_version: "vertex-2023-10-16"` in the body and forwards beta headers. Check beta and model availability for the location.
+
+| Location | Host |
+| --- | --- |
+| `global` | `aiplatform.googleapis.com` |
+| `eu` or `us` | `aiplatform.eu.rep.googleapis.com` or `aiplatform.us.rep.googleapis.com` |
+| A single region such as `us-east5` | `us-east5-aiplatform.googleapis.com` |
+
+### Converted Chat and Responses requests
+
+The adapter enables [automatic prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) by default with a top-level `cache_control`. [Google rejects caching requests for projects where caching has been disabled](https://docs.cloud.google.com/gemini/platform/models/partner-models/claude/prompt-caching). For those projects, set `drop = ["cache_control"]` under `[request.messages]` in the provider profile. This removes only the top-level field. Clients sending raw Messages must also omit block-level breakpoints.
+
+A deferred tool alone needs no extra header. A Responses `additional_tools` turn can introduce a tool by reference in a mid-conversation system message. For that change the adapter sends `anthropic-beta: mid-conversation-tool-changes-2026-07-01`. Use a [model that supports tool changes on Google-managed Claude](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages). The beta does not cover inline tool definitions.
+
+To check acceptance on Vertex, configure ADC, `GOOGLE_CLOUD_PROJECT`, `LIVE_VERTEX_LOCATION` and `LIVE_GOOGLE_CLAUDE_MODEL`. Leave `SKIP_LIVE_TESTS` unset. Each run sends **one billable request**. Choose `chat` for the default cache field, `deferred` for a Responses tool reference without the beta, or `additional_tools` for the beta. A successful response verifies acceptance of that request. Use the separate cache test below to measure reuse.
+
+```sh
+LIVE_VERTEX_CLAUDE_PROBE=chat cargo test --features google-auth --test omniference_tests live_vertex_claude_converted -- --ignored --nocapture
+```
+
+### Anthropic-managed workspace
+
+Use the Google Cloud project's Claude workspace ID with the same ADC handle.
+
+```rust
+let workspace = std::env::var("ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID")?;
+server.add_provider(claude::anthropic_managed("workspace", &project, &workspace, auth.clone())?).await?;
+```
+
+[Anthropic documents model discovery and tool search](https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/anthropic-managed) on this service. The helper uses the workspace's `/invoke/v1/models` and `/invoke/v1/messages` paths. Model, version headers and beta headers follow the normal Messages API. To restrict the list, set `provider.endpoint.options.models` before registration.
+
+[Google's comparison](https://docs.cloud.google.com/gemini/platform/models/partner-models/claude/anthropic-managed) explains that Anthropic processes data on this route and inference can leave Google Cloud. The workspace URL uses `global`. The client can set `inference_geo` in the Messages body.
+
+### Cache verification
+
+The [offline tests](../tests/integration/google_auth/claude.rs) verify wire order, model routing, workspace discovery, streaming and a simulated five-run cache check. **Live cache performance and tool support remain unverified.** Both routes keep `system` and `tools` first and `messages` last. The test checks the same [deferred tools](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool) on both services.
+
+The following opt-in test sends **20 billable calls** on one route. Set ADC, `GOOGLE_CLOUD_PROJECT` and `LIVE_GOOGLE_CLAUDE_MODEL` to an enabled upstream ID. Leave `SKIP_LIVE_TESTS` unset. For Vertex, set `LIVE_GOOGLE_CLAUDE_ROUTE=vertex` and `LIVE_VERTEX_LOCATION`. For the workspace, set `LIVE_GOOGLE_CLAUDE_ROUTE=workspace` and `ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID`.
+
+```sh
+LIVE_GOOGLE_CLAUDE=1 cargo test --features google-auth --test omniference_tests live_google_claude_cache -- --ignored --nocapture
+```
+
+Each run starts with a unique system prefix. R0 caches the system alone. R1 adds an always-loaded search tool and one deferred definition, changing the prefix. Both must write at least 4,096 tokens with zero reads. R2 and R3 add deferred tools and `tool_reference` results. Each must read at least the full R1 write count. Missing usage counters fail the check.
+
 ## Gemini on Vertex AI
 
 **Decision, 12 December 2026.** Reuse the Gemini Interactions adapter for a global Vertex chat endpoint. A second implementation based on GenerateContent would duplicate the existing request, replay and streaming code. Vertex support still requires provider integration and live validation.
@@ -56,7 +124,7 @@ Enable the optional `google-auth` Cargo feature. Set up [Application Default Cre
 
 Create one handle per identity inside the Tokio runtime and clone it across trusted endpoints. Gemini Interactions and OpenAI-compatible Chat Completions can share token caching and refresh for discovery, streaming and non-streaming calls. Project, location and path routing stay in the endpoint configuration.
 
-The [offline tests](../tests/integration/google_auth.rs) check bearer headers and error redaction against local servers. Claude on Vertex requires separate integration work tracked in [HEN-126](https://linear.app/henrik3/issue/HEN-126). This feature does not implement Vertex-specific Claude routing or request translation.
+The [offline tests](../tests/integration/google_auth.rs) check bearer headers and error redaction against local servers. [Claude on Google Cloud](#claude-on-google-cloud) uses the same credentials for Vertex prediction calls and Anthropic-managed workspaces.
 
 For example, given an existing `ProviderConfig` named `provider` and an available Vertex model ID named `model`, configure Gemini as follows.
 
