@@ -1,5 +1,6 @@
 //! Helpers shared by several adapters.
 
+pub mod event_stream;
 pub mod extra_body;
 pub mod http;
 pub(crate) mod image;
