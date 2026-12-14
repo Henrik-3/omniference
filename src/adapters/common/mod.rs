@@ -3,6 +3,7 @@
 pub mod event_stream;
 pub mod extra_body;
 pub mod http;
+pub mod sigv4;
 pub(crate) mod image;
 pub mod sse;
 pub(crate) mod tools;
