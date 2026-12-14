@@ -94,18 +94,6 @@ struct Block {
 }
 
 pub(super) fn events(
-	response: reqwest::Response,
-	timeout: Option<std::time::Duration>,
-	cancel: CancellationToken,
-) -> impl futures_util::Stream<Item = Result<StreamEvent, AdapterError>> {
-	events_with_names(response, timeout, cancel, ShortenedNames::new())
-}
-
-pub(super) fn response_events(reply: &Value) -> Result<Vec<StreamEvent>, AdapterError> {
-	response_events_with_names(reply, &ShortenedNames::new())
-}
-
-pub(super) fn events_with_names(
 	mut response: reqwest::Response,
 	timeout: Option<std::time::Duration>,
 	cancel: CancellationToken,
@@ -206,7 +194,7 @@ pub(super) fn events_with_names(
 	}
 }
 
-pub(super) fn response_events_with_names(reply: &Value, shortened: &ShortenedNames) -> Result<Vec<StreamEvent>, AdapterError> {
+pub(super) fn response_events(reply: &Value, shortened: &ShortenedNames) -> Result<Vec<StreamEvent>, AdapterError> {
 	let content = reply
 		.pointer("/output/message/content")
 		.and_then(Value::as_array)

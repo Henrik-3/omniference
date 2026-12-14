@@ -50,7 +50,7 @@ async fn sent(ir: impl FnOnce(&FakeUpstream) -> ChatRequestIR) -> Value {
 	let _ = BedrockAdapter.execute_chat(ir, CancellationToken::new()).await;
 	let requests = upstream.requests();
 	assert_eq!(requests.len(), 1);
-	assert_eq!(requests[0].path, "/model/anthropic%2Eclaude%3A0/converse");
+	assert_eq!(requests[0].path, "/model/anthropic.claude%3A0/converse");
 	requests[0].json.clone()
 }
 
