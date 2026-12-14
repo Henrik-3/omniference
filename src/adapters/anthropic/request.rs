@@ -31,12 +31,6 @@ pub(super) fn messages_wire_body(payload: &serde_json::Value) -> Result<Vec<u8>,
 	Ok(out)
 }
 
-/// Anthropic accepts tool use ids of `[a-zA-Z0-9_-]` only; other providers' ids (`functions.get_weather:0`) get `_`
-/// for every other character, the same for a call and its result.
-pub(super) fn anthropic_tool_id(id: &str) -> String {
-	id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect()
-}
-
 impl AnthropicAdapter {
 	pub(super) fn build_anthropic_request(&self, ir: &ChatRequestIR) -> Result<AnthropicMessagesRequest, AdapterError> {
 		if crate::adapters::common::requests_multiple_candidates(&ir.metadata) {
@@ -165,7 +159,7 @@ impl AnthropicAdapter {
 								let mut blocks = vec![AnthropicContentBlock::Text { text }];
 								for (tool_id, tool_name) in missing_tools {
 									blocks.push(AnthropicContentBlock::ToolUse {
-										id: anthropic_tool_id(tool_id),
+										id: crate::adapters::common::tools::anthropic_tool_id(tool_id),
 										name: tool_name.clone(),
 										input: serde_json::json!({}),
 									});
@@ -175,7 +169,7 @@ impl AnthropicAdapter {
 							AnthropicMessageContent::Blocks(mut blocks) => {
 								for (tool_id, tool_name) in missing_tools {
 									blocks.push(AnthropicContentBlock::ToolUse {
-										id: anthropic_tool_id(tool_id),
+										id: crate::adapters::common::tools::anthropic_tool_id(tool_id),
 										name: tool_name.clone(),
 										input: serde_json::json!({}),
 									});
@@ -192,7 +186,7 @@ impl AnthropicAdapter {
 					});
 				}
 				Role::Tool => {
-					let tool_use_id = anthropic_tool_id(msg.name.as_deref().unwrap_or_default());
+					let tool_use_id = crate::adapters::common::tools::anthropic_tool_id(msg.name.as_deref().unwrap_or_default());
 					let content = match Self::build_message_content(&msg.parts)? {
 						AnthropicMessageContent::Text(text) if text.is_empty() => None,
 						content => Some(content),
@@ -432,7 +426,7 @@ impl AnthropicAdapter {
 					ContentPart::ToolCall { id, name, arguments } => {
 						let input = crate::adapters::common::tools::tool_input_object(arguments);
 						Some(AnthropicContentBlock::ToolUse {
-							id: anthropic_tool_id(id),
+							id: crate::adapters::common::tools::anthropic_tool_id(id),
 							name: name.clone(),
 							input,
 						})

@@ -778,6 +778,7 @@ impl ReasoningBlock {
 	pub const FORMAT_ANTHROPIC: &'static str = "anthropic-claude-v1";
 	pub const FORMAT_GEMINI: &'static str = "google-gemini-v1";
 	pub const FORMAT_OPENAI_RESPONSES: &'static str = "openai-responses-v1";
+	pub const FORMAT_BEDROCK: &'static str = "bedrock-converse-v1";
 	pub const FORMAT_UNSIGNED: &'static str = "unsigned";
 
 	pub fn unsigned(text: String) -> Self {
