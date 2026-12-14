@@ -74,6 +74,7 @@ impl ChatAdapter for OpenAIResponsesAdapter {
 				max_tokens: None,
 				pricing: None,
 				reasoning_budget: None,
+				chat_protocol: None,
 			})
 			.collect();
 

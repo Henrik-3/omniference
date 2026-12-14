@@ -71,6 +71,7 @@ impl ChatAdapter for GeminiAdapter {
 					max_tokens: parsed.max_tokens,
 					pricing: None,
 					reasoning_budget: None,
+					chat_protocol: None,
 				}
 			})
 			.collect())
