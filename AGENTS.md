@@ -19,6 +19,7 @@ src/
 │   │   ├── tools.rs       # Long names and ids, tool call arguments, tool media, `strict`
 │   │   ├── extra_body.rs  # `extra_body` merging and reserved paths
 │   │   ├── upstream.rs    # Upstream error responses (status parsing + redaction)
+│   │   ├── sigv4.rs       # AWS SigV4 signing (Bedrock), applied by `send_with_timeout` when `EndpointOptions::aws` is set
 │   │   ├── sse.rs         # SSE parser
 │   │   └── image.rs       # Image-provider transport and response utilities
 │   ├── vendors/     # What adapts a base adapter to one vendor

@@ -13,6 +13,15 @@ pub(crate) async fn send_with_timeout(
 	streaming: bool,
 ) -> Result<reqwest::Response, AdapterError> {
 	let timeout = endpoint_timeout(endpoint);
+	let request = match &endpoint.options.aws {
+		Some(credentials) => {
+			let (client, built) = request.build_split();
+			let mut built = built.map_err(|error| AdapterError::Http(format!("Failed to build request: {error}")))?;
+			super::sigv4::sign(&mut built, credentials, "bedrock", chrono::Utc::now())?;
+			reqwest::RequestBuilder::from_parts(client, built)
+		}
+		None => request,
+	};
 	#[cfg(feature = "google-auth")]
 	if let Some(auth) = &endpoint.options.google_auth {
 		let wait = timeout.unwrap_or(std::time::Duration::from_secs(30));
