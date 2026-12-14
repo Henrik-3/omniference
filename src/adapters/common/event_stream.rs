@@ -1,5 +1,6 @@
 //! Incremental decoder for the AWS binary event-stream framing (`application/vnd.amazon.eventstream`).
 
+use crate::stream::StreamEvent;
 use bytes::Bytes;
 
 const PRELUDE: usize = 12;
@@ -111,4 +112,19 @@ fn parse_headers(mut data: &[u8]) -> Result<Vec<(String, String)>, String> {
 		data = &data[len..];
 	}
 	Ok(headers)
+}
+
+/// Maps an `exception` message of a Bedrock stream to its error event.
+pub fn exception_event(exception: &str, payload: &[u8]) -> StreamEvent {
+	let code = match exception {
+		"validationException" => "invalid_request_error",
+		"throttlingException" => "rate_limit_exceeded",
+		_ => "upstream_error",
+	};
+	let message = serde_json::from_slice::<serde_json::Value>(payload)
+		.ok()
+		.and_then(|body| body.get("message").and_then(serde_json::Value::as_str).map(str::to_string))
+		.filter(|message| !message.is_empty())
+		.unwrap_or_else(|| exception.to_string());
+	StreamEvent::Error { code: code.to_string(), message }
 }
