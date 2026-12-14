@@ -85,6 +85,10 @@ required-features = ["discord"]
 name = "standalone_server"
 path = "examples/standalone_server.rs"
 
+[[example]]
+name = "gateway_bench"
+path = "examples/gateway_bench.rs"
+
 [features]
 default = []
 google-auth = ["dep:google-cloud-auth"]

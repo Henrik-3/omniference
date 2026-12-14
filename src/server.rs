@@ -17,6 +17,16 @@ use tower::ServiceBuilder;
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 // use serde_json::json; // not currently used
 
+/// Turns off Nagle's algorithm on accepted connections: stream events are small writes, and
+/// without it each one after the first waits for the client's delayed ACK (about 40 ms on Linux).
+pub fn no_delay(listener: TcpListener) -> axum::serve::TapIo<TcpListener, fn(&mut tokio::net::TcpStream)> {
+	axum::serve::ListenerExt::tap_io(listener, |stream| {
+		if let Err(error) = stream.set_nodelay(true) {
+			tracing::trace!(%error, "failed to set TCP_NODELAY");
+		}
+	})
+}
+
 /// HTTP server that provides OpenAI-compatible API
 pub struct OmniferenceServer {
 	service: OmniferenceService,
@@ -170,8 +180,7 @@ impl OmniferenceServer {
 		tracing::info!("Starting Omniference server on {}", addr);
 		let socket_addr: std::net::SocketAddr = addr.parse()?;
 		self.validate_public_binding(socket_addr)?;
-		let listener = TcpListener::bind(socket_addr).await?;
-		axum::serve(listener, app).await?;
+		axum::serve(no_delay(TcpListener::bind(socket_addr).await?), app).await?;
 
 		Ok(())
 	}
@@ -180,7 +189,7 @@ impl OmniferenceServer {
 	pub async fn serve_with_listener(&mut self, listener: TcpListener) -> anyhow::Result<()> {
 		self.validate_public_binding(listener.local_addr()?)?;
 		let app = self.app();
-		axum::serve(listener, app).await?;
+		axum::serve(no_delay(listener), app).await?;
 		Ok(())
 	}
 
