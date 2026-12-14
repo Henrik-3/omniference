@@ -1,0 +1,21 @@
+{
+  "output": {
+    "message": {
+      "role": "assistant",
+      "content": [
+        {
+          "text": "The quick brown fox jumps over the lazy"
+        }
+      ]
+    }
+  },
+  "stopReason": "max_tokens",
+  "usage": {
+    "inputTokens": 12,
+    "outputTokens": 9,
+    "totalTokens": 21
+  },
+  "metrics": {
+    "latencyMs": 420
+  }
+}

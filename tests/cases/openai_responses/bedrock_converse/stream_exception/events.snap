@@ -1,0 +1,18 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_responses/bedrock_converse/stream_exception
+input_file: tests/cases/openai_responses/bedrock_converse/stream_exception/client_request.json
+---
+[
+  {
+    "TextDelta": {
+      "content": "Hello"
+    }
+  },
+  {
+    "Error": {
+      "code": "rate_limit_exceeded",
+      "message": "Too many requests, please wait before trying again."
+    }
+  }
+]

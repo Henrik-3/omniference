@@ -1,0 +1,107 @@
+[
+  {
+    "event": "messageStart",
+    "payload": {
+      "role": "assistant"
+    }
+  },
+  {
+    "event": "contentBlockStart",
+    "payload": {
+      "contentBlockIndex": 0,
+      "start": {
+        "toolUse": {
+          "toolUseId": "tooluse_a1Z8mP0cT9uRkQ7wYdLxGg",
+          "name": "get_weather"
+        }
+      }
+    }
+  },
+  {
+    "event": "contentBlockDelta",
+    "payload": {
+      "contentBlockIndex": 0,
+      "delta": {
+        "toolUse": {
+          "input": "{\"city\":"
+        }
+      }
+    }
+  },
+  {
+    "event": "contentBlockDelta",
+    "payload": {
+      "contentBlockIndex": 0,
+      "delta": {
+        "toolUse": {
+          "input": "\"Tokyo\"}"
+        }
+      }
+    }
+  },
+  {
+    "event": "contentBlockStop",
+    "payload": {
+      "contentBlockIndex": 0
+    }
+  },
+  {
+    "event": "contentBlockStart",
+    "payload": {
+      "contentBlockIndex": 1,
+      "start": {
+        "toolUse": {
+          "toolUseId": "tooluse_b2Y7nQ1dU8vSlR6xZeMyHh",
+          "name": "get_time"
+        }
+      }
+    }
+  },
+  {
+    "event": "contentBlockDelta",
+    "payload": {
+      "contentBlockIndex": 1,
+      "delta": {
+        "toolUse": {
+          "input": "{\"city\":"
+        }
+      }
+    }
+  },
+  {
+    "event": "contentBlockDelta",
+    "payload": {
+      "contentBlockIndex": 1,
+      "delta": {
+        "toolUse": {
+          "input": "\"Tokyo\"}"
+        }
+      }
+    }
+  },
+  {
+    "event": "contentBlockStop",
+    "payload": {
+      "contentBlockIndex": 1
+    }
+  },
+  {
+    "event": "messageStop",
+    "payload": {
+      "stopReason": "tool_use"
+    }
+  },
+  {
+    "event": "metadata",
+    "payload": {
+      "usage": {
+        "inputTokens": 58,
+        "outputTokens": 22,
+        "totalTokens": 80
+      },
+      "metrics": {
+        "latencyMs": 610
+      }
+    }
+  }
+]

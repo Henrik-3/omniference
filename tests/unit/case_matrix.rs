@@ -16,7 +16,7 @@ use axum::{
 use futures_util::StreamExt;
 use omniference::{
 	adapter::ChatAdapter,
-	adapters::{AnthropicAdapter, GeminiAdapter, OpenAIAdapter, OpenAIResponsesAdapter, OpenRouterAdapter},
+	adapters::{AnthropicAdapter, BedrockAdapter, GeminiAdapter, OpenAIAdapter, OpenAIResponsesAdapter, OpenRouterAdapter},
 	server::OmniferenceServer,
 	skins::{
 		AnthropicMessagesSkin, OpenAIAudioSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIImagesSkin, OpenAIRerankSkin, Skin, SystemOneSkin,
@@ -54,7 +54,7 @@ pub(super) const SCENARIOS: [&str; 13] = [
 	"n_multiple",
 	"logprobs",
 ];
-pub(super) const PROVIDERS: [&str; 5] = ["openai_compat", "openai_responses", "openrouter", "anthropic", "gemini"];
+pub(super) const PROVIDERS: [&str; 6] = ["openai_compat", "openai_responses", "openrouter", "anthropic", "gemini", "bedrock_converse"];
 /// The chat scenarios that exist in the Anthropic Messages protocol (it has no `n` or logprobs).
 const ANTHROPIC_SCENARIOS: [&str; 11] = [
 	"plain_text",
@@ -298,6 +298,7 @@ pub(super) fn provider_kind(provider: &str) -> ProviderKind {
 		"openrouter" => ProviderKind::OpenRouter,
 		"anthropic" => ProviderKind::Anthropic,
 		"gemini" => ProviderKind::Google,
+		"bedrock_converse" => ProviderKind::Bedrock,
 		// An openai_compat endpoint that lists the `systemone` protocol (`provider_config`).
 		"system_one" => ProviderKind::Custom("system_one".into()),
 		other => panic!("unknown provider directory `{other}`"),
@@ -311,6 +312,7 @@ fn adapter_for(kind: ProviderKind) -> Arc<dyn ChatAdapter> {
 		ProviderKind::OpenRouter => Arc::new(OpenRouterAdapter),
 		ProviderKind::Anthropic => Arc::new(AnthropicAdapter),
 		ProviderKind::Google => Arc::new(GeminiAdapter),
+		ProviderKind::Bedrock => Arc::new(BedrockAdapter),
 		ProviderKind::Custom(name) if name == "system_one" => Arc::new(OpenAIAdapter),
 		other => panic!("no adapter for {other:?}"),
 	}
@@ -336,6 +338,21 @@ pub(super) struct Upstream {
 	status: axum::http::StatusCode,
 }
 
+/// `[{"event": "<type>", "payload": {...}}, {"exception": "<type>", "payload": {...}}]` as AWS event-stream frames.
+fn encode_event_stream(text: &str) -> Result<Vec<u8>, String> {
+	let frames: Vec<Value> = serde_json::from_str(text).map_err(|error| format!("upstream_response.eventstream.json is not a JSON array: {error}"))?;
+	let mut body = Vec::new();
+	for frame in &frames {
+		let payload = &frame["payload"];
+		match (frame["event"].as_str(), frame["exception"].as_str()) {
+			(Some(name), None) => body.extend(crate::common::event_stream::event(name, payload)),
+			(None, Some(name)) => body.extend(crate::common::event_stream::exception(name, payload)),
+			_ => return Err("every eventstream frame needs exactly one of `event` and `exception`".to_string()),
+		}
+	}
+	Ok(body)
+}
+
 pub(super) fn load_upstream(dir: &Path) -> Result<Upstream, String> {
 	let status = match std::fs::read_to_string(dir.join("upstream_status")) {
 		Ok(text) => text
@@ -346,6 +363,13 @@ pub(super) fn load_upstream(dir: &Path) -> Result<Upstream, String> {
 			.ok_or("upstream_status must hold an HTTP status number")?,
 		Err(_) => axum::http::StatusCode::OK,
 	};
+	if let Ok(text) = std::fs::read_to_string(dir.join("upstream_response.eventstream.json")) {
+		return Ok(Upstream {
+			content_type: "application/vnd.amazon.eventstream",
+			body: encode_event_stream(&text)?,
+			status,
+		});
+	}
 	let formats = [
 		("upstream_response.sse", "text/event-stream"),
 		("upstream_response.json", "application/json"),
@@ -368,6 +392,16 @@ pub(super) async fn start_upstream(kind: ProviderKind, native: String, upstream:
 		if is_discovery(request) {
 			if request.path == "/v1/images/models" {
 				return Reply::json(json!({"data": [{"id": native, "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["image"]}}]}));
+			}
+			if kind == ProviderKind::Bedrock {
+				return Reply::json(match request.path.as_str() {
+					"/foundation-models" => json!({"modelSummaries": [{
+						"modelId": native, "modelName": native, "providerName": "Amazon",
+						"inputModalities": ["TEXT", "IMAGE"], "outputModalities": ["TEXT"],
+						"inferenceTypesSupported": ["ON_DEMAND"]
+					}]}),
+					_ => json!({"inferenceProfileSummaries": []}),
+				});
 			}
 			if request.path != "/v1/models" && request.path != "/v1/models/user" {
 				return Reply::json(json!({"data": []}));

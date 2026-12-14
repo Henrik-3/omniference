@@ -1,0 +1,17 @@
+{
+  "model": "amazon.nova-pro-v1:0",
+  "max_tokens": 2048,
+  "messages": [
+    {
+      "role": "user",
+      "content": "What is 17 * 24? Think it through."
+    }
+  ],
+  "thinking": {
+    "type": "adaptive"
+  },
+  "output_config": {
+    "effort": "high"
+  },
+  "stream": true
+}

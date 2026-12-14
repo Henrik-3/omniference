@@ -1,0 +1,38 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_responses/bedrock_converse/usage
+input_file: tests/cases/openai_responses/bedrock_converse/usage/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "inferenceConfig": {
+          "maxTokens": 200
+        },
+        "messages": [
+          {
+            "content": [
+              {
+                "text": "Summarize the plot of Hamlet in one sentence."
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "system": [
+          {
+            "text": "You are a helpful assistant with a long, cacheable system prompt."
+          }
+        ]
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/model/amazon.nova-pro-v1%3A0/converse-stream"
+    }
+  ]
+}

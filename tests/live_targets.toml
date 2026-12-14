@@ -73,6 +73,15 @@ key_env = "AZURE_FOUNDRY_API_KEY"
 model = "claude-sonnet-5-5"
 vendor = "azure"
 
+# Converse (InvokeModel-free) chat on the Bedrock runtime; discovery reads the control plane (`bedrock.<region>`).
+[[target]]
+id = "bedrock_converse"
+adapter = "bedrock_converse"
+base_url = "https://bedrock-runtime.eu-west-1.amazonaws.com"
+key_env = "AWS_BEARER_TOKEN_BEDROCK"
+model = "eu.amazon.nova-2-lite-v1:0"
+vendor = "amazon-bedrock"
+
 # Mantle lists models using OpenAI discovery and serves Claude via Messages.
 [[target]]
 id = "bedrock_claude"

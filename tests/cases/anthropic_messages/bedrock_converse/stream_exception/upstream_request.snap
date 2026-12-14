@@ -1,0 +1,33 @@
+---
+source: tests/unit/case_matrix.rs
+description: anthropic_messages/bedrock_converse/stream_exception
+input_file: tests/cases/anthropic_messages/bedrock_converse/stream_exception/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "inferenceConfig": {
+          "maxTokens": 1024
+        },
+        "messages": [
+          {
+            "content": [
+              {
+                "text": "Hello"
+              }
+            ],
+            "role": "user"
+          }
+        ]
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/model/amazon.nova-pro-v1%3A0/converse-stream"
+    }
+  ]
+}

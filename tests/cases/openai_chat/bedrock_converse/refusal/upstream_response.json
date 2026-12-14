@@ -1,0 +1,21 @@
+{
+  "output": {
+    "message": {
+      "role": "assistant",
+      "content": [
+        {
+          "text": "Sorry, the model cannot answer this question."
+        }
+      ]
+    }
+  },
+  "stopReason": "content_filtered",
+  "usage": {
+    "inputTokens": 12,
+    "outputTokens": 9,
+    "totalTokens": 21
+  },
+  "metrics": {
+    "latencyMs": 420
+  }
+}

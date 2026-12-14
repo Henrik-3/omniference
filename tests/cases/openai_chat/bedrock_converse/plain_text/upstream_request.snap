@@ -1,0 +1,38 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_chat/bedrock_converse/plain_text
+input_file: tests/cases/openai_chat/bedrock_converse/plain_text/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "inferenceConfig": {
+          "maxTokens": 128
+        },
+        "messages": [
+          {
+            "content": [
+              {
+                "text": "Say hello in one short sentence."
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "system": [
+          {
+            "text": "You are a concise assistant."
+          }
+        ]
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/model/amazon.nova-pro-v1%3A0/converse-stream"
+    }
+  ]
+}

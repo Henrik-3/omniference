@@ -1,0 +1,23 @@
+[
+  {
+    "event": "messageStart",
+    "payload": {
+      "role": "assistant"
+    }
+  },
+  {
+    "event": "contentBlockDelta",
+    "payload": {
+      "contentBlockIndex": 0,
+      "delta": {
+        "text": "Hello"
+      }
+    }
+  },
+  {
+    "exception": "throttlingException",
+    "payload": {
+      "message": "Too many requests, please wait before trying again."
+    }
+  }
+]
