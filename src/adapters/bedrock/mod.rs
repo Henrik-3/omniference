@@ -50,7 +50,7 @@ impl ChatAdapter for BedrockAdapter {
 
 		if ir.stream {
 			let timeout = crate::adapters::common::http::endpoint_timeout(endpoint);
-			let events = stream::events(response, timeout, cancel).map(|event| {
+			let events = stream::events(response, timeout, cancel, crate::adapters::common::tools::shortened_tool_names(&ir)).map(|event| {
 				event.unwrap_or_else(|error| StreamEvent::Error {
 					code: "stream_error".to_string(),
 					message: error.to_string(),
@@ -61,12 +61,15 @@ impl ChatAdapter for BedrockAdapter {
 			let body = response.bytes().await.map_err(|error| AdapterError::http(format!("failed to read Converse response: {error}")))?;
 			let reply: serde_json::Value =
 				serde_json::from_slice(&body).map_err(|error| AdapterError::http(format!("failed to parse Converse response: {error}")))?;
-			Ok(Box::new(futures_util::stream::iter(stream::response_events(&reply)?)))
+			Ok(Box::new(futures_util::stream::iter(stream::response_events(&reply, &crate::adapters::common::tools::shortened_tool_names(&ir))?)))
 		}
 	}
 }
 
+/// Everything but RFC 3986 unreserved characters, as the AWS SDKs encode a path segment.
+const PATH_SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
+
 /// A model ID or ARN as one URL path segment: Bedrock IDs carry `:` and ARNs `/`.
 fn path_segment(model_id: &str) -> String {
-	percent_encoding::utf8_percent_encode(model_id, percent_encoding::NON_ALPHANUMERIC).to_string()
+	percent_encoding::utf8_percent_encode(model_id, PATH_SEGMENT).to_string()
 }
