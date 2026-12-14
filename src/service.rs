@@ -660,9 +660,13 @@ impl ProviderManager {
 			Some(models) => models.iter().find(|entry| entry.public_id() == local)?.id.clone(),
 			None => local.to_string(),
 		};
+		let mut provider = provider.clone();
+		if discovered.chat_protocol.is_some() {
+			provider.endpoint.chat_protocol = discovered.chat_protocol;
+		}
 		let model_ref = ModelRef {
 			alias: discovered.id.clone(),
-			provider: provider.clone(),
+			provider,
 			model_id,
 			input_modalities: discovered.input_modalities.clone(),
 			output_modalities: discovered.output_modalities.clone(),
@@ -707,6 +711,7 @@ fn configured_model(provider: &ProviderConfig, model: &crate::types::ConfiguredM
 		context_length: None,
 		pricing: None,
 		reasoning_budget: None,
+		chat_protocol: model.chat_protocol,
 	}
 }
 

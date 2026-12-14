@@ -90,6 +90,7 @@ impl ChatAdapter for OpenRouterAdapter {
 					max_tokens: capabilities.max_tokens,
 					pricing: self.live_pricing(&model.pricing),
 					reasoning_budget: None,
+					chat_protocol: None,
 				}
 			})
 			.collect();
@@ -229,6 +230,7 @@ impl ChatAdapter for OpenRouterAdapter {
 					max_tokens: None,
 					pricing: None,
 					reasoning_budget: None,
+					chat_protocol: None,
 				})
 			})
 			.collect())

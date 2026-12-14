@@ -279,6 +279,7 @@ impl ChatAdapter for AnthropicAdapter {
 				max_tokens: None,
 				pricing: None,
 				reasoning_budget: None,
+				chat_protocol: None,
 			})
 			.collect();
 

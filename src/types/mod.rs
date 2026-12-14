@@ -112,6 +112,9 @@ pub struct ConfiguredModel {
 	pub input_modalities: Vec<Modality>,
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub output_modalities: Vec<Modality>,
+	/// The chat protocol the model is served in, when it differs from the endpoint's.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub chat_protocol: Option<Protocol>,
 }
 
 impl ConfiguredModel {
@@ -307,6 +310,10 @@ pub struct DiscoveredModel {
 	pub pricing: Option<crate::catalog::ModelPricing>,
 	#[serde(default)]
 	pub reasoning_budget: Option<ReasoningBudget>,
+	/// The chat protocol this model is served in when it differs from the endpoint's
+	/// ([`ProviderEndpoint::chat_protocol`]), such as Claude on Bedrock (Messages) next to Converse models.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub chat_protocol: Option<Protocol>,
 }
 
 /// An endpoint family a model can be routed to.

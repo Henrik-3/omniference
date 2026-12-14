@@ -485,6 +485,7 @@ fn models_without_kind_facts_are_allowed_everywhere() {
 		capabilities: Vec::new(),
 		pricing: None,
 		reasoning_budget: None,
+		chat_protocol: None,
 	};
 	for operation in [
 		ModelOperation::Chat,
@@ -516,6 +517,7 @@ fn decision_capability_adds_to_chat_while_system_one_excludes_it() {
 		capabilities,
 		pricing: None,
 		reasoning_budget: None,
+		chat_protocol: None,
 	};
 	let luna = model(vec![ModelCapabilities::Tools, ModelCapabilities::Decision]);
 	assert!(luna.supports(ModelOperation::Chat) && luna.supports(ModelOperation::Decision));

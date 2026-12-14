@@ -376,6 +376,7 @@ mod model_discovery {
 				capabilities: Vec::new(),
 				pricing: None,
 				reasoning_budget: None,
+				chat_protocol: None,
 			}])
 		}
 	}
@@ -414,6 +415,7 @@ mod model_discovery {
 				capabilities: Vec::new(),
 				pricing: None,
 				reasoning_budget: None,
+				chat_protocol: None,
 			}])
 		}
 	}

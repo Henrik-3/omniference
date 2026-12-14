@@ -2012,6 +2012,7 @@ model = "m"
 			capabilities,
 			pricing: None,
 			reasoning_budget: None,
+			chat_protocol: None,
 		}
 	}
 
