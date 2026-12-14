@@ -1,5 +1,28 @@
 # Cloud provider notes
 
+## Amazon Bedrock Runtime
+
+`ProviderKind::Bedrock` serves every Bedrock text model under one provider, including Amazon Nova, which speaks only [Converse and InvokeModel](https://docs.aws.amazon.com/bedrock/latest/userguide/models-api-compatibility.html). Use the regional runtime host as the base URL. Discovery lists the region's on-demand foundation models and system inference profiles (`eu.*`, `global.*`) from the control plane at `bedrock.<region>.amazonaws.com`. Models that AWS lists with the provider `Anthropic` run natively through InvokeModel with the Anthropic Messages body. All other models use Converse.
+
+```rust
+use omniference::types::{AwsCredentials, ProviderKind};
+
+let endpoint = &mut provider.endpoint;
+endpoint.kind = ProviderKind::Bedrock;
+endpoint.base_url = "https://bedrock-runtime.eu-west-1.amazonaws.com".into();
+// Either a Bedrock API key (bearer) ...
+endpoint.api_key = Some(std::env::var("AWS_BEARER_TOKEN_BEDROCK")?);
+// ... or SigV4 credentials, which take precedence.
+endpoint.options.aws = Some(AwsCredentials {
+    region: "eu-west-1".into(),
+    access_key_id: std::env::var("AWS_ACCESS_KEY_ID")?,
+    secret_access_key: std::env::var("AWS_SECRET_ACCESS_KEY")?,
+    session_token: std::env::var("AWS_SESSION_TOKEN").ok(),
+});
+```
+
+The credentials need `bedrock:ListFoundationModels`, `bedrock:ListInferenceProfiles`, `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream`. Pricing resolves through the `amazon-bedrock` catalog slug. An explicit `models` list replaces discovery; set `chat_protocol = "messages"` on its Claude entries. Role assumption through the AWS SDK is not supported yet.
+
 ## Claude on Amazon Bedrock Mantle
 
 Use the host root as the base URL. [AWS model discovery](https://docs.aws.amazon.com/bedrock/latest/userguide/models-get-info.html) returns an OpenAI-style list at `GET /v1/models`. [Messages](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-messages-api.html) uses `POST /anthropic/v1/messages`. Putting `/anthropic` in the base URL breaks discovery.
