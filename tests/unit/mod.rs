@@ -5,6 +5,7 @@
 
 pub mod adapters;
 pub mod bedrock_discovery;
+pub mod bedrock_invoke;
 pub mod bedrock_request;
 pub mod bedrock_stream;
 pub mod agent_compatibility;

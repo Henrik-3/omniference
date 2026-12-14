@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::adapters::common::{
-	event_stream::EventStreamDecoder,
+	event_stream::{EventStreamDecoder, exception_event},
 	http::{StreamRead, read_stream_chunk},
 	tools::{restore_tool_name, tool_arguments},
 };
@@ -70,20 +70,6 @@ fn usage_events(usage: &Value) -> [StreamEvent; 2] {
 			completion_tokens_details: None,
 		},
 	]
-}
-
-fn exception_event(exception: &str, payload: &[u8]) -> StreamEvent {
-	let code = match exception {
-		"validationException" => "invalid_request_error",
-		"throttlingException" => "rate_limit_exceeded",
-		_ => "upstream_error",
-	};
-	let message = serde_json::from_slice::<Value>(payload)
-		.ok()
-		.and_then(|body| body.get("message").and_then(Value::as_str).map(str::to_string))
-		.filter(|message| !message.is_empty())
-		.unwrap_or_else(|| exception.to_string());
-	StreamEvent::Error { code: code.to_string(), message }
 }
 
 #[derive(Default)]
