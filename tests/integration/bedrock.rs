@@ -5,7 +5,10 @@ use crate::common::{
 	upstream::{FakeUpstream, Reply},
 };
 use axum::http::StatusCode;
+use axum::{body::Body, http::Request};
+use omniference::server::OmniferenceServer;
 use serde_json::{Value, json};
+use tower::ServiceExt;
 
 fn target() -> &'static LiveTarget {
 	LiveTarget::find("bedrock_claude").unwrap()
@@ -99,4 +102,68 @@ async fn live_bedrock_cache() {
 	let app = harness.server.app();
 	send(&app, &mixed_result(&model), StatusCode::BAD_REQUEST).await;
 	verify_cache(&app, &model).await;
+}
+
+const CLAUDE: &str = "anthropic.claude-sonnet-4-5-20250929-v1:0";
+const NOVA: &str = "amazon.nova-pro-v1:0";
+
+#[tokio::test]
+async fn claude_goes_through_invoke_model_and_nova_through_converse() {
+	let mut upstream = FakeUpstream::start(|request| {
+		let eventstream = |body| Reply::new(StatusCode::OK, "application/vnd.amazon.eventstream", body);
+		match request.uri.as_str() {
+			uri if uri.starts_with("/foundation-models") => Reply::json(json!({"modelSummaries": [
+				{"modelId": CLAUDE, "modelName": "Claude", "providerName": "Anthropic", "inputModalities": ["TEXT"], "outputModalities": ["TEXT"], "inferenceTypesSupported": ["ON_DEMAND"]},
+				{"modelId": NOVA, "modelName": "Nova", "providerName": "Amazon", "inputModalities": ["TEXT"], "outputModalities": ["TEXT"], "inferenceTypesSupported": ["ON_DEMAND"]}
+			]})),
+			uri if uri.starts_with("/inference-profiles") => Reply::json(json!({"inferenceProfileSummaries": []})),
+			"/model/anthropic.claude-sonnet-4-5-20250929-v1%3A0/invoke-with-response-stream" => eventstream(crate::unit::bedrock_invoke::invoke_stream_body()),
+			"/model/amazon.nova-pro-v1%3A0/converse-stream" => eventstream(crate::unit::bedrock_stream::text_stream_body()),
+			_ => Reply::json(json!({})).status(StatusCode::NOT_FOUND),
+		}
+	})
+	.await;
+	let mut server = OmniferenceServer::new();
+	server
+		.add_provider(crate::unit::bedrock_stream::request(upstream.base_url(), true).model.provider)
+		.await
+		.unwrap();
+	server.service().discover_models_for_provider("bedrock").await.unwrap();
+	let app = server.app();
+
+	let post = |path: &'static str, body: Value| {
+		let app = app.clone();
+		async move {
+			let request = Request::post(path)
+				.header("content-type", "application/json")
+				.header("anthropic-version", "2023-06-01")
+				.body(Body::from(body.to_string()))
+				.unwrap();
+			let response = app.oneshot(request).await.unwrap();
+			let status = response.status();
+			let text = String::from_utf8_lossy(&axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap()).into_owned();
+			assert_eq!(status, StatusCode::OK, "{text}");
+			text
+		}
+	};
+	for model in [CLAUDE, NOVA] {
+		let model = format!("bedrock/{model}");
+		let chat = post(
+			"/api/openai-compatible/v1/chat/completions",
+			json!({"model": model, "stream": true, "messages": [{"role": "user", "content": "Hi"}]}),
+		)
+		.await;
+		assert!(chat.contains("[DONE]"), "{chat}");
+		let messages = post(
+			"/api/anthropic/v1/messages",
+			json!({"model": model, "stream": true, "max_tokens": 32, "messages": [{"role": "user", "content": "Hi"}]}),
+		)
+		.await;
+		assert!(messages.contains("message_stop"), "{messages}");
+	}
+
+	let claude = upstream.requests_to("/model/anthropic.claude-sonnet-4-5-20250929-v1%3A0/invoke-with-response-stream");
+	let nova = upstream.requests_to("/model/amazon.nova-pro-v1%3A0/converse-stream");
+	assert_eq!((claude.len(), nova.len()), (2, 2));
+	assert!(claude.iter().all(|request| request.json["anthropic_version"] == "bedrock-2023-05-31"));
 }

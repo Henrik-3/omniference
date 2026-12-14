@@ -618,3 +618,31 @@ mod bedrock {
 		}
 	}
 }
+
+/// Claude on Bedrock: Anthropic events wrapped in event-stream `chunk` frames, split anywhere.
+mod bedrock_invoke {
+	use super::*;
+	use crate::unit::bedrock_invoke::invoke_stream_body;
+	use crate::unit::bedrock_stream::{CONTENT_TYPE, request};
+	use axum::http::StatusCode;
+	use omniference::adapters::AnthropicAdapter;
+
+	async fn run(body: &[u8], offsets: &[usize]) -> Vec<StreamEvent> {
+		let upstream = FakeUpstream::always(Reply::new(StatusCode::OK, CONTENT_TYPE, body.to_vec()).split_at(offsets)).await;
+		let stream = AnthropicAdapter
+			.execute_chat(request(upstream.base_url(), true), CancellationToken::new())
+			.await
+			.unwrap();
+		stream.collect().await
+	}
+
+	#[tokio::test]
+	async fn events_do_not_depend_on_chunking() {
+		let body = invoke_stream_body();
+		let baseline = run(&body, &[]).await;
+		assert!(matches!(baseline.last(), Some(StreamEvent::Done)), "{baseline:?}");
+		let every_byte: Vec<usize> = (1..body.len()).collect();
+		let split = run(&body, &every_byte).await;
+		assert_eq!(format!("{split:?}"), format!("{baseline:?}"));
+	}
+}

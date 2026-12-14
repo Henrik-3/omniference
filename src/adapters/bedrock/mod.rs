@@ -70,6 +70,6 @@ impl ChatAdapter for BedrockAdapter {
 const PATH_SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
 /// A model ID or ARN as one URL path segment: Bedrock IDs carry `:` and ARNs `/`.
-fn path_segment(model_id: &str) -> String {
+pub(crate) fn path_segment(model_id: &str) -> String {
 	percent_encoding::utf8_percent_encode(model_id, PATH_SEGMENT).to_string()
 }
