@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use futures_util::Stream;
 
 pub mod anthropic;
+pub mod bedrock;
 pub mod common;
 pub mod gemini;
 pub mod openai;
@@ -16,6 +17,7 @@ pub mod system_one;
 pub mod vendors;
 
 pub use anthropic::AnthropicAdapter;
+pub use bedrock::BedrockAdapter;
 pub use gemini::GeminiAdapter;
 pub use openai::chat::OpenAIAdapter;
 pub use openai::responses::OpenAIResponsesAdapter;

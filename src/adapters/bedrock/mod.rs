@@ -1,0 +1,72 @@
+//! Amazon Bedrock Runtime through the Converse API (`/model/{id}/converse` and `/converse-stream`).
+
+mod discovery;
+mod request;
+mod stream;
+
+use crate::{
+	adapters::{AdapterError, ChatAdapter},
+	stream::*,
+	types::*,
+};
+use async_trait::async_trait;
+use futures_util::StreamExt;
+use tokio_util::sync::CancellationToken;
+
+pub struct BedrockAdapter;
+
+#[async_trait]
+impl ChatAdapter for BedrockAdapter {
+	fn provider_kind(&self) -> ProviderKind {
+		ProviderKind::Bedrock
+	}
+
+	async fn discover_models(&self, provider_name: &str, endpoint: &ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
+		discovery::discover(provider_name, endpoint).await
+	}
+
+	async fn execute_chat(&self, ir: ChatRequestIR, cancel: CancellationToken) -> Result<Box<dyn futures_util::Stream<Item = StreamEvent> + Send + Unpin>, AdapterError> {
+		let provider = &ir.model.provider;
+		let endpoint = &provider.endpoint;
+		let body = request::converse_request(&ir)?;
+		let body = crate::adapters::common::extra_body::merge_extra_body(&body, &ir.extra_body)?;
+		let action = if ir.stream { "converse-stream" } else { "converse" };
+		let model_id = self.upstream_model_id(&ir.model);
+		let url = endpoint.url(&format!("/model/{}/{action}", path_segment(&model_id)));
+
+		let mut call = crate::adapters::common::http::shared_http_client()
+			.post(url)
+			.header("content-type", "application/json")
+			.json(&body);
+		if let (None, Some(api_key)) = (&endpoint.options.aws, &endpoint.api_key) {
+			call = call.bearer_auth(api_key);
+		}
+		call = crate::adapters::common::http::vendor_and_endpoint_headers(call, provider);
+
+		let response = crate::adapters::common::http::send_with_timeout(call, endpoint, ir.stream).await?;
+		if !response.status().is_success() {
+			return Err(crate::adapters::common::upstream::http_error(response, endpoint, &provider.name).await);
+		}
+
+		if ir.stream {
+			let timeout = crate::adapters::common::http::endpoint_timeout(endpoint);
+			let events = stream::events(response, timeout, cancel).map(|event| {
+				event.unwrap_or_else(|error| StreamEvent::Error {
+					code: "stream_error".to_string(),
+					message: error.to_string(),
+				})
+			});
+			Ok(Box::new(Box::pin(events)))
+		} else {
+			let body = response.bytes().await.map_err(|error| AdapterError::http(format!("failed to read Converse response: {error}")))?;
+			let reply: serde_json::Value =
+				serde_json::from_slice(&body).map_err(|error| AdapterError::http(format!("failed to parse Converse response: {error}")))?;
+			Ok(Box::new(futures_util::stream::iter(stream::response_events(&reply)?)))
+		}
+	}
+}
+
+/// A model ID or ARN as one URL path segment: Bedrock IDs carry `:` and ARNs `/`.
+fn path_segment(model_id: &str) -> String {
+	percent_encoding::utf8_percent_encode(model_id, percent_encoding::NON_ALPHANUMERIC).to_string()
+}

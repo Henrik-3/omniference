@@ -45,6 +45,7 @@ async-stream = "0.3.6"
 # Bytes
 bytes = "1.12"
 base64 = "0.23"
+percent-encoding = "2.3"
 
 # Other
 uuid = { version = "1.29", features = ["v4", "serde"] }
