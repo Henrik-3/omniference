@@ -25,6 +25,7 @@ The first column names the [live target](../tests/live_targets.toml). The second
 | `anthropic` | `anthropic` | Native | Converted |
 | `gemini` | `gemini` | Converted | Converted |
 | `deepseek` | `openai_compat` | Converted | Converted |
+| `bedrock_converse` | `bedrock_converse` | Converted | Converted |
 | `azure` | `openai_responses` | Converted | Native |
 | `azure_claude` | `anthropic` | Native | Converted |
 | `bedrock_claude` | `anthropic` | Native | Converted |
@@ -33,7 +34,7 @@ Mistral Responses is stateless. [Previous response IDs](../tests/cases/openai_re
 
 ## Reading the evidence
 
-Each adapter link opens its saved requests, upstream payloads and client snapshots. All ten rows have successful `tool_call`, `tool_result_roundtrip` and `image_input` fixtures. Images here mean image input. The file column distinguishes PDFs in tool results from uploaded file IDs. **Forward** means a native request reaches the provider for validation. **—** means no specific evidence listed. HTTP 400 describes a rejection, including provider errors relayed to the client.
+Each adapter link opens its saved requests, upstream payloads and client snapshots. All eleven rows have successful `tool_call`, `tool_result_roundtrip` and `image_input` fixtures. Images here mean image input. The file column distinguishes PDFs in tool results from uploaded file IDs. **Forward** means a native request reaches the provider for validation. **—** means no specific evidence listed. HTTP 400 describes a rejection, including provider errors relayed to the client.
 
 ### Claude Code · Messages
 
@@ -44,6 +45,7 @@ Each adapter link opens its saved requests, upstream payloads and client snapsho
 | [openrouter](../tests/cases/anthropic_messages/openrouter) | Provider envelope | References rejected | — | Unsupported server tool |
 | [openai_compat](../tests/cases/anthropic_messages/openai_compat) | [Thinking to reasoning text](../tests/cases/anthropic_messages/openai_compat/litellm_28045) | [References rejected](../tests/cases/anthropic_messages/openai_compat/litellm_39741) | [PDF result](../tests/cases/anthropic_messages/openai_compat/tool_result_image_pdf) | [Server tool](../tests/cases/anthropic_messages/openai_compat/server_tool_rejected) |
 | [gemini](../tests/cases/anthropic_messages/gemini) | Provider envelope | References rejected | [Image result](../tests/cases/anthropic_messages/gemini/tool_result_image) | Explicit thinking budget |
+| [bedrock_converse](../tests/cases/anthropic_messages/bedrock_converse) | Provider envelope | — | — | [Structured output](../tests/cases/anthropic_messages/bedrock_converse/json_schema) |
 
 For converted reasoning, replay the returned thinking blocks with their signatures intact. Provider envelopes carry provider-specific state across turns. A reasoning-generation case alone cannot prove replay. Messages has no Codex custom or namespace tool syntax. Converted routes reject Anthropic server tools. Use adaptive thinking for providers without token budgets.
 
@@ -56,6 +58,7 @@ For converted reasoning, replay the returned thinking blocks with their signatur
 | [anthropic](../tests/cases/openai_responses/anthropic) | [Signature restored](../tests/cases/openai_responses/anthropic/reasoning_replay) | [References](../tests/cases/openai_responses/anthropic/tool_reference_output) and [tool additions](../tests/cases/openai_responses/anthropic/additional_tools) | Function conversion | [PDF result](../tests/cases/openai_responses/anthropic/tool_result_image_pdf) | [Logprobs](../tests/cases/openai_responses/anthropic/logprobs), opaque file IDs |
 | [openai_compat](../tests/cases/openai_responses/openai_compat) | [Foreign encrypted state omitted](../tests/cases/openai_responses/openai_compat/litellm_14991) | [References rejected](../tests/cases/openai_responses/openai_compat/tool_reference_output) | [Function round trip](../tests/cases/openai_responses/openai_compat/custom_tool_roundtrip) | — | [Forced hosted tool](../tests/cases/openai_responses/openai_compat/hosted_tool_choice_rejected) |
 | [gemini](../tests/cases/openai_responses/gemini) | Signature via encrypted content | References rejected | Function conversion | — | [Logprobs](../tests/cases/openai_responses/gemini/logprobs) |
+| [bedrock_converse](../tests/cases/openai_responses/bedrock_converse) | Provider envelope | — | — | — | [Logprobs](../tests/cases/openai_responses/bedrock_converse/logprobs) |
 
 Function conversion wraps a custom tool in a function with one string input, flattens namespaces and restores client-facing names on return. Hosted tool declarations are omitted with a warning on these routes. Forcing a hosted tool returns 400. For replay, preserve the returned reasoning items and tool-call IDs. The [two-turn suite](../tests/integration/live_reasoning.rs) checks Responses replay on OpenAI, Anthropic and Gemini.
 

@@ -1,0 +1,9 @@
+---
+source: tests/unit/case_matrix.rs
+description: anthropic_messages/bedrock_converse/json_schema
+input_file: tests/cases/anthropic_messages/bedrock_converse/json_schema/client_request.json
+---
+{
+  "failed_at": "execute_chat",
+  "message": "invalid request: Bedrock Converse does not support response_format"
+}

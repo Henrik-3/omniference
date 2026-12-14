@@ -1,0 +1,78 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_chat/bedrock_converse/usage
+input_file: tests/cases/openai_chat/bedrock_converse/usage/client_request.json
+---
+{
+  "content_type": "text/event-stream",
+  "events": [
+    {
+      "data": {
+        "choices": [
+          {
+            "delta": {
+              "content": "Prince Hamlet of Denmark seeks revenge on his uncle Claudius, who murdered Hamlet's father and took the throne.",
+              "role": "assistant"
+            },
+            "finish_reason": null,
+            "index": 0,
+            "logprobs": null
+          }
+        ],
+        "created": "[timestamp]",
+        "id": "[uuid]",
+        "model": "case/amazon.nova-pro-v1:0",
+        "object": "chat.completion.chunk"
+      },
+      "event": null
+    },
+    {
+      "data": {
+        "choices": [
+          {
+            "delta": {},
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null
+          }
+        ],
+        "created": "[timestamp]",
+        "id": "[uuid]",
+        "model": "case/amazon.nova-pro-v1:0",
+        "object": "chat.completion.chunk"
+      },
+      "event": null
+    },
+    {
+      "data": {
+        "choices": [],
+        "created": "[timestamp]",
+        "id": "[uuid]",
+        "model": "case/amazon.nova-pro-v1:0",
+        "object": "chat.completion.chunk",
+        "usage": {
+          "completion_tokens": 28,
+          "completion_tokens_details": {
+            "accepted_prediction_tokens": 0,
+            "audio_tokens": 0,
+            "reasoning_tokens": 0,
+            "rejected_prediction_tokens": 0
+          },
+          "prompt_tokens": 1330,
+          "prompt_tokens_details": {
+            "audio_tokens": 0,
+            "cache_write_tokens": 256,
+            "cached_tokens": 1024
+          },
+          "total_tokens": 1358
+        }
+      },
+      "event": null
+    },
+    {
+      "data": "[DONE]",
+      "event": null
+    }
+  ],
+  "status": 200
+}

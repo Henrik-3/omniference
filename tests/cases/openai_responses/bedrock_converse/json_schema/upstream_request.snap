@@ -1,0 +1,8 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_responses/bedrock_converse/json_schema
+input_file: tests/cases/openai_responses/bedrock_converse/json_schema/client_request.json
+---
+{
+  "requests": []
+}

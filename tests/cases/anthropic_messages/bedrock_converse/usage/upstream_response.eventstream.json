@@ -1,0 +1,44 @@
+[
+  {
+    "event": "messageStart",
+    "payload": {
+      "role": "assistant"
+    }
+  },
+  {
+    "event": "contentBlockDelta",
+    "payload": {
+      "contentBlockIndex": 0,
+      "delta": {
+        "text": "Prince Hamlet of Denmark seeks revenge on his uncle Claudius, who murdered Hamlet's father and took the throne."
+      }
+    }
+  },
+  {
+    "event": "contentBlockStop",
+    "payload": {
+      "contentBlockIndex": 0
+    }
+  },
+  {
+    "event": "messageStop",
+    "payload": {
+      "stopReason": "end_turn"
+    }
+  },
+  {
+    "event": "metadata",
+    "payload": {
+      "usage": {
+        "inputTokens": 50,
+        "outputTokens": 28,
+        "totalTokens": 78,
+        "cacheReadInputTokens": 1024,
+        "cacheWriteInputTokens": 256
+      },
+      "metrics": {
+        "latencyMs": 420
+      }
+    }
+  }
+]

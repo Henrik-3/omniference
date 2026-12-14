@@ -1,0 +1,90 @@
+[
+  {
+    "event": "messageStart",
+    "payload": {
+      "role": "assistant"
+    }
+  },
+  {
+    "event": "contentBlockDelta",
+    "payload": {
+      "contentBlockIndex": 0,
+      "delta": {
+        "reasoningContent": {
+          "text": "17 * 24 = 17 * 20 + 17 * 4. "
+        }
+      }
+    }
+  },
+  {
+    "event": "contentBlockDelta",
+    "payload": {
+      "contentBlockIndex": 0,
+      "delta": {
+        "reasoningContent": {
+          "text": "That is 340 + 68 = 408."
+        }
+      }
+    }
+  },
+  {
+    "event": "contentBlockDelta",
+    "payload": {
+      "contentBlockIndex": 0,
+      "delta": {
+        "reasoningContent": {
+          "signature": "EqoBCkgIBxABGAIiQOSIGNATURE0123456789=="
+        }
+      }
+    }
+  },
+  {
+    "event": "contentBlockStop",
+    "payload": {
+      "contentBlockIndex": 0
+    }
+  },
+  {
+    "event": "contentBlockDelta",
+    "payload": {
+      "contentBlockIndex": 1,
+      "delta": {
+        "text": "17 * 24 "
+      }
+    }
+  },
+  {
+    "event": "contentBlockDelta",
+    "payload": {
+      "contentBlockIndex": 1,
+      "delta": {
+        "text": "is **408**."
+      }
+    }
+  },
+  {
+    "event": "contentBlockStop",
+    "payload": {
+      "contentBlockIndex": 1
+    }
+  },
+  {
+    "event": "messageStop",
+    "payload": {
+      "stopReason": "end_turn"
+    }
+  },
+  {
+    "event": "metadata",
+    "payload": {
+      "usage": {
+        "inputTokens": 24,
+        "outputTokens": 61,
+        "totalTokens": 85
+      },
+      "metrics": {
+        "latencyMs": 1200
+      }
+    }
+  }
+]
