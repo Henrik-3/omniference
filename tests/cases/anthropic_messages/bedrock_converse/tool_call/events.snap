@@ -1,0 +1,53 @@
+---
+source: tests/unit/case_matrix.rs
+description: anthropic_messages/bedrock_converse/tool_call
+input_file: tests/cases/anthropic_messages/bedrock_converse/tool_call/client_request.json
+---
+[
+  {
+    "ToolCallStart": {
+      "args_json": {},
+      "id": "tooluse_Kq3vXw2dTn6yHjRzU1bPaA",
+      "name": "get_weather"
+    }
+  },
+  {
+    "ToolCallDelta": {
+      "args_delta_json": "{\"city\":",
+      "id": "tooluse_Kq3vXw2dTn6yHjRzU1bPaA"
+    }
+  },
+  {
+    "ToolCallDelta": {
+      "args_delta_json": "\"Berlin\"}",
+      "id": "tooluse_Kq3vXw2dTn6yHjRzU1bPaA"
+    }
+  },
+  {
+    "ToolCallEnd": {
+      "args_json": {
+        "city": "Berlin"
+      },
+      "id": "tooluse_Kq3vXw2dTn6yHjRzU1bPaA"
+    }
+  },
+  {
+    "Tokens": {
+      "input": 58,
+      "output": 22
+    }
+  },
+  {
+    "OpenAIMetadata": {
+      "completion_tokens_details": null,
+      "prompt_tokens_details": {
+        "audio_tokens": 0,
+        "cache_write_tokens": 0,
+        "cached_tokens": 0
+      },
+      "service_tier": null,
+      "system_fingerprint": null
+    }
+  },
+  "Done"
+]

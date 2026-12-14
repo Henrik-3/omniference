@@ -1,0 +1,7 @@
+{
+  "model": "amazon.nova-pro-v1:0",
+  "input": "Write a limerick about Rust.",
+  "n": 2,
+  "max_output_tokens": 128,
+  "stream": false
+}

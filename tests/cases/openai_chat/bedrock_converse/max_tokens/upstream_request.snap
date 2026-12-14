@@ -1,0 +1,33 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_chat/bedrock_converse/max_tokens
+input_file: tests/cases/openai_chat/bedrock_converse/max_tokens/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "inferenceConfig": {
+          "maxTokens": 10
+        },
+        "messages": [
+          {
+            "content": [
+              {
+                "text": "Explain the history of the Roman Empire in detail."
+              }
+            ],
+            "role": "user"
+          }
+        ]
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/model/amazon.nova-pro-v1%3A0/converse-stream"
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "output": {
+    "message": {
+      "role": "assistant",
+      "content": [
+        {
+          "toolUse": {
+            "toolUseId": "tooluse_Kq3vXw2dTn6yHjRzU1bPaA",
+            "name": "get_weather",
+            "input": {
+              "city": "Berlin"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "stopReason": "tool_use",
+  "usage": {
+    "inputTokens": 71,
+    "outputTokens": 48,
+    "totalTokens": 119
+  },
+  "metrics": {
+    "latencyMs": 700
+  }
+}

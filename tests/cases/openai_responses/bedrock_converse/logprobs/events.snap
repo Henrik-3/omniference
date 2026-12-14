@@ -1,0 +1,9 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_responses/bedrock_converse/logprobs
+input_file: tests/cases/openai_responses/bedrock_converse/logprobs/client_request.json
+---
+{
+  "failed_at": "execute_chat",
+  "message": "invalid request: Bedrock Converse does not support logprobs"
+}

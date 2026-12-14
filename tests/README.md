@@ -117,7 +117,7 @@ the coverage grid prints one block per inbound family. Other scenario names run 
 
 | Inbound | Route | Providers | Scenarios |
 | ------- | ----- | --------- | --------- |
-| `openai_chat` | `/api/openai-compatible/v1/chat/completions` | `openai_compat`, `openai_responses` (ProviderKind `OpenAI`), `openrouter`, `anthropic`, `gemini` | `plain_text`, `multi_turn_system`, `image_input`, `tool_call`, `parallel_tool_calls`, `tool_result_roundtrip`, `reasoning`, `json_schema`, `refusal`, `max_tokens`, `usage`, `n_multiple`, `logprobs` |
+| `openai_chat` | `/api/openai-compatible/v1/chat/completions` | `openai_compat`, `openai_responses` (ProviderKind `OpenAI`), `openrouter`, `anthropic`, `gemini`, `bedrock_converse` (ProviderKind `Bedrock`) | `plain_text`, `multi_turn_system`, `image_input`, `tool_call`, `parallel_tool_calls`, `tool_result_roundtrip`, `reasoning`, `json_schema`, `refusal`, `max_tokens`, `usage`, `n_multiple`, `logprobs` |
 | `openai_responses` | `/api/openai/v1/responses` | same as chat | same as chat |
 | `anthropic_messages` | `/api/anthropic/v1/messages` | same as chat | same as chat without `n_multiple` and `logprobs`, live with `CASE_FILTER=anthropic_messages/` |
 | `openai_embeddings` | `/api/openai/v1/embeddings` | `openai_compat`, `openai_responses` | `single_input`, `batch_input`, `base64_encoding`, `upstream_error` |
@@ -135,7 +135,7 @@ Only providers whose adapter implements the operation are listed; a model of the
 | File | Meaning |
 | ---- | ------- |
 | `client_request.json` | Inbound request body. `model` is the provider-native id (it must exist in the catalog); the runner rewrites it to `case/<id>`. `stream` selects streaming. Image edits and transcriptions are multipart: every field is sent as a text part, except `files`, a list of `{field, filename, content_type, content}` (UTF-8 `content`) sent as file parts. |
-| `upstream_response.sse`, `.json`, `.txt` or `.mp3` | Exactly one; the fake provider's reply to the call, served as `text/event-stream`, `application/json`, `text/plain` or `audio/mpeg`. Model discovery is answered by the runner in each provider's format. |
+| `upstream_response.sse`, `.json`, `.txt`, `.mp3` or `.eventstream.json` | Exactly one; `.eventstream.json` (Bedrock ConverseStream) is an array of `{"event": "<type>", "payload": {...}}` or `{"exception": "<type>", "payload": {...}}` frames the runner encodes as `application/vnd.amazon.eventstream`; the fake provider's reply to the call, served as `text/event-stream`, `application/json`, `text/plain` or `audio/mpeg`. Model discovery is answered by the runner in each provider's format. |
 | `upstream_status` (optional) | HTTP status number (e.g. `400`) for the scripted chat reply; discovery always answers 200. Defaults to 200. |
 | `expect_unsupported` (optional) | Reason text. The case must fail cleanly instead of succeeding: direct path errors (conversion, `execute_chat` or an error event) and the HTTP path returns a non-2xx protocol error (`error.message`) or an SSE error event. Still snapshotted. |
 | `case.toml` (optional) | `vendor = "<slug>"` runs the scenario with that `catalog_provider_slug`, so the provider resolves the vendor profile from `catalog/providers/<slug>.toml`. Vendor quirks get their own scenario folder (e.g. `openai_chat/openai_compat/mistral_tool_ids/`); generic scenarios are not duplicated per vendor. |
@@ -205,7 +205,7 @@ unique, every `adapter` is a case directory with a live adapter and every `base_
 | Key        | Meaning                                                                                                  |
 | ---------- | -------------------------------------------------------------------------------------------------------- |
 | `id`       | Unique target id; labels results (`<inbound>/<id>/<scenario>`) and names the env overrides               |
-| `adapter`  | Case directory under `tests/cases/<inbound>/`: `openai_compat`, `openai_responses`, `openrouter`, `anthropic` or `gemini` |
+| `adapter`  | Case directory under `tests/cases/<inbound>/`: `openai_compat`, `openai_responses`, `openrouter`, `anthropic`, `gemini` or `bedrock_converse` |
 | `base_url` | Provider base URL; the adapter appends its own paths (`/v1/chat/completions`, `/v1/models`, ...)        |
 | `key_env`  | Environment variable holding the API key                                                                 |
 | `model`    | Default model (Part 2, and the matrix fallback described below)                                          |
