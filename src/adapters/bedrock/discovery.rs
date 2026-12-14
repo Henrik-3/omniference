@@ -39,7 +39,16 @@ fn modalities(value: &Value, key: &str) -> Vec<Modality> {
 	list.collect()
 }
 
-fn model(provider_name: &str, id: &str, name: &str, input: Vec<Modality>, output: Vec<Modality>) -> DiscoveredModel {
+/// AWS names a model's vendor in `providerName`; Anthropic models are served natively in Messages (InvokeModel).
+fn chat_protocol(summary: &Value) -> Option<Protocol> {
+	(summary["providerName"] == "Anthropic").then_some(Protocol::Messages)
+}
+
+fn model(provider_name: &str, id: &str, name: &str, source: Option<&Value>) -> DiscoveredModel {
+	let (input, output) = match source {
+		Some(source) => (modalities(source, "inputModalities"), modalities(source, "outputModalities")),
+		None => (vec![Modality::Text], vec![Modality::Text]),
+	};
 	DiscoveredModel {
 		id: format!("{}/{id}", provider_name.to_lowercase()),
 		name: name.to_string(),
@@ -52,6 +61,7 @@ fn model(provider_name: &str, id: &str, name: &str, input: Vec<Modality>, output
 		max_tokens: None,
 		pricing: None,
 		reasoning_budget: None,
+		chat_protocol: source.and_then(chat_protocol),
 	}
 }
 
@@ -67,8 +77,7 @@ pub(super) async fn discover(provider_name: &str, endpoint: &ProviderEndpoint) -
 		let output = modalities(summary, "outputModalities");
 		let Some(id) = summary["modelId"].as_str() else { continue };
 		if on_demand && output.contains(&Modality::Text) {
-			let name = summary["modelName"].as_str().unwrap_or(id);
-			models.push(model(provider_name, id, name, modalities(summary, "inputModalities"), output));
+			models.push(model(provider_name, id, summary["modelName"].as_str().unwrap_or(id), Some(summary)));
 		}
 	}
 
@@ -84,12 +93,8 @@ pub(super) async fn discover(provider_name: &str, endpoint: &ProviderEndpoint) -
 			let source = profile["models"][0]["modelArn"]
 				.as_str()
 				.and_then(|arn| arn.split_once("foundation-model/"))
-				.and_then(|(_, model_id)| by_id.get(model_id));
-			let (input, output) = match source {
-				Some(source) => (modalities(source, "inputModalities"), modalities(source, "outputModalities")),
-				None => (vec![Modality::Text], vec![Modality::Text]),
-			};
-			models.push(model(provider_name, id, profile["inferenceProfileName"].as_str().unwrap_or(id), input, output));
+				.and_then(|(_, model_id)| by_id.get(model_id).copied());
+			models.push(model(provider_name, id, profile["inferenceProfileName"].as_str().unwrap_or(id), source));
 		}
 		token = page["nextToken"].as_str().map(str::to_string);
 		if token.is_none() {
