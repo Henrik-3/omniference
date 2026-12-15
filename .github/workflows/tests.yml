@@ -38,10 +38,9 @@ jobs:
       - name: Test Google authentication offline
         run: cargo test --features google-auth --test omniference_tests integration::google_auth
 
-  # Codex cannot initialize its sandbox loopback on hosted Ubuntu 24.04.
   agent-clients:
     name: Sandboxed agent workflows
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -49,6 +48,9 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # Ubuntu 24.04's AppArmor blocks the user namespaces Codex's bwrap sandbox needs to bring up loopback.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Compile agent tests
         run: cargo test --test omniference_tests --no-run
       - name: Install pinned agent clients
