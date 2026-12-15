@@ -116,7 +116,7 @@ fn reject_unsupported(ir: &ChatRequestIR) -> Result<(), AdapterError> {
 	let sampling = &ir.sampling;
 	let unsupported = [
 		(sampling.top_k.is_some(), "top_k"),
-		(sampling.logprobs.is_some() || sampling.top_logprobs.is_some(), "logprobs"),
+		(sampling.logprobs == Some(true) || sampling.top_logprobs.is_some(), "logprobs"),
 		(
 			sampling.presence_penalty.is_some() || sampling.frequency_penalty.is_some(),
 			"presence_penalty and frequency_penalty",
