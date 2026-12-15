@@ -32,12 +32,7 @@ fn hmac(key: &[u8], data: &str) -> Vec<u8> {
 ///
 /// # Errors
 /// A streaming body cannot be hashed.
-pub fn sign(
-	request: &mut reqwest::Request,
-	credentials: &AwsCredentials,
-	service: &str,
-	now: chrono::DateTime<chrono::Utc>,
-) -> Result<(), AdapterError> {
+pub fn sign(request: &mut reqwest::Request, credentials: &AwsCredentials, service: &str, now: chrono::DateTime<chrono::Utc>) -> Result<(), AdapterError> {
 	let body = match request.body() {
 		None => &[][..],
 		Some(body) => body.as_bytes().ok_or_else(|| AdapterError::internal("SigV4 needs a request body held in memory"))?,

@@ -73,7 +73,9 @@ pub(super) async fn discover(provider_name: &str, endpoint: &ProviderEndpoint) -
 
 	let mut models = Vec::new();
 	for summary in summaries {
-		let on_demand = summary["inferenceTypesSupported"].as_array().is_some_and(|types| types.iter().any(|kind| kind == "ON_DEMAND"));
+		let on_demand = summary["inferenceTypesSupported"]
+			.as_array()
+			.is_some_and(|types| types.iter().any(|kind| kind == "ON_DEMAND"));
 		let output = modalities(summary, "outputModalities");
 		let Some(id) = summary["modelId"].as_str() else { continue };
 		if on_demand && output.contains(&Modality::Text) {
@@ -89,7 +91,9 @@ pub(super) async fn discover(provider_name: &str, endpoint: &ProviderEndpoint) -
 		}
 		let page = get(provider_name, endpoint, "/inference-profiles", &query).await?;
 		for profile in page["inferenceProfileSummaries"].as_array().into_iter().flatten() {
-			let Some(id) = profile["inferenceProfileId"].as_str().filter(|_| profile["status"] == "ACTIVE") else { continue };
+			let Some(id) = profile["inferenceProfileId"].as_str().filter(|_| profile["status"] == "ACTIVE") else {
+				continue;
+			};
 			let source = profile["models"][0]["modelArn"]
 				.as_str()
 				.and_then(|arn| arn.split_once("foundation-model/"))
