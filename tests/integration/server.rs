@@ -26,6 +26,17 @@ mod server_lifecycle {
 		let models = service.list_models().await;
 		assert!(models.is_empty());
 	}
+
+	#[tokio::test]
+	async fn accepted_connections_send_small_writes_without_delay() {
+		use axum::serve::Listener;
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let address = listener.local_addr().unwrap();
+		let mut listener = omniference::server::no_delay(listener);
+		let _client = tokio::net::TcpStream::connect(address).await.unwrap();
+		let (accepted, _) = listener.accept().await;
+		assert!(accepted.nodelay().unwrap(), "stream events would wait for the client's delayed ACK");
+	}
 }
 
 #[cfg(test)]

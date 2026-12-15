@@ -117,7 +117,7 @@ async fn main() -> anyhow::Result<()> {
 	println!("   Try the Omniference API: http://localhost:3000/ai/api/openai/v1/models");
 
 	let listener = tokio::net::TcpListener::bind(addr).await?;
-	axum::serve(listener, app).await?;
+	axum::serve(omniference::server::no_delay(listener), app).await?;
 
 	Ok(())
 }
