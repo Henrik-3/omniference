@@ -38,17 +38,33 @@ fn raw(ir: &mut ChatRequestIR, beta: Option<&str>) {
 
 fn stream_body() -> Vec<u8> {
 	let mut body = chunk(json!({"type": "message_start", "message": {"id": "msg_1", "usage": {"input_tokens": 5, "output_tokens": 1}}}));
-	body.extend(chunk(json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}})));
-	body.extend(chunk(json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hmm ü"}})));
-	body.extend(chunk(json!({"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig"}})));
+	body.extend(chunk(
+		json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}),
+	));
+	body.extend(chunk(
+		json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hmm ü"}}),
+	));
+	body.extend(chunk(
+		json!({"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig"}}),
+	));
 	body.extend(chunk(json!({"type": "content_block_stop", "index": 0})));
-	body.extend(chunk(json!({"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}})));
-	body.extend(chunk(json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "Hello 👋"}})));
+	body.extend(chunk(
+		json!({"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}}),
+	));
+	body.extend(chunk(
+		json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "Hello 👋"}}),
+	));
 	body.extend(chunk(json!({"type": "content_block_stop", "index": 1})));
-	body.extend(chunk(json!({"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "id": "toolu_1", "name": "lookup"}})));
-	body.extend(chunk(json!({"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "{\"a\":1}"}})));
+	body.extend(chunk(
+		json!({"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "id": "toolu_1", "name": "lookup"}}),
+	));
+	body.extend(chunk(
+		json!({"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "{\"a\":1}"}}),
+	));
 	body.extend(chunk(json!({"type": "content_block_stop", "index": 2})));
-	body.extend(chunk(json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 7}})));
+	body.extend(chunk(
+		json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 7}}),
+	));
 	body.extend(chunk(json!({"type": "message_stop"})));
 	body
 }
@@ -100,9 +116,20 @@ async fn stream_maps_text_thinking_tools_and_raw_events() {
 	raw(&mut request, None);
 	let (events, mut upstream) = run(eventstream(stream_body()), request).await;
 	assert!(upstream.requests()[0].json.get("anthropic_beta").is_none());
-	assert!(events.iter().any(|e| matches!(e, StreamEvent::TextDelta { content } if content == "Hello 👋")), "{events:?}");
-	assert!(events.iter().any(|e| matches!(e, StreamEvent::ReasoningBlock { block } if block.signature.as_deref() == Some("sig"))));
-	assert!(events.iter().any(|e| matches!(e, StreamEvent::ToolCallEnd { id, args_json } if id == "toolu_1" && args_json == &json!({"a": 1}))));
+	assert!(
+		events.iter().any(|e| matches!(e, StreamEvent::TextDelta { content } if content == "Hello 👋")),
+		"{events:?}"
+	);
+	assert!(
+		events
+			.iter()
+			.any(|e| matches!(e, StreamEvent::ReasoningBlock { block } if block.signature.as_deref() == Some("sig")))
+	);
+	assert!(
+		events
+			.iter()
+			.any(|e| matches!(e, StreamEvent::ToolCallEnd { id, args_json } if id == "toolu_1" && args_json == &json!({"a": 1})))
+	);
 	let names: Vec<_> = events
 		.iter()
 		.filter_map(|e| match e {
@@ -129,7 +156,10 @@ async fn exception_frame_ends_the_stream_with_an_error() {
 	body.extend(exception("throttlingException", &json!({"message": "slow down"})));
 	body.extend(chunk(json!({"type": "message_stop"})));
 	let (events, _) = run(eventstream(body), ir(String::new(), true)).await;
-	assert!(matches!(events.last(), Some(StreamEvent::Error { code, message }) if code == "rate_limit_exceeded" && message == "slow down"), "{events:?}");
+	assert!(
+		matches!(events.last(), Some(StreamEvent::Error { code, message }) if code == "rate_limit_exceeded" && message == "slow down"),
+		"{events:?}"
+	);
 	assert!(!events.iter().any(|e| matches!(e, StreamEvent::Done)));
 }
 

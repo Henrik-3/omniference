@@ -1,7 +1,7 @@
 use crate::common::upstream::{FakeUpstream, Reply};
+use omniference::adapters::BedrockAdapter;
 use omniference::adapters::common::sigv4::sign;
 use omniference::catalog::Catalog;
-use omniference::adapters::BedrockAdapter;
 use omniference::*;
 use serde_json::json;
 
@@ -105,7 +105,9 @@ fn profile(id: &str, status: &str, model: &str) -> serde_json::Value {
 async fn upstream() -> FakeUpstream {
 	FakeUpstream::sequence(vec![
 		Reply::json(foundation_models()),
-		Reply::json(json!({"inferenceProfileSummaries": [profile("eu.amazon.nova-pro-v1:0", "ACTIVE", "amazon.nova-pro-v1:0"), profile("eu.old", "INACTIVE", "x")], "nextToken": "t2"})),
+		Reply::json(
+			json!({"inferenceProfileSummaries": [profile("eu.amazon.nova-pro-v1:0", "ACTIVE", "amazon.nova-pro-v1:0"), profile("eu.old", "INACTIVE", "x")], "nextToken": "t2"}),
+		),
 		Reply::json(json!({"inferenceProfileSummaries": [profile("eu.unknown", "ACTIVE", "unknown.model")]})),
 	])
 	.await

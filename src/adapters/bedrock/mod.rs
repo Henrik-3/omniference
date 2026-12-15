@@ -58,10 +58,15 @@ impl ChatAdapter for BedrockAdapter {
 			});
 			Ok(Box::new(Box::pin(events)))
 		} else {
-			let body = response.bytes().await.map_err(|error| AdapterError::http(format!("failed to read Converse response: {error}")))?;
-			let reply: serde_json::Value =
-				serde_json::from_slice(&body).map_err(|error| AdapterError::http(format!("failed to parse Converse response: {error}")))?;
-			Ok(Box::new(futures_util::stream::iter(stream::response_events(&reply, &crate::adapters::common::tools::shortened_tool_names(&ir))?)))
+			let body = response
+				.bytes()
+				.await
+				.map_err(|error| AdapterError::http(format!("failed to read Converse response: {error}")))?;
+			let reply: serde_json::Value = serde_json::from_slice(&body).map_err(|error| AdapterError::http(format!("failed to parse Converse response: {error}")))?;
+			Ok(Box::new(futures_util::stream::iter(stream::response_events(
+				&reply,
+				&crate::adapters::common::tools::shortened_tool_names(&ir),
+			)?)))
 		}
 	}
 }
