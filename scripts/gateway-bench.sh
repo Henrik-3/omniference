@@ -16,7 +16,7 @@ export OMNIFERENCE_OFFLINE=1 RUST_LOG=${RUST_LOG:-warn}
 
 cargo build --release --example gateway_bench
 BIN=target/release/examples/gateway_bench
-rm -rf "$OUT" && mkdir -p "$OUT"
+mkdir -p "$OUT" && rm -f "$OUT"/{direct,omniference-accounting,omniference-bare}-{false,true}.json "$OUT/usage.jsonl" "$OUT/results.md"
 PIDS=()
 trap 'kill "${PIDS[@]}" 2>/dev/null || true' EXIT
 
