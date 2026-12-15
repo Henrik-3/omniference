@@ -18,6 +18,7 @@ pub const RESERVED_EXTRA_BODY_PATHS: &[&str] = &[
 	"stream_options",
 	"tools",
 	"tool_choice",
+	"toolConfig",
 	"n",
 	"generation_config.tool_choice",
 	"provider.only",

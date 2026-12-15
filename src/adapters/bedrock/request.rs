@@ -50,6 +50,10 @@ pub(super) fn converse_request(ir: &ChatRequestIR) -> Result<Value, AdapterError
 	for (role, blocks) in &mut messages {
 		if *role == "assistant" {
 			blocks.sort_by_key(|block| block.get("reasoningContent").is_none());
+		} else if blocks.iter().any(|block| block.get("document").is_some()) && !blocks.iter().any(|block| block.get("text").is_some()) {
+			return Err(AdapterError::invalid(
+				"Bedrock Converse needs a text block next to a document in the same user message",
+			));
 		}
 	}
 
@@ -57,7 +61,7 @@ pub(super) fn converse_request(ir: &ChatRequestIR) -> Result<Value, AdapterError
 		.iter()
 		.flat_map(|(_, blocks)| blocks)
 		.any(|block| block.get("toolUse").is_some() || block.get("toolResult").is_some());
-	let tool_config = tool_config(ir, has_tool_blocks, cache)?;
+	let tool_config = tool_config(ir, has_tool_blocks)?;
 
 	if cache {
 		if !system.is_empty() {
@@ -92,6 +96,16 @@ pub(super) fn converse_request(ir: &ChatRequestIR) -> Result<Value, AdapterError
 	if !inference.is_empty() {
 		body.insert("inferenceConfig".into(), Value::Object(inference));
 	}
+	if let Some(ResponseFormat::JsonSchema { name, description, schema, .. }) = &ir.response_format {
+		let mut json_schema = json!({"schema": schema.to_string(), "name": name});
+		if let Some(description) = description.as_ref().filter(|description| !description.trim().is_empty()) {
+			json_schema["description"] = json!(description);
+		}
+		body.insert(
+			"outputConfig".into(),
+			json!({"textFormat": {"type": "json_schema", "structure": {"jsonSchema": json_schema}}}),
+		);
+	}
 	if let Some(fields) = reasoning_fields(ir.reasoning.as_ref())? {
 		body.insert("additionalModelRequestFields".into(), fields);
 	}
@@ -110,10 +124,7 @@ fn reject_unsupported(ir: &ChatRequestIR) -> Result<(), AdapterError> {
 		(sampling.seed.is_some(), "seed"),
 		(sampling.logit_bias.is_some(), "logit_bias"),
 		(sampling.parallel_tool_calls == Some(false), "parallel_tool_calls: false"),
-		(
-			matches!(ir.response_format, Some(ResponseFormat::JsonObject | ResponseFormat::JsonSchema { .. })),
-			"response_format",
-		),
+		(matches!(ir.response_format, Some(ResponseFormat::JsonObject)), "response_format json_object"),
 		(ir.audio_output.is_some(), "audio output"),
 		(ir.web_search_options.is_some(), "web_search_options"),
 		(ir.prediction.is_some(), "prediction"),
@@ -241,7 +252,7 @@ fn tool_result(message: &Message) -> Result<Value, AdapterError> {
 	}}))
 }
 
-fn tool_config(ir: &ChatRequestIR, has_tool_blocks: bool, cache: bool) -> Result<Option<Value>, AdapterError> {
+fn tool_config(ir: &ChatRequestIR, has_tool_blocks: bool) -> Result<Option<Value>, AdapterError> {
 	if matches!(ir.tool_choice, ToolChoice::None) {
 		if has_tool_blocks {
 			return Err(AdapterError::invalid(
@@ -280,9 +291,6 @@ fn tool_config(ir: &ChatRequestIR, has_tool_blocks: bool, cache: bool) -> Result
 	}
 	if tools.is_empty() {
 		return Ok(None);
-	}
-	if cache {
-		tools.push(cache_point());
 	}
 	let mut config = json!({"tools": tools});
 	match &ir.tool_choice {

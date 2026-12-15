@@ -89,7 +89,6 @@ pub(super) fn events(
 		let mut decoder = EventStreamDecoder::new();
 		let mut blocks: HashMap<u64, Block> = HashMap::new();
 		let mut stop_reason: Option<String> = None;
-		let mut usage: Option<Value> = None;
 
 		loop {
 			let chunk = match read_stream_chunk(&mut response, timeout, &cancel).await {
@@ -155,7 +154,13 @@ pub(super) fn events(
 					Some("messageStop") => {
 						stop_reason = Some(body.get("stopReason").and_then(Value::as_str).unwrap_or("end_turn").to_string());
 					}
-					Some("metadata") => usage = body.get("usage").cloned(),
+					Some("metadata") => {
+						if let Some(usage) = body.get("usage") {
+							for event in usage_events(usage) {
+								yield event;
+							}
+						}
+					}
 					_ => {}
 				}
 			}
@@ -168,11 +173,6 @@ pub(super) fn events(
 			};
 			return;
 		};
-		if let Some(usage) = usage {
-			for event in usage_events(&usage) {
-				yield event;
-			}
-		}
 		if let Some(event) = finish_event(&stop_reason) {
 			yield event;
 		}

@@ -118,6 +118,7 @@ async fn image_and_document() {
 						filename: Some("my.report_v2.pdf".to_string()),
 						file_data: Some("data:application/pdf;base64,REVG".to_string()),
 					},
+					ContentPart::Text("see".to_string()),
 				],
 			)],
 		)
@@ -128,6 +129,7 @@ async fn image_and_document() {
 		json!([
 			{"image": {"format": "jpeg", "source": {"bytes": "QUJD"}}},
 			{"document": {"format": "pdf", "name": "my-report-v2", "source": {"bytes": "REVG"}}},
+			{"text": "see"},
 		])
 	);
 }
@@ -340,7 +342,7 @@ async fn cache_points_are_opt_in() {
 	let enabled = sent(build(Some(AnthropicCacheConfig { enabled: true, ttl: None }))).await;
 	let point = json!({"cachePoint": {"type": "default"}});
 	assert_eq!(enabled["system"][1], point);
-	assert_eq!(enabled["toolConfig"]["tools"][1], point);
+	assert_eq!(enabled["toolConfig"]["tools"].as_array().map(Vec::len), Some(1));
 	assert_eq!(enabled["messages"][0]["content"][1], point);
 }
 
@@ -362,6 +364,20 @@ async fn unsupported_requests_are_invalid() {
 		let mut ir = ir(u, vec![text(Role::User, "hi")]);
 		ir.response_format = Some(ResponseFormat::JsonObject);
 		ir
+	})
+	.await;
+	refused(|u| {
+		ir(
+			u,
+			vec![message(
+				Role::User,
+				vec![ContentPart::File {
+					file_id: None,
+					filename: Some("a.pdf".to_string()),
+					file_data: Some("data:application/pdf;base64,REVG".to_string()),
+				}],
+			)],
+		)
 	})
 	.await;
 	refused(|u| {
@@ -460,4 +476,37 @@ async fn unsupported_requests_are_invalid() {
 		ir
 	})
 	.await;
+}
+
+#[tokio::test]
+async fn extra_body_cannot_replace_tool_config() {
+	let body = sent(|u| {
+		let mut ir = ir(u, vec![text(Role::User, "hi")]);
+		ir.tools = vec![tool("a")];
+		ir.extra_body.insert("toolConfig".into(), json!({"tools": []}));
+		ir
+	})
+	.await;
+	assert_eq!(body["toolConfig"]["tools"].as_array().map(Vec::len), Some(1));
+}
+
+#[tokio::test]
+async fn json_schema_becomes_output_config() {
+	let body = sent(|u| {
+		let mut ir = ir(u, vec![text(Role::User, "hi")]);
+		ir.response_format = Some(ResponseFormat::JsonSchema {
+			name: "person".to_string(),
+			description: Some("A person".to_string()),
+			schema: json!({"type": "object"}),
+			strict: Some(false),
+		});
+		ir
+	})
+	.await;
+	assert_eq!(
+		body["outputConfig"],
+		json!({"textFormat": {"type": "json_schema", "structure": {"jsonSchema": {
+			"schema": "{\"type\":\"object\"}", "name": "person", "description": "A person"
+		}}}})
+	);
 }
