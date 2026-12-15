@@ -4,5 +4,41 @@ description: openai_chat/bedrock_converse/json_schema
 input_file: tests/cases/openai_chat/bedrock_converse/json_schema/client_request.json
 ---
 {
-  "requests": []
+  "requests": [
+    {
+      "body": {
+        "inferenceConfig": {
+          "maxTokens": 256
+        },
+        "messages": [
+          {
+            "content": [
+              {
+                "text": "Extract the person: Ada Lovelace died at age 36."
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "outputConfig": {
+          "textFormat": {
+            "structure": {
+              "jsonSchema": {
+                "name": "person",
+                "schema": "{\"additionalProperties\":false,\"properties\":{\"age\":{\"type\":\"integer\"},\"name\":{\"type\":\"string\"}},\"required\":[\"name\",\"age\"],\"type\":\"object\"}"
+              }
+            },
+            "type": "json_schema"
+          }
+        }
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/model/amazon.nova-pro-v1%3A0/converse"
+    }
+  ]
 }
