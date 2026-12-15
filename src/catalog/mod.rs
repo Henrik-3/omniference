@@ -16,7 +16,7 @@ pub use openrouter_meta::{
 	EndpointPercentiles, OpenRouterCatalogModel, OpenRouterCatalogPricing, OpenRouterEndpoint, OpenRouterModelEndpoints, OpenRouterProvider, fetch_model_endpoints,
 	OpenRouterPricingOverride, endpoint_pricing, fetch_providers, fetch_public_models, fetch_user_models, pricing_from_catalog,
 };
-pub use schema::{CatalogEntry, ContextTier, Limits, ModelPricing, PricingRates, ServiceTierPricing, TimeWindow, Weekday};
+pub use schema::{CatalogEntry, ContextTier, Limits, ModelPricing, PRICING_REGIONS, PricingRates, RegionMultiplier, ServiceTierPricing, TimeWindow, Weekday};
 
 use crate::types::{DiscoveredModel, Modality, ModelCapabilitiesWithModalities, ProviderConfig};
 use schema::CatalogKey;
@@ -86,7 +86,7 @@ impl Catalog {
 		let data = self.data.read().await;
 		let mut entry = data.catalog_entry(provider, model_id, live_facts).unwrap_or_default();
 		if let Some(pricing) = data.pricing_override(provider, model_id) {
-			entry.pricing = Some(pricing.clone());
+			entry.pricing = Some(pricing);
 		}
 		(!entry.is_empty()).then_some(entry)
 	}
@@ -153,7 +153,7 @@ impl Catalog {
 
 	/// Returns only the host-supplied price for a model, ignoring models.dev and the TOML overrides.
 	pub async fn pricing_override(&self, provider: &ProviderConfig, model_id: &str) -> Option<ModelPricing> {
-		self.data.read().await.pricing_override(provider, model_id).cloned()
+		self.data.read().await.pricing_override(provider, model_id)
 	}
 
 	/// The fully merged configured pricing for a model across all catalog layers.
@@ -327,11 +327,13 @@ impl CatalogData {
 			entry = entry.merge(override_entry.clone());
 		}
 
+		entry.pricing = entry.pricing.map(|pricing| pricing.in_region(provider.endpoint.options.region.as_deref()));
 		(!entry.is_empty()).then_some(entry)
 	}
 
-	fn pricing_override(&self, provider: &ProviderConfig, model_id: &str) -> Option<&ModelPricing> {
-		self.pricing_overrides.get(&provider.name).and_then(|models| models.get(model_id))
+	fn pricing_override(&self, provider: &ProviderConfig, model_id: &str) -> Option<ModelPricing> {
+		let pricing = self.pricing_overrides.get(&provider.name)?.get(model_id)?;
+		Some(pricing.clone().in_region(provider.endpoint.options.region.as_deref()))
 	}
 }
 

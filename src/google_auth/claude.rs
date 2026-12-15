@@ -52,7 +52,11 @@ fn provider(name: &str, base_url: String, slug: &str, models: Option<Vec<Configu
 		endpoint: ProviderEndpoint {
 			kind: ProviderKind::Anthropic,
 			base_url,
-			options: EndpointOptions { google_auth: Some(auth), models, aws: None },
+			options: EndpointOptions {
+				google_auth: Some(auth),
+				models,
+				..EndpointOptions::default()
+			},
 			api_key: None,
 			extra_headers: Default::default(),
 			timeout: None,

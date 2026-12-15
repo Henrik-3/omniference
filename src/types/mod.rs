@@ -140,6 +140,10 @@ pub struct EndpointOptions {
 	/// AWS credentials: requests are signed with SigV4 instead of sending `api_key` as a bearer token.
 	#[serde(default, skip_serializing)]
 	pub aws: Option<AwsCredentials>,
+	/// Where the provider processes requests, for regional catalog prices: one of
+	/// [`crate::catalog::PRICING_REGIONS`] such as `us` or `eu`. `None` is `global`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub region: Option<String>,
 }
 
 /// AWS SigV4 credentials for Amazon Bedrock. Never serialized; secrets are redacted from `Debug`.

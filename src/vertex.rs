@@ -34,7 +34,7 @@ fn chat_endpoint(base_url: String, path: String, models: Vec<ConfiguredModel>, a
 		options: EndpointOptions {
 			google_auth: Some(auth),
 			models: Some(models),
-			aws: None,
+			..EndpointOptions::default()
 		},
 	}
 }
