@@ -112,15 +112,22 @@ impl ChatAdapter for AnthropicAdapter {
 		}
 
 		request = crate::adapters::common::http::vendor_and_endpoint_headers(request, &ir.model.provider);
+		// Once the body is written, the request's other copies are freed here instead of staying for the whole reply.
+		drop(payload);
+		let streaming = ir.stream;
+		let model = {
+			let ir = ir;
+			ir.model
+		};
 
-		let resp = crate::adapters::common::http::send_with_timeout(request, &ir.model.provider.endpoint, ir.stream).await?;
+		let resp = crate::adapters::common::http::send_with_timeout(request, &model.provider.endpoint, streaming).await?;
 
 		if !resp.status().is_success() {
-			return Err(crate::adapters::common::upstream::http_error(resp, &ir.model.provider.endpoint, &ir.model.provider.name).await);
+			return Err(crate::adapters::common::upstream::http_error(resp, &model.provider.endpoint, &model.provider.name).await);
 		}
 		let request_id = resp.headers().get("request-id").and_then(|value| value.to_str().ok()).map(str::to_string);
 
-		if ir.stream {
+		if streaming {
 			let s = stream::events(resp, timeout, cancel, request_id, preserve_anthropic_wire);
 
 			Ok(Box::new(Box::pin(s.map(|r: Result<StreamEvent, AdapterError>| match r {

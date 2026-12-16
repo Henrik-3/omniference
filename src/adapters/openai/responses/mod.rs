@@ -168,41 +168,42 @@ impl OpenAIResponsesAdapter {
 		dialect: &'static dyn ResponsesDialect,
 	) -> Result<Box<dyn futures_util::Stream<Item = StreamEvent> + Send + Unpin>, AdapterError> {
 		let preserve_openai_wire = ir.openai_responses_request.is_some();
-		let vendor = ir.model.provider.resolved_profile.as_deref();
+		let vendor = ir.model.provider.resolved_profile.clone();
 		if ir.reasoning.as_ref().is_some_and(|reasoning| reasoning.budget_tokens.is_some()) && !dialect.takes_reasoning_budget() {
 			return Err(AdapterError::invalid("the Responses API does not support reasoning token budgets; use a reasoning effort"));
 		}
-		let mut request_body = self.build_openai_request(&ir, dialect)?;
-		dialect.patch_request(&mut request_body, &ir)?;
-		let mut payload = crate::adapters::common::extra_body::merge_extra_body(&request_body, &ir.extra_body)?;
-		if let Some(vendor) = vendor {
-			vendor.rules_for(Protocol::Responses).apply(&mut payload, vendor.vendor_name())?;
-		}
+		let shortened_names = crate::adapters::common::tools::shortened_tool_names(&ir);
+		let streaming = ir.stream;
+		// Once the body is written, the request's other copies are freed here instead of staying for the whole reply.
+		let (request, model) = {
+			#[allow(clippy::redundant_locals, reason = "moves the IR into the block, which frees what it does not return")]
+			let ir = ir;
+			let mut request_body = self.build_openai_request(&ir, dialect)?;
+			dialect.patch_request(&mut request_body, &ir)?;
+			let mut payload = crate::adapters::common::extra_body::merge_extra_body(&request_body, &ir.extra_body)?;
+			if let Some(vendor) = vendor.as_deref() {
+				vendor.rules_for(Protocol::Responses).apply(&mut payload, vendor.vendor_name())?;
+			}
+			let client = crate::adapters::common::http::shared_http_client().clone();
+			let url = ir.model.provider.endpoint.url(Protocol::Responses.path());
+			let mut request = client.post(&url).json(&payload);
+			if let Some(api_key) = &ir.model.provider.endpoint.api_key {
+				request = request.header("Authorization", format!("Bearer {}", api_key));
+			}
+			(crate::adapters::common::http::vendor_and_endpoint_headers(request, &ir.model.provider), ir.model)
+		};
+		let timeout = crate::adapters::common::http::endpoint_timeout(&model.provider.endpoint);
 
-		let client = crate::adapters::common::http::shared_http_client().clone();
-		let url = ir.model.provider.endpoint.url(Protocol::Responses.path());
-
-		let mut request = client.post(&url).json(&payload);
-
-		let timeout = crate::adapters::common::http::endpoint_timeout(&ir.model.provider.endpoint);
-
-		if let Some(api_key) = &ir.model.provider.endpoint.api_key {
-			request = request.header("Authorization", format!("Bearer {}", api_key));
-		}
-
-		request = crate::adapters::common::http::vendor_and_endpoint_headers(request, &ir.model.provider);
-
-		let resp = crate::adapters::common::http::send_with_timeout(request, &ir.model.provider.endpoint, ir.stream).await?;
+		let resp = crate::adapters::common::http::send_with_timeout(request, &model.provider.endpoint, streaming).await?;
 
 		if !resp.status().is_success() {
-			return Err(crate::adapters::common::upstream::http_error(resp, &ir.model.provider.endpoint, &ir.model.provider.name).await);
+			return Err(crate::adapters::common::upstream::http_error(resp, &model.provider.endpoint, &model.provider.name).await);
 		}
 
-		let shortened_names = crate::adapters::common::tools::shortened_tool_names(&ir);
-		let reported_cost = ir.model.provider.endpoint.reported_cost.clone();
+		let reported_cost = model.provider.endpoint.reported_cost.clone();
 		let header_cost = reported_cost.as_ref().and_then(|config| config.read_headers(resp.headers()));
 
-		if ir.stream {
+		if streaming {
 			let s = stream::events(resp, timeout, cancel, dialect, preserve_openai_wire, reported_cost);
 
 			Ok(Box::new(Box::pin(s.map(move |r: Result<StreamEvent, AdapterError>| match r {
