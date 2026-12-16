@@ -1,0 +1,28 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_ocr/openai_compat/document
+input_file: tests/cases/openai_ocr/openai_compat/document/client_request.json
+---
+{
+  "pages": [
+    {
+      "index": 0,
+      "markdown": "# Quarterly report\n\nRevenue grew 12% year over year."
+    }
+  ],
+  "provider_cost": null,
+  "usage": {
+    "cache_write_tokens": 0,
+    "cached_input_tokens": 0,
+    "input_audio_seconds": 0.0,
+    "input_audio_tokens": 0,
+    "input_characters": 0,
+    "input_tokens": 0,
+    "output_audio_tokens": 0,
+    "output_tokens": 0,
+    "pages": 1,
+    "reasoning_tokens": 0,
+    "requests": 1,
+    "searches": 0
+  }
+}

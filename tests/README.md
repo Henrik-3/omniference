@@ -122,6 +122,7 @@ the coverage grid prints one block per inbound family. Other scenario names run 
 | `anthropic_messages` | `/api/anthropic/v1/messages` | same as chat | same as chat without `n_multiple` and `logprobs`, live with `CASE_FILTER=anthropic_messages/` |
 | `openai_embeddings` | `/api/openai/v1/embeddings` | `openai_compat`, `openai_responses` | `single_input`, `batch_input`, `base64_encoding`, `upstream_error` |
 | `openai_rerank` | `/api/openai/v1/rerank` | `openai_compat` | `ranked`, `return_documents`, `upstream_error` |
+| `openai_ocr` | `/api/openai/v1/ocr` | `openai_compat`, `openai_responses` (vendor `mistral`) | `document`, `image`, `upstream_error` |
 | `openai_images` | `/api/openai/v1/images/generations` | `openai_compat`, `openai_responses`, `openrouter`, `gemini` | `generate`, `n_multiple`, `url_response` |
 | `openai_image_edits` | `/api/openai/v1/images/edits` (multipart) | same as images | `single_image`, `multiple_images`, `mask` |
 | `openai_transcriptions` | `/api/openai/v1/audio/transcriptions` (multipart) | `openai_compat`, `openai_responses` | `token_usage`, `duration_usage`, `text_format`, `stream`, `upstream_error` |

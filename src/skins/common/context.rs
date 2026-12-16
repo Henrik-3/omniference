@@ -127,6 +127,13 @@ impl SkinContext {
 		}
 	}
 
+	pub async fn ocr(&self, request: crate::types::OcrRequestIR) -> Result<crate::types::OcrResponse, crate::adapters::InferenceError> {
+		match &self.operations {
+			Operations::Service(service) => service.ocr(request).await,
+			Operations::Router(router) => router.route_ocr(request).await.map_err(crate::adapters::InferenceError::from_handler_error),
+		}
+	}
+
 	pub async fn decision(&self, request: crate::types::DecisionRequestIR) -> Result<crate::types::DecisionResponse, crate::adapters::InferenceError> {
 		match &self.operations {
 			Operations::Service(service) => service.decision(request).await,

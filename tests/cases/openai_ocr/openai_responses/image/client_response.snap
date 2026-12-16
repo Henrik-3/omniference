@@ -1,0 +1,29 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_ocr/openai_responses/image
+input_file: tests/cases/openai_ocr/openai_responses/image/client_request.json
+---
+{
+  "body": {
+    "document_annotation": null,
+    "model": "mistral-ocr-2512",
+    "pages": [
+      {
+        "dimensions": {
+          "dpi": 72,
+          "height": 64,
+          "width": 64
+        },
+        "images": [],
+        "index": 0,
+        "markdown": "STOP"
+      }
+    ],
+    "usage_info": {
+      "doc_size_bytes": 68,
+      "pages_processed": 1
+    }
+  },
+  "content_type": "application/json",
+  "status": 200
+}
