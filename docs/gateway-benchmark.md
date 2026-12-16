@@ -14,7 +14,16 @@ The script builds the example in release mode and starts three processes on loop
 
 - **Fake upstream** (`gateway_bench upstream`): an OpenAI-compatible server answering `/v1/models` and `/v1/chat/completions`. Every reply has 24 prompt and 16 completion tokens. A JSON reply is one body. A streamed reply has seven SSE events: role, four text deltas, finish, usage, then `[DONE]`. `DELAY_MS` adds a fixed delay before each reply. It defaults to 0 so the result is the gateway's own cost.
 - **Gateway** (`gateway_bench gateway`): `OmniferenceServer` with one `openai_compat` provider pointing at the fake upstream. The model has a price of USD 1 per 1M input tokens and USD 4 per 1M output tokens, so every request computes its cost.
-- **Load generator** (`gateway_bench load`): open loop at a fixed rate. Request *i* is due at `start + i / RPS` and is sent then, whether or not earlier requests have finished. Latency runs from the moment a request was due until its body ends. A gateway that falls behind cannot hide its queue behind a waiting client (coordinated omission). The first `WARMUP` seconds are left out. A request counts as OK only with a 2xx status and, when streamed, a body that ends with `[DONE]`.
+- **Load generator** (`gateway_bench load`): open loop at a fixed rate. Request *i* is due at `start + i / RPS` and is sent then, whether or not earlier requests have finished. Latency runs from the moment a request was due until its body ends. A gateway that falls behind cannot hide its queue behind a waiting client (coordinated omission). The first `WARMUP` seconds are left out. A request counts as OK only with a 2xx status and, when streamed, a body that ends with `[DONE]`. Achieved RPS is the OK requests divided by the time from the first to the last completed request, so long replies do not count against it.
+
+Hosts that benchmark closer to production (OxideChat's production profile does) can make both sides more realistic. These options are all off by default, and the results below use none of them:
+
+- **Upstream `--tokens N --token-ms M`:** the upstream sends N text deltas M ms apart after `--delay-ms`, so a streamed reply stays open for as long as a real one. Its usage reports N completion tokens and a quarter of the request's message bytes as prompt tokens.
+- **Load `--sizes-kb 1,4,16,64`:** requests cycle through bodies of these sizes, made of earlier conversation turns.
+- **Load `--clients N --keys-file keys.txt`:** spreads requests round-robin over N clients. Each client has its own connection pool and its own source address (127.1.0.1 upwards, Linux only), so per-IP limits see separate callers, and uses key `i % keys`.
+- **Load `--fresh-share F`:** that share of the clients keeps no idle connection, so each of their requests opens a new connection, including a TLS handshake.
+- **Load `--ca ca.pem`:** trusts a bench certificate authority for `https` targets.
+- **Load `--timeout S`:** the per-request timeout (default 30 s).
 
 Each run sends one fixed chat request (`max_tokens: 16`) to three targets:
 

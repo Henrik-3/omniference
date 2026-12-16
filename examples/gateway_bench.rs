@@ -2,10 +2,11 @@
 //! switched on or off, and an open-loop load generator. Method and results: docs/gateway-benchmark.md.
 //!
 //! ```text
-//! gateway_bench upstream --addr 127.0.0.1:4010 [--delay-ms 0]
+//! gateway_bench upstream --addr 127.0.0.1:4010 [--delay-ms 0] [--tokens 4] [--token-ms 0]
 //! gateway_bench gateway  --addr 127.0.0.1:4020 --upstream http://127.0.0.1:4010 [--accounting true] [--usage-log usage.jsonl]
 //! gateway_bench load     --url http://127.0.0.1:4020/api/openai-compatible/v1/chat/completions --model bench/bench-model
 //!                        [--key KEY] [--rps 300] [--duration 30] [--warmup 5] [--stream false] [--label NAME] [--out result.json]
+//!                        [--keys-file keys.txt] [--clients 1] [--fresh-share 0] [--sizes-kb 0] [--ca ca.pem] [--timeout 30]
 //! ```
 
 use axum::{
@@ -83,52 +84,80 @@ async fn main() -> anyhow::Result<()> {
 	}
 }
 
+/// How the fake upstream answers: `delay` before the first event, then `tokens` text deltas
+/// `token_gap` apart (the four bench words when `tokens` is 0).
+#[derive(Clone, Copy)]
+struct Pacing {
+	delay: Duration,
+	tokens: u32,
+	token_gap: Duration,
+}
+
 async fn upstream(args: &Args) -> anyhow::Result<()> {
-	let delay = Duration::from_millis(args.get("delay-ms", 0)?);
+	let pacing = Pacing {
+		delay: Duration::from_millis(args.get("delay-ms", 0)?),
+		tokens: args.get("tokens", 0)?,
+		token_gap: Duration::from_millis(args.get("token-ms", 0)?),
+	};
 	let app = axum::Router::new()
 		.route(
 			"/v1/models",
 			get(|| async { Json(json!({"object": "list", "data": [{"id": MODEL, "object": "model", "owned_by": PROVIDER}]})) }),
 		)
-		.route("/v1/chat/completions", post(move |Json(body): Json<Value>| completion(body, delay)));
+		.route("/v1/chat/completions", post(move |Json(body): Json<Value>| completion(body, pacing)));
 	let listener = tokio::net::TcpListener::bind(args.string("addr", "127.0.0.1:4010")).await?;
 	axum::serve(omniference::server::no_delay(listener), app).await?;
 	Ok(())
 }
 
-async fn completion(body: Value, delay: Duration) -> Response {
-	if !delay.is_zero() {
-		tokio::time::sleep(delay).await;
-	}
-	let usage = json!({"prompt_tokens": PROMPT_TOKENS, "completion_tokens": COMPLETION_TOKENS, "total_tokens": PROMPT_TOKENS + COMPLETION_TOKENS});
+async fn completion(body: Value, pacing: Pacing) -> Response {
+	let words: Vec<&str> = if pacing.tokens == 0 {
+		WORDS.to_vec()
+	} else {
+		vec![" token"; pacing.tokens as usize]
+	};
+	let completion_tokens = if pacing.tokens == 0 { COMPLETION_TOKENS } else { pacing.tokens };
+	let prompt_tokens = PROMPT_TOKENS.max(u32::try_from(body["messages"].to_string().len() / 4).unwrap_or(u32::MAX));
+	let usage = json!({"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens, "total_tokens": prompt_tokens + completion_tokens});
 	if body["stream"].as_bool() != Some(true) {
+		tokio::time::sleep(pacing.delay + pacing.token_gap * words.len() as u32).await;
 		return Json(json!({
 			"id": "chatcmpl-bench",
 			"object": "chat.completion",
 			"created": 0,
 			"model": MODEL,
-			"choices": [{"index": 0, "message": {"role": "assistant", "content": WORDS.concat()}, "finish_reason": "stop"}],
+			"choices": [{"index": 0, "message": {"role": "assistant", "content": words.concat()}, "finish_reason": "stop"}],
 			"usage": usage,
 		}))
 		.into_response();
 	}
 	let chunk = |choices: Value, usage: Value| {
 		let chunk = json!({"id": "chatcmpl-bench", "object": "chat.completion.chunk", "created": 0, "model": MODEL, "choices": choices, "usage": usage});
-		Ok::<_, std::convert::Infallible>(Bytes::from(format!("data: {chunk}\n\n")))
+		Bytes::from(format!("data: {chunk}\n\n"))
 	};
-	let mut events = vec![chunk(
-		json!([{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]),
-		Value::Null,
+	let mut events = vec![(
+		pacing.delay,
+		chunk(
+			json!([{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]),
+			Value::Null,
+		),
 	)];
-	events.extend(
-		WORDS
-			.iter()
-			.map(|word| chunk(json!([{"index": 0, "delta": {"content": word}, "finish_reason": null}]), Value::Null)),
-	);
-	events.push(chunk(json!([{"index": 0, "delta": {}, "finish_reason": "stop"}]), Value::Null));
-	events.push(chunk(json!([]), usage));
-	events.push(Ok(Bytes::from_static(b"data: [DONE]\n\n")));
-	([("content-type", "text/event-stream")], Body::from_stream(futures::stream::iter(events))).into_response()
+	events.extend(words.iter().map(|word| {
+		(
+			pacing.token_gap,
+			chunk(json!([{"index": 0, "delta": {"content": word}, "finish_reason": null}]), Value::Null),
+		)
+	}));
+	events.push((Duration::ZERO, chunk(json!([{"index": 0, "delta": {}, "finish_reason": "stop"}]), Value::Null)));
+	events.push((Duration::ZERO, chunk(json!([]), usage)));
+	events.push((Duration::ZERO, Bytes::from_static(b"data: [DONE]\n\n")));
+	let events = futures::stream::iter(events).then(|(wait, bytes)| async move {
+		if !wait.is_zero() {
+			tokio::time::sleep(wait).await;
+		}
+		Ok::<_, std::convert::Infallible>(bytes)
+	});
+	([("content-type", "text/event-stream")], Body::from_stream(events)).into_response()
 }
 
 /// Appends one JSON line per cost record, one `write` call each, like a host writing a usage row per request.
@@ -205,26 +234,73 @@ struct Sample {
 	outcome: Result<(), String>,
 }
 
+/// Request bodies of the given sizes in KiB, filled with earlier conversation turns; `0` is one short message.
+fn bodies(args: &Args, stream: bool) -> anyhow::Result<Vec<Bytes>> {
+	let model = args.string("model", "bench/bench-model");
+	args.string("sizes-kb", "0")
+		.split(',')
+		.map(|size| {
+			let size: usize = size.trim().parse().map_err(|_| anyhow::anyhow!("invalid --sizes-kb: {size}"))?;
+			let mut messages = Vec::new();
+			let turn = "The benchmark sends earlier turns of a conversation, like a chat client or a coding agent does. ".repeat(20);
+			while messages.iter().map(|message: &Value| message.to_string().len()).sum::<usize>() < size * 1024 {
+				let role = if messages.len() % 2 == 0 { "user" } else { "assistant" };
+				messages.push(json!({"role": role, "content": turn}));
+			}
+			if messages.len() % 2 == 1 {
+				messages.push(json!({"role": "assistant", "content": "Understood."}));
+			}
+			messages.push(json!({"role": "user", "content": "Say hello to the benchmark."}));
+			Ok(Bytes::from(
+				json!({"model": model, "messages": messages, "max_tokens": COMPLETION_TOKENS, "stream": stream}).to_string(),
+			))
+		})
+		.collect()
+}
+
+/// One client per simulated caller: with `--clients` above 1 each sends from its own loopback address
+/// (127.1.0.1 upwards, Linux only), so per-IP limits see separate callers, and a `--fresh-share` of them
+/// keep no idle connection, so each of their requests opens a new connection (and TLS session).
+fn clients(args: &Args) -> anyhow::Result<Vec<reqwest::Client>> {
+	let count: u32 = args.get("clients", 1)?;
+	let fresh_share: f64 = args.get("fresh-share", 0.0)?;
+	let timeout = Duration::from_secs_f64(args.get("timeout", 30.0)?);
+	let ca = match args.0.get("ca") {
+		Some(path) => Some(reqwest::Certificate::from_pem(&std::fs::read(path)?)?),
+		None => None,
+	};
+	(0..count.max(1))
+		.map(|i| {
+			let mut builder = reqwest::Client::builder().timeout(timeout);
+			if count > 1 {
+				builder = builder.local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::from(u32::from(std::net::Ipv4Addr::new(127, 1, 0, 1)) + i)));
+			}
+			if f64::from(i) < f64::from(count) * fresh_share {
+				builder = builder.pool_max_idle_per_host(0);
+			}
+			if let Some(ca) = &ca {
+				builder = builder.add_root_certificate(ca.clone());
+			}
+			Ok(builder.build()?)
+		})
+		.collect()
+}
+
 async fn load(args: &Args) -> anyhow::Result<()> {
 	let url = args.string("url", "http://127.0.0.1:4020/api/openai-compatible/v1/chat/completions");
-	let key = args.string("key", GATEWAY_KEY);
+	let keys: Vec<String> = match args.0.get("keys-file") {
+		Some(path) => std::fs::read_to_string(path)?.lines().filter(|line| !line.is_empty()).map(str::to_string).collect(),
+		None => vec![args.string("key", GATEWAY_KEY)],
+	};
 	let rps: f64 = args.get("rps", 300.0)?;
 	let duration = Duration::from_secs_f64(args.get("duration", 30.0)?);
 	let warmup = Duration::from_secs_f64(args.get("warmup", 5.0)?);
 	let stream: bool = args.get("stream", false)?;
-	if rps <= 0.0 {
-		anyhow::bail!("--rps must be positive");
+	if rps <= 0.0 || keys.is_empty() {
+		anyhow::bail!("--rps must be positive and --keys-file must list a key");
 	}
-	let body = Bytes::from(
-		json!({
-			"model": args.string("model", "bench/bench-model"),
-			"messages": [{"role": "user", "content": "Say hello to the benchmark."}],
-			"max_tokens": COMPLETION_TOKENS,
-			"stream": stream,
-		})
-		.to_string(),
-	);
-	let client = reqwest::Client::builder().timeout(Duration::from_secs(30)).build()?;
+	let bodies = bodies(args, stream)?;
+	let clients = clients(args)?;
 	let period = Duration::from_secs_f64(1.0 / rps);
 	let warm = (warmup.as_secs_f64() * rps).round() as u32;
 	let total = warm + (duration.as_secs_f64() * rps).round() as u32;
@@ -233,7 +309,12 @@ async fn load(args: &Args) -> anyhow::Result<()> {
 	for i in 0..total {
 		let scheduled = start + period * i;
 		tokio::time::sleep_until(scheduled.into()).await;
-		let request = client.post(&url).bearer_auth(&key).header("content-type", "application/json").body(body.clone());
+		let caller = i as usize % clients.len();
+		let request = clients[caller]
+			.post(&url)
+			.bearer_auth(&keys[caller % keys.len()])
+			.header("content-type", "application/json")
+			.body(bodies[i as usize % bodies.len()].clone());
 		let sender = sender.clone();
 		tokio::spawn(async move {
 			let (first_byte, outcome) = send(request, scheduled, stream).await;
@@ -315,7 +396,7 @@ fn report(samples: &[Sample], rps: f64, stream: bool) -> Value {
 			*errors.entry(kind.clone()).or_default() += 1;
 		}
 	}
-	let first = samples.iter().map(|sample| sample.scheduled).min().unwrap_or_default();
+	let first = samples.iter().map(|sample| sample.scheduled + sample.latency).min().unwrap_or_default();
 	let last = samples.iter().map(|sample| sample.scheduled + sample.latency).max().unwrap_or_default();
 	let window = (last - first).as_secs_f64();
 	let mean = latencies.iter().sum::<Duration>().as_secs_f64() * 1000.0 / latencies.len().max(1) as f64;
