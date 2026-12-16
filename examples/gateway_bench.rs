@@ -111,7 +111,11 @@ async fn upstream(args: &Args) -> anyhow::Result<()> {
 }
 
 async fn completion(body: Value, pacing: Pacing) -> Response {
-	let words: Vec<&str> = if pacing.tokens == 0 { WORDS.to_vec() } else { vec![" token"; pacing.tokens as usize] };
+	let words: Vec<&str> = if pacing.tokens == 0 {
+		WORDS.to_vec()
+	} else {
+		vec![" token"; pacing.tokens as usize]
+	};
 	let completion_tokens = if pacing.tokens == 0 { COMPLETION_TOKENS } else { pacing.tokens };
 	let prompt_tokens = PROMPT_TOKENS.max(u32::try_from(body["messages"].to_string().len() / 4).unwrap_or(u32::MAX));
 	let usage = json!({"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens, "total_tokens": prompt_tokens + completion_tokens});
@@ -133,13 +137,17 @@ async fn completion(body: Value, pacing: Pacing) -> Response {
 	};
 	let mut events = vec![(
 		pacing.delay,
-		chunk(json!([{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]), Value::Null),
+		chunk(
+			json!([{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]),
+			Value::Null,
+		),
 	)];
-	events.extend(
-		words
-			.iter()
-			.map(|word| (pacing.token_gap, chunk(json!([{"index": 0, "delta": {"content": word}, "finish_reason": null}]), Value::Null))),
-	);
+	events.extend(words.iter().map(|word| {
+		(
+			pacing.token_gap,
+			chunk(json!([{"index": 0, "delta": {"content": word}, "finish_reason": null}]), Value::Null),
+		)
+	}));
 	events.push((Duration::ZERO, chunk(json!([{"index": 0, "delta": {}, "finish_reason": "stop"}]), Value::Null)));
 	events.push((Duration::ZERO, chunk(json!([]), usage)));
 	events.push((Duration::ZERO, Bytes::from_static(b"data: [DONE]\n\n")));
@@ -243,7 +251,9 @@ fn bodies(args: &Args, stream: bool) -> anyhow::Result<Vec<Bytes>> {
 				messages.push(json!({"role": "assistant", "content": "Understood."}));
 			}
 			messages.push(json!({"role": "user", "content": "Say hello to the benchmark."}));
-			Ok(Bytes::from(json!({"model": model, "messages": messages, "max_tokens": COMPLETION_TOKENS, "stream": stream}).to_string()))
+			Ok(Bytes::from(
+				json!({"model": model, "messages": messages, "max_tokens": COMPLETION_TOKENS, "stream": stream}).to_string(),
+			))
 		})
 		.collect()
 }
