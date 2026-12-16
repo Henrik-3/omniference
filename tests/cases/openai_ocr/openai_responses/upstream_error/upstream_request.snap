@@ -1,0 +1,25 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_ocr/openai_responses/upstream_error
+input_file: tests/cases/openai_ocr/openai_responses/upstream_error/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "document": {
+          "document_url": "data:application/pdf;base64,JVBERi0xLjQK",
+          "type": "document_url"
+        },
+        "model": "mistral-ocr-2512"
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/ocr"
+    }
+  ]
+}

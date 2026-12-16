@@ -19,7 +19,7 @@ use omniference::{
 	adapters::{AnthropicAdapter, BedrockAdapter, GeminiAdapter, OpenAIAdapter, OpenAIResponsesAdapter, OpenRouterAdapter},
 	server::OmniferenceServer,
 	skins::{
-		AnthropicMessagesSkin, OpenAIAudioSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIImagesSkin, OpenAIRerankSkin, Skin, SystemOneSkin,
+		AnthropicMessagesSkin, OpenAIAudioSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIImagesSkin, OpenAIOcrSkin, OpenAIRerankSkin, Skin, SystemOneSkin,
 		openai::{OpenAIChatSkin, OpenAIResponsesSkin},
 	},
 	stream::StreamEvent,
@@ -82,7 +82,7 @@ pub(super) struct Inbound {
 	pub(super) scenarios: &'static [&'static str],
 }
 
-pub(super) const INBOUNDS: [Inbound; 11] = [
+pub(super) const INBOUNDS: [Inbound; 12] = [
 	Inbound {
 		name: "openai_chat",
 		route: "/api/openai-compatible/v1/chat/completions",
@@ -112,6 +112,12 @@ pub(super) const INBOUNDS: [Inbound; 11] = [
 		route: "/api/openai/v1/rerank",
 		providers: &["openai_compat", "openrouter"],
 		scenarios: &["ranked", "return_documents", "upstream_error"],
+	},
+	Inbound {
+		name: "openai_ocr",
+		route: "/api/openai/v1/ocr",
+		providers: &["openai_compat", "openai_responses"],
+		scenarios: &["document", "image", "upstream_error"],
 	},
 	Inbound {
 		name: "openai_images",
@@ -876,6 +882,11 @@ async fn run_operation_direct(case: &Case, body: &Value, kind: ProviderKind, bas
 			let request = OpenAIRerankSkin::external_to_ir(object, model).map_err(|error| format!("external_to_ir: {error}"))?;
 			let response = adapter.execute_rerank(request).await.map_err(|error| error.to_string())?;
 			Ok(json!({"results": response.results, "usage": response.usage, "provider_cost": response.provider_cost}))
+		}
+		"openai_ocr" => {
+			let request = OpenAIOcrSkin::external_to_ir(object, model).map_err(|error| format!("external_to_ir: {error}"))?;
+			let response = adapter.execute_ocr(request).await.map_err(|error| error.to_string())?;
+			Ok(json!({"pages": response.pages, "usage": response.usage, "provider_cost": response.provider_cost}))
 		}
 		"openai_decisions" | "systemone" => {
 			let request = if case.inbound == "systemone" {

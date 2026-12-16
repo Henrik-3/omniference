@@ -1,0 +1,9 @@
+{
+	"model": "mistral-ocr-2512",
+	"document": {
+		"type": "image_url",
+		"image_url": {
+			"url": "data:image/png;base64,iVBORw0KGgo="
+		}
+	}
+}

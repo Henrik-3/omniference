@@ -1,0 +1,17 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_ocr/openai_responses/upstream_error
+input_file: tests/cases/openai_ocr/openai_responses/upstream_error/client_request.json
+---
+{
+  "body": {
+    "error": {
+      "code": "3310",
+      "message": "Document could not be read: the PDF is encrypted",
+      "param": null,
+      "type": "invalid_request_error"
+    }
+  },
+  "content_type": "application/json",
+  "status": 400
+}

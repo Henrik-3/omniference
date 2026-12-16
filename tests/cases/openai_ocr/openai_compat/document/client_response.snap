@@ -1,0 +1,29 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_ocr/openai_compat/document
+input_file: tests/cases/openai_ocr/openai_compat/document/client_request.json
+---
+{
+  "body": {
+    "document_annotation": null,
+    "model": "mistral-ocr-2512",
+    "pages": [
+      {
+        "dimensions": {
+          "dpi": 200,
+          "height": 2200,
+          "width": 1700
+        },
+        "images": [],
+        "index": 0,
+        "markdown": "# Quarterly report\n\nRevenue grew 12% year over year."
+      }
+    ],
+    "usage_info": {
+      "doc_size_bytes": 3120,
+      "pages_processed": 1
+    }
+  },
+  "content_type": "application/json",
+  "status": 200
+}
