@@ -193,8 +193,13 @@ impl OpenAIChatSkin {
 			let mut completion_tokens_details = None;
 			let runs = if ir.openai_chat_request.is_some() { 1 } else { n };
 
+			// A copy is made only for each further run, so a single run sends the request without one.
+			let mut next = Some(ir);
 			for i in 0..runs {
-				let mut ir_i = ir.clone();
+				let Some(mut ir_i) = next.take() else { break };
+				if i + 1 < runs {
+					next = Some(ir_i.clone());
+				}
 				ir_i.metadata.insert("request_id".to_string(), Uuid::new_v4().to_string());
 				match run_once(&ctx, ir_i).await {
 					Ok((content, refusal, logprobs, tool_calls, usage, raw_response, metadata, finish_reason, reasoning_content, reasoning_blocks, annotations)) => {

@@ -111,42 +111,43 @@ impl ChatAdapter for OpenAIAdapter {
 		if ir.reasoning.as_ref().is_some_and(|reasoning| reasoning.budget_tokens.is_some()) {
 			return Err(AdapterError::invalid("Chat Completions does not support reasoning token budgets; use a reasoning effort"));
 		}
-		let mut openai_request = self.build_openai_request(&ir)?;
-		dialect.patch_request(&mut openai_request, &ir)?;
-		let mut payload = crate::adapters::common::extra_body::merge_extra_body(&openai_request, &ir.extra_body)?;
-		if let Some(vendor) = &vendor {
-			vendor.rules_for(Protocol::Chat).apply(&mut payload, vendor.vendor_name())?;
-		}
-
-		let client = crate::adapters::common::http::shared_http_client().clone();
-		let url = ir.model.provider.endpoint.url(Protocol::Chat.path());
-
-		let mut request = client.post(&url).json(&payload);
-
-		let timeout = crate::adapters::common::http::endpoint_timeout(&ir.model.provider.endpoint);
-
-		if let Some(api_key) = &ir.model.provider.endpoint.api_key {
-			request = request.header("Authorization", format!("Bearer {}", api_key));
-		}
-
-		request = crate::adapters::common::http::vendor_and_endpoint_headers(request, &ir.model.provider);
-
-		let resp = crate::adapters::common::http::send_with_timeout(request, &ir.model.provider.endpoint, ir.stream).await?;
-
-		if !resp.status().is_success() {
-			return Err(crate::adapters::common::upstream::http_error(resp, &ir.model.provider.endpoint, &ir.model.provider.name).await);
-		}
-
 		let shortened_names = crate::adapters::common::tools::shortened_tool_names(&ir);
 		let declared_tools: std::collections::HashSet<String> = ir
 			.tools
 			.iter()
 			.map(|crate::ToolSpec::JsonSchema { name, .. }| crate::adapters::common::tools::shorten_to_64(name))
 			.collect();
-		let reported_cost = ir.model.provider.endpoint.reported_cost.clone();
+		let streaming = ir.stream;
+		// Once the body is written, the request's other copies are freed here instead of staying for the whole reply.
+		let (request, model) = {
+			#[allow(clippy::redundant_locals, reason = "moves the IR into the block, which frees what it does not return")]
+			let ir = ir;
+			let mut openai_request = self.build_openai_request(&ir)?;
+			dialect.patch_request(&mut openai_request, &ir)?;
+			let mut payload = crate::adapters::common::extra_body::merge_extra_body(&openai_request, &ir.extra_body)?;
+			if let Some(vendor) = &vendor {
+				vendor.rules_for(Protocol::Chat).apply(&mut payload, vendor.vendor_name())?;
+			}
+			let client = crate::adapters::common::http::shared_http_client().clone();
+			let url = ir.model.provider.endpoint.url(Protocol::Chat.path());
+			let mut request = client.post(&url).json(&payload);
+			if let Some(api_key) = &ir.model.provider.endpoint.api_key {
+				request = request.header("Authorization", format!("Bearer {}", api_key));
+			}
+			(crate::adapters::common::http::vendor_and_endpoint_headers(request, &ir.model.provider), ir.model)
+		};
+		let timeout = crate::adapters::common::http::endpoint_timeout(&model.provider.endpoint);
+
+		let resp = crate::adapters::common::http::send_with_timeout(request, &model.provider.endpoint, streaming).await?;
+
+		if !resp.status().is_success() {
+			return Err(crate::adapters::common::upstream::http_error(resp, &model.provider.endpoint, &model.provider.name).await);
+		}
+
+		let reported_cost = model.provider.endpoint.reported_cost.clone();
 		let header_cost = reported_cost.as_ref().and_then(|config| config.read_headers(resp.headers()));
 
-		if ir.stream {
+		if streaming {
 			let s = stream::events(resp, timeout, cancel, dialect, preserve_openai_wire, reported_cost, declared_tools);
 
 			Ok(Box::new(Box::pin(s.map(move |r: Result<StreamEvent, AdapterError>| match r {
