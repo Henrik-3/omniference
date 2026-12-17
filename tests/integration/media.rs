@@ -260,10 +260,16 @@ async fn ocr_route_serves_both_prefixes_and_refuses_what_it_cannot_send() {
 	assert_eq!(upstream.requests_to("/v1/ocr").len(), 2);
 	assert_eq!(sink.records.lock().unwrap()[0].usage.pages, 2);
 
+	let large = format!("data:application/pdf;base64,{}", "A".repeat(3 * 1024 * 1024));
+	let request = json!({"model": "up/mistral-ocr-2512", "document": {"type": "document_url", "document_url": large}});
+	let (status, _) = send(&app, post_json("/api/openai/v1/ocr", request)).await;
+	assert_eq!(status, StatusCode::OK, "a document over the 2 MiB default body limit");
+	assert_eq!(upstream.requests_to("/v1/ocr").len(), 3);
+
 	let file = json!({"model": "up/mistral-ocr-2512", "document": {"type": "file", "file_id": "f-1"}});
 	let (status, _) = send(&app, post_json("/api/openai/v1/ocr", file)).await;
 	assert_eq!(status, StatusCode::BAD_REQUEST);
-	assert_eq!(upstream.requests_to("/v1/ocr").len(), 2);
+	assert_eq!(upstream.requests_to("/v1/ocr").len(), 3);
 
 	// The OpenAI kind serves OCR only with Mistral behind it.
 	let (mut openai, _) = server(ProviderKind::OpenAI, upstream.base_url(), ServerSecurityConfig::default()).await;
@@ -273,7 +279,7 @@ async fn ocr_route_serves_both_prefixes_and_refuses_what_it_cannot_send() {
 	)
 	.await;
 	assert_eq!(status, StatusCode::BAD_REQUEST);
-	assert_eq!(upstream.requests_to("/v1/ocr").len(), 2);
+	assert_eq!(upstream.requests_to("/v1/ocr").len(), 3);
 }
 
 #[tokio::test]
