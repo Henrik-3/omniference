@@ -914,3 +914,16 @@ async fn catalog_marks_decision_models() {
 	let pricing = jev.pricing.unwrap();
 	assert_eq!((pricing.input, pricing.output), (0.042, 0.0));
 }
+
+#[tokio::test]
+async fn registration_refuses_an_unknown_pricing_region() {
+	let service = omniference::OmniferenceService::new();
+	let mut provider = openai_provider();
+	provider.enabled = false;
+	provider.endpoint.options.region = Some("eu-west-1".to_string());
+	let error = service.register_provider(provider.clone()).await.unwrap_err();
+	assert!(matches!(error, omniference::ProviderRegistrationError::InvalidRegion { .. }), "{error:?}");
+
+	provider.endpoint.options.region = Some("EU".to_string());
+	service.register_provider(provider).await.expect("known regions ignore case");
+}

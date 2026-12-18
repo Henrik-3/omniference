@@ -40,6 +40,8 @@ pub enum ProviderRegistrationError {
 	Superseded { provider_name: String },
 	#[error("invalid vendor profile for {provider_name}: {message}")]
 	InvalidProfile { provider_name: String, message: String },
+	#[error("unknown pricing region {region:?} for {provider_name}; expected one of {:?}", crate::catalog::PRICING_REGIONS)]
+	InvalidRegion { provider_name: String, region: String },
 }
 
 #[derive(Clone)]
@@ -137,6 +139,9 @@ impl OmniferenceService {
 	pub async fn register_provider(&self, provider: ProviderConfig) -> Result<(), ProviderRegistrationError> {
 		let provider_name = provider.name.clone();
 		let provider = crate::catalog::providers::resolve_provider(provider).map_err(|message| ProviderRegistrationError::InvalidProfile { provider_name, message })?;
+		if let Some(region) = provider.endpoint.options.region.as_ref().filter(|region| !crate::catalog::PRICING_REGIONS.iter().any(|known| known.eq_ignore_ascii_case(region))) {
+			return Err(ProviderRegistrationError::InvalidRegion { provider_name: provider.name.clone(), region: region.clone() });
+		}
 		if let Some(models) = &provider.endpoint.options.models {
 			validate_models(models).map_err(|message| ProviderRegistrationError::InvalidModels {
 				provider_name: provider.name.clone(),
