@@ -743,11 +743,14 @@ mod pricing_overrides {
 		let catalog = Catalog::from_env()?;
 		let openai = openai_provider();
 		let profile = "arn:aws:bedrock:eu-west-1:123456789012:application-inference-profile/a1b2c3";
-		let gpt5 = catalog.effective_pricing(&openai, "gpt-5").await;
+		let gpt5 = catalog.catalog_pricing(&openai, "gpt-5").await;
 		assert!(gpt5.is_some());
 
 		let pricing = |entry: Option<omniference::catalog::CatalogEntry>| entry.and_then(|entry| entry.pricing);
 		assert_eq!(pricing(catalog.lookup_serving(&openai, profile, None, None).await), None);
+		assert_eq!(pricing(catalog.lookup_serving(&openai, profile, Some("gpt-5"), None).await), gpt5);
+
+		catalog.set_pricing_override("openai", "gpt-5", price(0.0)).await;
 		assert_eq!(pricing(catalog.lookup_serving(&openai, profile, Some("gpt-5"), None).await), gpt5);
 
 		catalog.set_pricing_override("openai", profile, price(7.0)).await;

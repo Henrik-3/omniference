@@ -92,7 +92,8 @@ impl Catalog {
 	}
 
 	/// [`Self::lookup`] for a model that serves `source_model` (a Bedrock inference profile): when `model_id` has no
-	/// price of its own, the source model's entry fills what `model_id` leaves out, so its usage is not priced at zero.
+	/// price of its own, the source model's catalog entry fills what `model_id` leaves out, so its usage is not priced at
+	/// zero. A host pricing override applies only to `model_id` itself, never through the source model.
 	pub async fn lookup_serving(
 		&self,
 		provider: &ProviderConfig,
@@ -104,7 +105,7 @@ impl Catalog {
 		let Some(source) = source_model.filter(|_| own.as_ref().is_none_or(|entry| entry.pricing.is_none())) else {
 			return own;
 		};
-		match (self.lookup(provider, source, None).await, own) {
+		match (self.data.read().await.catalog_entry(provider, source, None), own) {
 			(Some(base), Some(own)) => Some(base.merge(own)),
 			(base, own) => base.or(own),
 		}
