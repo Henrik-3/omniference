@@ -145,6 +145,7 @@ pub fn create_provider_config(name: &str, endpoint: ProviderEndpoint) -> Provide
 /// Create a test ModelRef with Ollama endpoint
 pub fn create_test_model_ref(model_id: &str) -> ModelRef {
 	ModelRef {
+		source_model: None,
 		alias: "test".to_string(),
 		provider: create_ollama_endpoint(),
 		model_id: model_id.to_string(),
@@ -156,6 +157,7 @@ pub fn create_test_model_ref(model_id: &str) -> ModelRef {
 /// Create a test ModelRef with specific endpoint
 pub fn create_model_ref_with_endpoint(model_id: &str, config: ProviderConfig) -> ModelRef {
 	ModelRef {
+		source_model: None,
 		alias: "test".to_string(),
 		provider: config,
 		model_id: model_id.to_string(),

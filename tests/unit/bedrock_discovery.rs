@@ -102,11 +102,18 @@ fn profile(id: &str, status: &str, model: &str) -> serde_json::Value {
 		"models": [{"modelArn": format!("arn:aws:bedrock:eu-west-1::foundation-model/{model}")}]})
 }
 
+fn application_profile(arn: &str, model: &str) -> serde_json::Value {
+	json!({"inferenceProfileArn": arn, "inferenceProfileId": "a1b2c3", "inferenceProfileName": "mine", "type": "APPLICATION", "status": "ACTIVE",
+		"models": [{"modelArn": format!("arn:aws:bedrock:eu-west-1::foundation-model/{model}")}]})
+}
+
+const APPLICATION_ARN: &str = "arn:aws:bedrock:eu-west-1:123456789012:application-inference-profile/a1b2c3";
+
 async fn upstream() -> FakeUpstream {
 	FakeUpstream::sequence(vec![
 		Reply::json(foundation_models()),
 		Reply::json(
-			json!({"inferenceProfileSummaries": [profile("eu.amazon.nova-pro-v1:0", "ACTIVE", "amazon.nova-pro-v1:0"), profile("eu.old", "INACTIVE", "x")], "nextToken": "t2"}),
+			json!({"inferenceProfileSummaries": [profile("eu.amazon.nova-pro-v1:0", "ACTIVE", "amazon.nova-pro-v1:0"), profile("eu.old", "INACTIVE", "x"), application_profile(APPLICATION_ARN, "amazon.nova-pro-v1:0")], "nextToken": "t2"}),
 		),
 		Reply::json(json!({"inferenceProfileSummaries": [profile("eu.unknown", "ACTIVE", "unknown.model")]})),
 	])
@@ -119,14 +126,17 @@ async fn discovers_foundation_models_and_profiles() {
 	let provider = provider(upstream.base_url(), false);
 	let models = BedrockAdapter.discover_models("Bedrock", &provider.endpoint).await.unwrap();
 	let ids: Vec<_> = models.iter().map(|model| model.id.as_str()).collect();
-	assert_eq!(ids, ["bedrock/amazon.titan-text-express-v1", "bedrock/eu.amazon.nova-pro-v1:0"]);
+	assert_eq!(ids, ["bedrock/amazon.titan-text-express-v1", "bedrock/eu.amazon.nova-pro-v1:0", &format!("bedrock/{APPLICATION_ARN}")]);
 	assert_eq!(models[0].name, "Titan Text G1 - Express");
 	assert_eq!(models[1].input_modalities, vec![Modality::Text, Modality::Image]);
+	assert_eq!(models[0].source_model, None);
+	assert_eq!(models[1].source_model.as_deref(), Some("amazon.nova-pro-v1:0"));
+	assert_eq!(models[2].source_model.as_deref(), Some("amazon.nova-pro-v1:0"));
 
 	let requests = upstream.requests();
 	assert_eq!(requests.len(), 3);
 	assert_eq!(requests[0].uri, "/foundation-models?byOutputModality=TEXT");
-	assert!(requests[1].uri.starts_with("/inference-profiles?maxResults=1000&typeEquals=SYSTEM_DEFINED"));
+	assert!(requests[1].uri.starts_with("/inference-profiles?maxResults=1000"));
 	assert!(requests[2].uri.ends_with("nextToken=t2"));
 	assert_eq!(requests[0].header("authorization"), Some("Bearer bedrock-key"));
 }

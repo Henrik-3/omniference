@@ -115,6 +115,9 @@ pub struct ConfiguredModel {
 	/// The chat protocol the model is served in, when it differs from the endpoint's.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub chat_protocol: Option<Protocol>,
+	/// The upstream model an inference profile or alias serves, used for model-specific request fields while requests still go to `id`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub source_model: Option<String>,
 }
 
 impl ConfiguredModel {
@@ -314,6 +317,9 @@ pub struct DiscoveredModel {
 	/// ([`ProviderEndpoint::chat_protocol`]), such as Claude on Bedrock (Messages) next to Converse models.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub chat_protocol: Option<Protocol>,
+	/// The upstream model an inference profile or alias serves, used for model-specific request fields while requests still go to `id`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub source_model: Option<String>,
 }
 
 /// An endpoint family a model can be routed to.
@@ -666,6 +672,8 @@ pub struct ModelRef {
 	pub model_id: String,
 	pub input_modalities: Vec<Modality>,
 	pub output_modalities: Vec<Modality>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub source_model: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -1172,6 +1180,7 @@ impl Default for ChatRequestIR {
 	fn default() -> Self {
 		Self {
 			model: ModelRef {
+				source_model: None,
 				alias: String::new(),
 				provider: ProviderConfig {
 					name: String::new(),

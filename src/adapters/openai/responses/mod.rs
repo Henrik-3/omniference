@@ -63,6 +63,7 @@ impl ChatAdapter for OpenAIResponsesAdapter {
 			.data
 			.into_iter()
 			.map(|model| DiscoveredModel {
+				source_model: None,
 				id: format!("{}/{}", provider_name.to_lowercase(), model.id),
 				name: model.id,
 				provider_name: provider_name.to_string(),

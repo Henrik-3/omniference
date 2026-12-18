@@ -665,6 +665,7 @@ impl ProviderManager {
 			provider.endpoint.chat_protocol = discovered.chat_protocol;
 		}
 		let model_ref = ModelRef {
+			source_model: discovered.source_model.clone(),
 			alias: discovered.id.clone(),
 			provider,
 			model_id,
@@ -700,6 +701,7 @@ fn validate_models(models: &[crate::types::ConfiguredModel]) -> Result<(), Strin
 fn configured_model(provider: &ProviderConfig, model: &crate::types::ConfiguredModel) -> DiscoveredModel {
 	let modalities = |values: &[crate::types::Modality]| if values.is_empty() { vec![crate::types::Modality::Text] } else { values.to_vec() };
 	DiscoveredModel {
+		source_model: model.source_model.clone(),
 		id: format!("{}/{}", provider.name, model.id),
 		name: model.public_id().to_string(),
 		provider_name: provider.name.clone(),

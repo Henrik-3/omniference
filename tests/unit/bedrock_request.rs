@@ -299,6 +299,30 @@ async fn reasoning_mapping() {
 	}
 }
 
+const PROFILE_ARN: &str = "arn:aws:bedrock:eu-west-1:123456789012:application-inference-profile/a1b2c3";
+
+#[tokio::test]
+async fn application_profile_takes_its_reasoning_field_from_the_source_model() {
+	let with_source = |source: Option<&'static str>| {
+		move |u: &FakeUpstream| {
+			let mut ir = reasoning(PROFILE_ARN, Some("medium"), None)(u);
+			ir.model.source_model = source.map(str::to_string);
+			ir
+		}
+	};
+	let mut upstream = FakeUpstream::always(Reply::json(json!({}))).await;
+	let request = with_source(Some("amazon.nova-2-lite-v1:0"))(&upstream);
+	let _ = BedrockAdapter.execute_chat(request, CancellationToken::new()).await;
+	let sent = &upstream.requests()[0];
+	assert!(sent.path.ends_with("/converse"));
+	assert!(sent.path.contains("application-inference-profile%2Fa1b2c3"), "{}", sent.path);
+	assert_eq!(
+		sent.json["additionalModelRequestFields"]["reasoningConfig"]["maxReasoningEffort"],
+		json!("medium")
+	);
+	refused(with_source(None)).await;
+}
+
 #[tokio::test]
 async fn reasoning_the_model_cannot_take_is_invalid() {
 	refused(reasoning("meta.llama3-3-70b-instruct-v1:0", Some("high"), None)).await;

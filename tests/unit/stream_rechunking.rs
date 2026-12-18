@@ -297,6 +297,7 @@ pub(crate) fn cases() -> Vec<Case> {
 pub(crate) fn request(case: &Case, base_url: String) -> ChatRequestIR {
 	ChatRequestIR {
 		model: ModelRef {
+			source_model: None,
 			alias: "model".to_string(),
 			provider: ProviderConfig {
 				name: case.name.to_string(),
@@ -459,6 +460,7 @@ mod byte_stream_relay {
 
 	fn model(base_url: String) -> ModelRef {
 		ModelRef {
+			source_model: None,
 			alias: "relay/model".to_string(),
 			provider: ProviderConfig {
 				name: "relay".to_string(),

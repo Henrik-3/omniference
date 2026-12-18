@@ -328,6 +328,7 @@ fn reject_drop_and_default() {
 fn chat_ir(provider: ProviderConfig) -> ChatRequestIR {
 	ChatRequestIR {
 		model: ModelRef {
+			source_model: None,
 			alias: "m".to_string(),
 			provider,
 			model_id: "vendor-test/m".to_string(),

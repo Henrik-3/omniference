@@ -109,7 +109,7 @@ pub(super) fn converse_request(ir: &ChatRequestIR, model_id: &str) -> Result<Val
 			json!({"textFormat": {"type": "json_schema", "structure": {"jsonSchema": json_schema}}}),
 		);
 	}
-	if let Some(fields) = reasoning_fields(ir, model_id)? {
+	if let Some(fields) = reasoning_fields(ir, ir.model.source_model.as_deref().unwrap_or(model_id))? {
 		body.insert("additionalModelRequestFields".into(), fields);
 	}
 	Ok(Value::Object(body))

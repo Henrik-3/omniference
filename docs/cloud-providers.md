@@ -21,7 +21,7 @@ endpoint.options.aws = Some(AwsCredentials {
 });
 ```
 
-The credentials need `bedrock:ListFoundationModels`, `bedrock:ListInferenceProfiles`, `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream`. Pricing resolves through the `amazon-bedrock` catalog slug. An explicit `models` list replaces discovery; set `chat_protocol = "messages"` on its Claude entries. Role assumption through the AWS SDK is not supported yet.
+The credentials need `bedrock:ListFoundationModels`, `bedrock:ListInferenceProfiles`, `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream`. Pricing resolves through the `amazon-bedrock` catalog slug. An explicit `models` list replaces discovery; set `chat_protocol = "messages"` on its Claude entries. Discovery also lists application inference profiles, by ARN, each with the foundation model it serves as `source_model`. Converse picks the model-specific reasoning field from that model, so an explicit entry for a profile sets `id` to the ARN and `source_model` to e.g. `amazon.nova-2-lite-v1:0`. Role assumption through the AWS SDK is not supported yet.
 
 ## Claude on Amazon Bedrock Mantle
 

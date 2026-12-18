@@ -105,6 +105,7 @@ mod image_wrappers {
 	fn image_request() -> ImageRequestIR {
 		ImageRequestIR {
 			model: ModelRef {
+				source_model: None,
 				alias: "Image model".to_string(),
 				provider: ProviderConfig {
 					name: "OpenRouter".to_string(),
@@ -365,6 +366,7 @@ mod model_discovery {
 				("model", "model")
 			};
 			Ok(vec![DiscoveredModel {
+				source_model: None,
 				id: format!("{}/{}", provider_name.to_lowercase(), model_id),
 				name: display_name.to_string(),
 				provider_name: provider_name.to_string(),
@@ -404,6 +406,7 @@ mod model_discovery {
 				self.second_resume.acquire().await.unwrap().forget();
 			}
 			Ok(vec![DiscoveredModel {
+				source_model: None,
 				id: format!("unexpected-prefix/model-{attempt}"),
 				name: format!("Model {attempt}"),
 				provider_name: "unexpected-provider".to_string(),
@@ -534,6 +537,7 @@ mod model_discovery {
 			.forget();
 		let mut replacement = provider("changing", "explicit", true);
 		replacement.endpoint.options.models = Some(vec![omniference::ConfiguredModel {
+			source_model: None,
 			id: "pinned".into(),
 			..Default::default()
 		}]);

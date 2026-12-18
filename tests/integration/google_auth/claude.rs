@@ -26,6 +26,7 @@ const STREAM: &str = include_str!("../../cases/anthropic_messages/anthropic/goog
 
 fn model(id: &str) -> ConfiguredModel {
 	ConfiguredModel {
+		source_model: None,
 		id: id.into(),
 		..Default::default()
 	}

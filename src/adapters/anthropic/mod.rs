@@ -289,6 +289,7 @@ impl ChatAdapter for AnthropicAdapter {
 		let discovered_models: Vec<DiscoveredModel> = models
 			.into_iter()
 			.map(|model| DiscoveredModel {
+				source_model: None,
 				id: format!("{}/{}", provider_name.to_lowercase(), model.id),
 				name: model.display_name,
 				provider_name: provider_name.to_string(),

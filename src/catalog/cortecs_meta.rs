@@ -76,6 +76,7 @@ impl CortecsModel {
 			})
 			.collect();
 		DiscoveredModel {
+			source_model: None,
 			id: format!("{}/{}", provider_name.to_lowercase(), self.id),
 			name: self.id.clone(),
 			provider_name: provider_name.to_string(),

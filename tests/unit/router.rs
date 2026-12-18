@@ -133,6 +133,7 @@ mod router_tests {
 
 		let request = ChatRequestIR {
 			model: ModelRef {
+				source_model: None,
 				alias: "test".to_string(),
 				provider: ProviderConfig {
 					name: "ollama".to_string(),
@@ -204,6 +205,7 @@ mod router_tests {
 		let router = Router::new(registry);
 		let request = ImageRequestIR {
 			model: ModelRef {
+				source_model: None,
 				alias: "Flux Klein".to_string(),
 				provider: ProviderConfig {
 					name: "OpenRouter".to_string(),

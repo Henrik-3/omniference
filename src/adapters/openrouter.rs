@@ -79,6 +79,7 @@ impl ChatAdapter for OpenRouterAdapter {
 			.map(|model| {
 				let capabilities = self.live_model_facts(&model);
 				DiscoveredModel {
+					source_model: None,
 					id: format!("{}/{}", provider_name.to_lowercase(), model.id),
 					name: model.name,
 					provider_name: provider_name.to_string(),
@@ -215,6 +216,7 @@ impl ChatAdapter for OpenRouterAdapter {
 						.any(|modality| modality.as_str().is_some_and(|value| value.eq_ignore_ascii_case("image")))
 				});
 				Some(DiscoveredModel {
+					source_model: None,
 					id: format!("{}/{}", provider_name.to_ascii_lowercase(), id),
 					name: name.to_string(),
 					provider_name: provider_name.to_string(),

@@ -165,6 +165,7 @@ async fn google_configuration_errors_are_private_server_errors() {
 	for mixed in [true, false] {
 		let mut config = provider(upstream.base_url(), ProviderKind::OpenAICompat, auth.clone());
 		config.endpoint.options.models = Some(vec![ConfiguredModel {
+			source_model: None,
 			id: "model".into(),
 			..Default::default()
 		}]);

@@ -72,6 +72,7 @@ impl EventHandler for Handler {
 		let ollama_base = std::env::var("OLLAMA_BASE_URL").unwrap_or_else(|_| "http://localhost:11434".to_string());
 		let request = ChatRequestIR {
 			model: ModelRef {
+				source_model: None,
 				alias: models[0].id.clone(),
 				provider: omniference::types::ProviderEndpoint {
 					kind: models[0].provider_kind.clone(),

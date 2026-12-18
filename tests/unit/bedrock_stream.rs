@@ -19,6 +19,7 @@ pub(crate) const CONTENT_TYPE: &str = "application/vnd.amazon.eventstream";
 pub(crate) fn request(base_url: String, stream: bool) -> ChatRequestIR {
 	ChatRequestIR {
 		model: ModelRef {
+			source_model: None,
 			alias: "model".to_string(),
 			provider: ProviderConfig {
 				name: "bedrock".to_string(),

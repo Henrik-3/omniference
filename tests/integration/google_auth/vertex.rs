@@ -21,6 +21,7 @@ const CHAT: &str = "/v1/chat/completions";
 
 fn models(id: &str) -> Vec<ConfiguredModel> {
 	vec![ConfiguredModel {
+		source_model: None,
 		id: id.into(),
 		alias: Some("assistant".into()),
 		..Default::default()

@@ -139,3 +139,13 @@ async fn qualified_ids_take_precedence_over_bare_aliases_with_slashes() {
 	assert_eq!(manager.resolve_model("publisher/local/chat").unwrap().1.model_id, "Model");
 	assert_eq!(manager.resolve_model("publisher/other").unwrap().1.model_id, "model");
 }
+
+#[tokio::test]
+async fn source_model_reaches_the_model_ref() {
+	let upstream = FakeUpstream::always(Reply::json(json!({}))).await;
+	let mut server = OmniferenceServer::new();
+	server.add_provider(provider(&upstream, json!([{"id":"profile","source_model":"amazon.nova-2-lite-v1:0"},{"id":"plain"}]))).await.unwrap();
+	let manager = server.service().provider_manager().read().await;
+	assert_eq!(manager.resolve_model("publisher/profile").unwrap().1.source_model.as_deref(), Some("amazon.nova-2-lite-v1:0"));
+	assert_eq!(manager.resolve_model("publisher/plain").unwrap().1.source_model, None);
+}

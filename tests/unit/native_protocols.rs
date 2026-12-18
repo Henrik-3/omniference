@@ -49,6 +49,7 @@ fn provider(endpoint: ProviderEndpoint, vendor: &str) -> ProviderConfig {
 fn ir(provider: ProviderConfig) -> ChatRequestIR {
 	ChatRequestIR {
 		model: ModelRef {
+			source_model: None,
 			alias: "m".to_string(),
 			provider,
 			model_id: "router/anthropic/claude-sonnet-4.5".to_string(),

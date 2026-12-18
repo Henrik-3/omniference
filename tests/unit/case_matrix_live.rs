@@ -2001,6 +2001,7 @@ model = "m"
 
 	fn chat_model(capabilities: Vec<ModelCapabilities>) -> DiscoveredModel {
 		DiscoveredModel {
+			source_model: None,
 			id: "live/m".to_string(),
 			name: "m".to_string(),
 			provider_name: "live".to_string(),

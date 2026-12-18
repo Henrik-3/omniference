@@ -569,6 +569,7 @@ struct DirectRun {
 
 async fn run_direct(case: &Case, body: &Value, kind: ProviderKind, base_url: &str, native: &str) -> DirectRun {
 	let model = ModelRef {
+		source_model: None,
 		alias: native.to_string(),
 		provider: provider_config(kind.clone(), base_url.to_string(), case.vendor()),
 		model_id: format!("{PROVIDER_NAME}/{native}"),
@@ -857,6 +858,7 @@ async fn run_operation_direct(case: &Case, body: &Value, kind: ProviderKind, bas
 	use base64::Engine as _;
 	let adapter = adapter_for(kind.clone());
 	let model = ModelRef {
+		source_model: None,
 		alias: native.to_string(),
 		provider: provider_config(kind, base_url.to_string(), case.vendor()),
 		model_id: adapter.resolve_adapter_model_id(&format!("{PROVIDER_NAME}/{native}"), PROVIDER_NAME),
