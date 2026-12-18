@@ -191,6 +191,34 @@ pub struct ModelPricing {
 	pub service_tiers: BTreeMap<String, ServiceTierPricing>,
 	#[serde(default)]
 	pub windows: Vec<TimeWindow>,
+	/// Multipliers for requests processed in some regions. Catalog lookups apply the ones that
+	/// match the provider's [`crate::types::EndpointOptions::region`] and leave this list empty.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub regions: Vec<RegionMultiplier>,
+}
+
+/// The regions models.dev prices by; a provider without a region is `global`.
+pub const PRICING_REGIONS: [&str; 4] = ["global", "us", "eu", "apac"];
+
+/// A price factor for requests processed in `regions` (or, with `except`, everywhere else), such
+/// as OpenAI's data residency or Anthropic's US-only inference.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct RegionMultiplier {
+	pub regions: Vec<String>,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub except: bool,
+	pub multiplier: f64,
+	/// The modalities it scales, as [`TimeWindow::modalities`]. Empty scales every rate.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub modalities: Vec<Modality>,
+}
+
+impl RegionMultiplier {
+	/// Whether it applies to a provider in `region` (`None`: `global`), compared case-insensitively.
+	pub fn applies_to(&self, region: Option<&str>) -> bool {
+		let region = region.unwrap_or("global");
+		self.regions.iter().any(|listed| listed.eq_ignore_ascii_case(region)) != self.except
+	}
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]

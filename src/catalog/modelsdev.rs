@@ -1,6 +1,6 @@
 use super::convert::raw_to_entry;
 use super::raw::{RawCatalogEntry, RawCost, RawCostTier, RawModalities, RawProvider, RawReasoningOption, RawTierSelector};
-use super::schema::{CatalogEntry, ContextTier, PricingRates, ServiceTierPricing, TimeWindow, Weekday};
+use super::schema::{CatalogEntry, ContextTier, PricingRates, RegionMultiplier, ServiceTierPricing, TimeWindow, Weekday};
 use crate::types::{Modality, ProviderKind};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -104,8 +104,8 @@ fn coarse_modalities(values: Option<&Value>) -> Vec<String> {
 	kinds
 }
 
-// shortcut: per-image and per-output-second prices and multipliers by region or batch are not
-// read: the pricing model has no such rates; map them when it does (region: HEN-146, batch: HEN-145).
+// shortcut: per-image and per-output-second prices and batch multipliers are not read: the pricing
+// model has no such rates; map them when it does (batch: HEN-145).
 fn v2_cost(cost: &Value) -> RawCost {
 	let side = |pointer: &str| cost.pointer(pointer).filter(|side| side.get("unit").is_none());
 	let price = |side: Option<&Value>| side.and_then(|side| side.get("price")).and_then(Value::as_f64);
@@ -134,6 +134,7 @@ fn v2_cost(cost: &Value) -> RawCost {
 		windows: time_windows(cost),
 		service_tiers: service_tier_prices(cost),
 		service_tier_factors: service_tier_factors(cost),
+		regions: region_multipliers(cost),
 		..RawCost::default()
 	};
 	// v2 leaves out the token prices of models billed by another unit, where v1 wrote 0.
@@ -250,6 +251,36 @@ fn service_tier_factors(cost: &Value) -> BTreeMap<String, f64> {
 			Some((tier.to_string(), multiplier.get("factor").and_then(modality_factor)?.0))
 		})
 		.collect()
+}
+
+/// Multipliers whose condition is only a region (`equals`, `in`, or `not` of either).
+fn region_multipliers(cost: &Value) -> Vec<RegionMultiplier> {
+	cost.get("multipliers")
+		.and_then(Value::as_array)
+		.into_iter()
+		.flatten()
+		.filter_map(|multiplier| {
+			let (regions, except) = region_condition(multiplier.get("when")?)?;
+			let (multiplier, modalities) = multiplier.get("factor").and_then(modality_factor)?;
+			Some(RegionMultiplier { regions, except, multiplier, modalities })
+		})
+		.collect()
+}
+
+fn region_condition(when: &Value) -> Option<(Vec<String>, bool)> {
+	let (key, condition) = when.as_object().filter(|when| when.len() == 1)?.iter().next()?;
+	match key.as_str() {
+		"not" => region_condition(condition).map(|(regions, except)| (regions, !except)),
+		"region" => {
+			let regions = match (condition.get("equals"), condition.get("in")) {
+				(Some(region), None) => vec![region.as_str()?.to_ascii_lowercase()],
+				(None, Some(Value::Array(regions))) => regions.iter().map(|region| Some(region.as_str()?.to_ascii_lowercase())).collect::<Option<_>>()?,
+				_ => return None,
+			};
+			Some((regions, false))
+		}
+		_ => None,
+	}
 }
 
 /// Service tier prices from `overrides` naming a service tier, alone or with a context size (the

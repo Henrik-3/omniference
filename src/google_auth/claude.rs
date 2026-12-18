@@ -2,7 +2,7 @@
 use super::GoogleAuth;
 use crate::{
 	AdapterError, ConfiguredModel, EndpointOptions, ProviderConfig, ProviderEndpoint, ProviderKind, adapters::vendors::dialects::google_vertex::validate_model_id,
-	vertex::valid_segment,
+	vertex::{pricing_region, valid_segment},
 };
 
 /// Google-managed Claude. Specify the exact Vertex model IDs available in this location.
@@ -19,7 +19,7 @@ pub fn vertex(name: &str, project: &str, location: &str, models: Vec<ConfiguredM
 		_ => format!("{location}-aiplatform.googleapis.com"),
 	};
 	let base = format!("https://{host}/v1/projects/{project}/locations/{location}");
-	Ok(provider(name, base, "google-vertex", Some(models), auth))
+	Ok(provider(name, base, "google-vertex", Some(models), auth, pricing_region(location)))
 }
 
 /// Anthropic-managed Claude. Uses workspace-scoped model discovery unless explicit models are set.
@@ -28,7 +28,7 @@ pub fn anthropic_managed(name: &str, project: &str, workspace: &str, auth: Googl
 		return Err(AdapterError::invalid("invalid Google Cloud project or Claude workspace ID"));
 	}
 	let base = format!("https://claude.googleapis.com/v1/projects/{project}/locations/global/workspaces/{workspace}/invoke");
-	Ok(provider(name, base, "anthropic", None, auth))
+	Ok(provider(name, base, "anthropic", None, auth, None))
 }
 
 fn valid_project(project: &str) -> bool {
@@ -42,7 +42,7 @@ fn valid_id(id: &str) -> bool {
 	!id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-fn provider(name: &str, base_url: String, slug: &str, models: Option<Vec<ConfiguredModel>>, auth: GoogleAuth) -> ProviderConfig {
+fn provider(name: &str, base_url: String, slug: &str, models: Option<Vec<ConfiguredModel>>, auth: GoogleAuth, region: Option<String>) -> ProviderConfig {
 	ProviderConfig {
 		name: name.into(),
 		enabled: true,
@@ -52,7 +52,12 @@ fn provider(name: &str, base_url: String, slug: &str, models: Option<Vec<Configu
 		endpoint: ProviderEndpoint {
 			kind: ProviderKind::Anthropic,
 			base_url,
-			options: EndpointOptions { google_auth: Some(auth), models, aws: None },
+			options: EndpointOptions {
+				google_auth: Some(auth),
+				models,
+				region,
+				..EndpointOptions::default()
+			},
 			api_key: None,
 			extra_headers: Default::default(),
 			timeout: None,

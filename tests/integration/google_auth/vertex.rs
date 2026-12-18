@@ -63,6 +63,8 @@ async fn managed_routes_by_project_and_location() {
 		"https://us-central1-aiplatform.googleapis.com/v1/projects/project-1/locations/us-central1/endpoints/openapi/chat/completions"
 	);
 	assert_eq!(endpoint.chat_protocol, None);
+	assert_eq!(endpoint.options.region.as_deref(), Some("us"));
+	assert_eq!(managed_chat("project-1", "global", models(GLM), auth.clone()).unwrap().options.region, None);
 	assert_eq!(endpoint.main_chat_protocol(), Some(omniference::Protocol::Chat));
 	for (project, location) in [
 		("", "global"),

@@ -128,6 +128,7 @@ fn cost_to_pricing(cost: RawCost) -> Option<ModelPricing> {
 		tiers: context_tiers(cost.tiers, cost.context_over_200k),
 		windows: cost.windows,
 		service_tiers: cost.service_tiers,
+		regions: cost.regions,
 	};
 	for (name, factor) in cost.service_tier_factors {
 		let tier = scaled_service_tier(&pricing, factor);

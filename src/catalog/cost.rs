@@ -167,6 +167,28 @@ impl ModelPricing {
 		rates
 	}
 
+	/// The price for a provider processing in `region` (`None`: `global`): every region multiplier
+	/// that applies becomes a window with that multiplier at all times, and `regions` is emptied.
+	#[must_use]
+	pub fn in_region(mut self, region: Option<&str>) -> Self {
+		for regional in std::mem::take(&mut self.regions) {
+			if regional.applies_to(region) {
+				self.windows.push(TimeWindow {
+					days: Vec::new(),
+					start: "00:00".to_string(),
+					end: "00:00".to_string(),
+					timezone: "UTC".to_string(),
+					from: None,
+					until: None,
+					multiplier: Some(regional.multiplier),
+					modalities: regional.modalities,
+					rates: PricingRates::default(),
+				});
+			}
+		}
+		self
+	}
+
 	pub fn service_tier(&self, name: &str) -> Option<&ServiceTierPricing> {
 		self.service_tiers.iter().find_map(|(key, pricing)| key.eq_ignore_ascii_case(name).then_some(pricing))
 	}
@@ -197,6 +219,9 @@ impl ModelPricing {
 		}
 		for window in &self.windows {
 			window.validate()?;
+		}
+		if self.regions.iter().any(|regional| !regional.multiplier.is_finite() || regional.multiplier < 0.0) {
+			return Err(PricingError::InvalidRate("multiplier"));
 		}
 		Ok(())
 	}

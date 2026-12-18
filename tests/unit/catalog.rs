@@ -682,6 +682,62 @@ async fn web_search_prices_come_from_the_models_dev_v2_feed() -> anyhow::Result<
 	Ok(())
 }
 
+#[tokio::test]
+async fn region_multipliers_follow_the_provider_region() -> anyhow::Result<()> {
+	let catalog = Catalog::from_env()?;
+	catalog
+		.replace_modelsdev_v2_json(
+			r#"{"openai": {"models": {
+				"residency": {"cost": {"text": {"input": {"price": 2}, "output": {"price": 8}}, "web_search": {"price": 10},
+					"multipliers": [{"when": {"not": {"region": {"equals": "global"}}}, "factor": {"text": 1.5}}]}},
+				"zones": {"cost": {"text": {"input": {"price": 2}, "output": {"price": 8}},
+					"multipliers": [{"when": {"region": {"in": ["us", "eu"]}}, "factor": 1.5}, {"when": {"region": {"equals": "eu"}}, "factor": 2}]}}
+			}}}"#,
+		)
+		.await?;
+	let in_region = |region: Option<&str>| {
+		let mut provider = openai_provider();
+		provider.endpoint.options.region = region.map(str::to_string);
+		provider
+	};
+	let rates = async |region: Option<&str>, model: &str| -> anyhow::Result<(f64, f64, Option<f64>)> {
+		let pricing = catalog.catalog_pricing(&in_region(region), model).await.ok_or_else(|| anyhow::anyhow!("{model} has a price"))?;
+		assert!(pricing.regions.is_empty(), "lookups apply region multipliers");
+		let rates = pricing.resolve(1, SystemTime::now(), None);
+		Ok((rates.input, rates.output, rates.per_search))
+	};
+
+	assert_eq!(rates(None, "residency").await?, (2.0, 8.0, Some(0.01)), "no region is global");
+	assert_eq!(rates(Some("global"), "residency").await?, (2.0, 8.0, Some(0.01)));
+	assert_eq!(rates(Some("us"), "residency").await?, (3.0, 12.0, Some(0.01)), "a text factor leaves searches alone");
+	assert_eq!(rates(Some("apac"), "zones").await?.0, 2.0);
+	assert_eq!(rates(Some("us"), "zones").await?.0, 3.0);
+	assert_eq!(rates(Some("EU"), "zones").await?.0, 6.0, "matching factors stack, regions ignore case");
+
+	let manual = ModelPricing {
+		input: 4.0,
+		output: 4.0,
+		regions: vec![omniference::catalog::RegionMultiplier {
+			regions: vec!["us".to_string()],
+			except: false,
+			multiplier: 2.0,
+			modalities: Vec::new(),
+		}],
+		..Default::default()
+	};
+	catalog.set_pricing_override("openai", "zones", manual).await;
+	let overridden = catalog.effective_pricing(&in_region(Some("us")), "zones").await.ok_or_else(|| anyhow::anyhow!("zones has a price"))?;
+	assert_eq!(overridden.resolve(1, SystemTime::now(), None).input, 8.0, "host prices follow the region too");
+	Ok(())
+}
+
+#[test]
+fn the_snapshot_reads_region_multipliers() {
+	let entries = modelsdev::parse_v2_json(omniference::catalog::snapshot::API_V2_JSON).expect("snapshot parses");
+	let regional = entries.iter().filter(|(_, _, entry)| entry.pricing.as_ref().is_some_and(|pricing| !pricing.regions.is_empty())).count();
+	assert!(regional > 100, "models.dev lists about 190 region multipliers, read {regional}");
+}
+
 mod pricing_overrides {
 	use super::openai_provider;
 	use omniference::catalog::{Catalog, ModelPricing};
@@ -857,4 +913,17 @@ async fn catalog_marks_decision_models() {
 	assert_eq!(jev.capabilities, vec![ModelCapabilities::SystemOne]);
 	let pricing = jev.pricing.unwrap();
 	assert_eq!((pricing.input, pricing.output), (0.042, 0.0));
+}
+
+#[tokio::test]
+async fn registration_refuses_an_unknown_pricing_region() {
+	let service = omniference::OmniferenceService::new();
+	let mut provider = openai_provider();
+	provider.enabled = false;
+	provider.endpoint.options.region = Some("eu-west-1".to_string());
+	let error = service.register_provider(provider.clone()).await.unwrap_err();
+	assert!(matches!(error, omniference::ProviderRegistrationError::InvalidRegion { .. }), "{error:?}");
+
+	provider.endpoint.options.region = Some("EU".to_string());
+	service.register_provider(provider).await.expect("known regions ignore case");
 }
