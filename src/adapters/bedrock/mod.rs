@@ -28,10 +28,10 @@ impl ChatAdapter for BedrockAdapter {
 	async fn execute_chat(&self, ir: ChatRequestIR, cancel: CancellationToken) -> Result<Box<dyn futures_util::Stream<Item = StreamEvent> + Send + Unpin>, AdapterError> {
 		let provider = &ir.model.provider;
 		let endpoint = &provider.endpoint;
-		let body = request::converse_request(&ir)?;
+		let model_id = self.upstream_model_id(&ir.model);
+		let body = request::converse_request(&ir, &model_id)?;
 		let body = crate::adapters::common::extra_body::merge_extra_body(&body, &ir.extra_body)?;
 		let action = if ir.stream { "converse-stream" } else { "converse" };
-		let model_id = self.upstream_model_id(&ir.model);
 		let url = endpoint.url(&format!("/model/{}/{action}", path_segment(&model_id)));
 
 		let mut call = crate::adapters::common::http::shared_http_client()

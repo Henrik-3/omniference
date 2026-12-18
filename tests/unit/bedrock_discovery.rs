@@ -119,10 +119,9 @@ async fn discovers_foundation_models_and_profiles() {
 	let provider = provider(upstream.base_url(), false);
 	let models = BedrockAdapter.discover_models("Bedrock", &provider.endpoint).await.unwrap();
 	let ids: Vec<_> = models.iter().map(|model| model.id.as_str()).collect();
-	assert_eq!(ids, ["bedrock/amazon.titan-text-express-v1", "bedrock/eu.amazon.nova-pro-v1:0", "bedrock/eu.unknown"]);
+	assert_eq!(ids, ["bedrock/amazon.titan-text-express-v1", "bedrock/eu.amazon.nova-pro-v1:0"]);
 	assert_eq!(models[0].name, "Titan Text G1 - Express");
 	assert_eq!(models[1].input_modalities, vec![Modality::Text, Modality::Image]);
-	assert_eq!(models[2].input_modalities, vec![Modality::Text]);
 
 	let requests = upstream.requests();
 	assert_eq!(requests.len(), 3);

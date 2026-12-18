@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::adapters::common::{
-	event_stream::{EventStreamDecoder, exception_event},
+	event_stream::{EventStreamDecoder, error_event},
 	http::{StreamRead, read_stream_chunk},
 	tools::{restore_tool_name, tool_arguments},
 };
@@ -102,8 +102,8 @@ pub(super) fn events(
 			};
 
 			for message in decoder.feed(&chunk).map_err(AdapterError::http)? {
-				if message.header(":message-type") == Some("exception") {
-					yield exception_event(message.header(":exception-type").unwrap_or("unknown"), &message.payload);
+				if let Some(event) = error_event(&message) {
+					yield event;
 					return;
 				}
 				let Ok(body) = serde_json::from_slice::<Value>(&message.payload) else {

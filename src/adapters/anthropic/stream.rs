@@ -15,11 +15,8 @@ enum Incoming {
 
 fn bedrock_chunk(message: &crate::adapters::common::event_stream::EventStreamMessage) -> Option<Incoming> {
 	use base64::Engine;
-	if message.header(":message-type") == Some("exception") {
-		return Some(Incoming::Exception(crate::adapters::common::event_stream::exception_event(
-			message.header(":exception-type").unwrap_or("unknown"),
-			&message.payload,
-		)));
+	if let Some(event) = crate::adapters::common::event_stream::error_event(message) {
+		return Some(Incoming::Exception(event));
 	}
 	let wrapper: serde_json::Value = serde_json::from_slice(&message.payload).ok()?;
 	let bytes = base64::engine::general_purpose::STANDARD.decode(wrapper.get("bytes")?.as_str()?).ok()?;

@@ -3,12 +3,13 @@
 use super::*;
 use crate::adapters::common::tools::{anthropic_tool_id, shorten_to_64, tool_input_object};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 fn cache_point() -> Value {
 	json!({"cachePoint": {"type": "default"}})
 }
 
-pub(super) fn converse_request(ir: &ChatRequestIR) -> Result<Value, AdapterError> {
+pub(super) fn converse_request(ir: &ChatRequestIR, model_id: &str) -> Result<Value, AdapterError> {
 	reject_unsupported(ir)?;
 	crate::adapters::common::tools::reject_tool_references(ir, "Bedrock Converse")?;
 	let cache = match &ir.anthropic_cache {
@@ -21,6 +22,7 @@ pub(super) fn converse_request(ir: &ChatRequestIR) -> Result<Value, AdapterError
 		_ => false,
 	};
 
+	let tool_config = tool_config(ir)?;
 	let mut system: Vec<Value> = Vec::new();
 	let mut messages: Vec<(&'static str, Vec<Value>)> = Vec::new();
 	for message in &ir.messages {
@@ -39,6 +41,8 @@ pub(super) fn converse_request(ir: &ChatRequestIR) -> Result<Value, AdapterError
 			Role::Assistant => ("assistant", assistant_blocks(&message.parts)?),
 			Role::Tool => ("user", vec![tool_result(message)?]),
 		};
+		// Converse refuses tool blocks without a toolConfig, and declaring stand-in tools would let the model call tools the client did not offer.
+		let blocks = if tool_config.is_none() { tool_blocks_as_text(blocks) } else { blocks };
 		if blocks.is_empty() {
 			continue;
 		}
@@ -57,11 +61,10 @@ pub(super) fn converse_request(ir: &ChatRequestIR) -> Result<Value, AdapterError
 		}
 	}
 
-	let has_tool_blocks = messages
-		.iter()
-		.flat_map(|(_, blocks)| blocks)
-		.any(|block| block.get("toolUse").is_some() || block.get("toolResult").is_some());
-	let tool_config = tool_config(ir, has_tool_blocks)?;
+	let mut document_names = HashSet::new();
+	for block in messages.iter_mut().flat_map(|(_, blocks)| blocks.iter_mut()) {
+		unique_document_name(block, &mut document_names);
+	}
 
 	if cache {
 		if !system.is_empty() {
@@ -106,7 +109,7 @@ pub(super) fn converse_request(ir: &ChatRequestIR) -> Result<Value, AdapterError
 			json!({"textFormat": {"type": "json_schema", "structure": {"jsonSchema": json_schema}}}),
 		);
 	}
-	if let Some(fields) = reasoning_fields(ir.reasoning.as_ref())? {
+	if let Some(fields) = reasoning_fields(ir, model_id)? {
 		body.insert("additionalModelRequestFields".into(), fields);
 	}
 	Ok(Value::Object(body))
@@ -174,7 +177,7 @@ fn document_block(file_data: Option<&str>, filename: Option<&str>) -> Result<Val
 	let cleaned: String = stem
 		.chars()
 		.map(|c| {
-			if c.is_alphanumeric() || matches!(c, ' ' | '-' | '(' | ')' | '[' | ']') {
+			if c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '(' | ')' | '[' | ']') {
 				c
 			} else {
 				'-'
@@ -252,13 +255,48 @@ fn tool_result(message: &Message) -> Result<Value, AdapterError> {
 	}}))
 }
 
-fn tool_config(ir: &ChatRequestIR, has_tool_blocks: bool) -> Result<Option<Value>, AdapterError> {
-	if matches!(ir.tool_choice, ToolChoice::None) {
-		if has_tool_blocks {
-			return Err(AdapterError::invalid(
-				"Bedrock Converse has no tool_choice none, and a conversation with tool calls needs its tools declared",
-			));
+/// Earlier tool calls and results as text, for a request that declares no tools.
+fn tool_blocks_as_text(blocks: Vec<Value>) -> Vec<Value> {
+	let mut out = Vec::with_capacity(blocks.len());
+	for mut block in blocks {
+		if let Some(call) = block.get("toolUse") {
+			let (id, name) = (call["toolUseId"].as_str().unwrap_or_default(), call["name"].as_str().unwrap_or_default());
+			out.push(json!({"text": format!("[tool call {id}: {name}({})]", call["input"])}));
+		} else if let Some(result) = block.get_mut("toolResult") {
+			out.push(json!({"text": format!("[tool result for {}]", result["toolUseId"].as_str().unwrap_or_default())}));
+			for mut part in result["content"].as_array_mut().map(std::mem::take).unwrap_or_default() {
+				match part.get_mut("json").map(Value::take) {
+					Some(value) => out.push(json!({"text": value.to_string()})),
+					None => out.push(part),
+				}
+			}
+		} else {
+			out.push(block);
 		}
+	}
+	out
+}
+
+/// Converse refuses two documents of the same name in one request.
+fn unique_document_name(block: &mut Value, seen: &mut HashSet<String>) {
+	for inner in block.pointer_mut("/toolResult/content").and_then(Value::as_array_mut).into_iter().flatten() {
+		unique_document_name(inner, seen);
+	}
+	let Some(name) = block.pointer_mut("/document/name") else {
+		return;
+	};
+	let base = name.as_str().unwrap_or("document").to_string();
+	let mut unique = base.clone();
+	let mut count = 2;
+	while !seen.insert(unique.clone()) {
+		unique = format!("{base} ({count})");
+		count += 1;
+	}
+	*name = Value::String(unique);
+}
+
+fn tool_config(ir: &ChatRequestIR) -> Result<Option<Value>, AdapterError> {
+	if matches!(ir.tool_choice, ToolChoice::None) {
 		return Ok(None);
 	}
 	let allowed = match &ir.tool_choice {
@@ -302,23 +340,49 @@ fn tool_config(ir: &ChatRequestIR, has_tool_blocks: bool) -> Result<Option<Value
 	Ok(Some(config))
 }
 
-fn reasoning_fields(reasoning: Option<&ReasoningConfig>) -> Result<Option<Value>, AdapterError> {
-	let Some(reasoning) = reasoning else {
+/// Converse has no common reasoning field: each model family reads its own from `additionalModelRequestFields`.
+fn reasoning_fields(ir: &ChatRequestIR, model_id: &str) -> Result<Option<Value>, AdapterError> {
+	let Some(reasoning) = &ir.reasoning else {
 		return Ok(None);
 	};
 	if let Some(budget_tokens) = reasoning.budget_tokens {
+		if !model_id.contains("anthropic.") {
+			return Err(AdapterError::invalid(format!(
+				"Bedrock Converse takes reasoning token budgets only for Claude, not `{model_id}`; use a reasoning effort"
+			)));
+		}
 		return Ok(Some(json!({"thinking": {"type": "enabled", "budget_tokens": budget_tokens}})));
 	}
-	let effort = match reasoning.effort.as_deref() {
-		None | Some("none") => return Ok(None),
-		Some("minimal" | "low") => "low",
-		Some("medium") => "medium",
-		Some("high") => "high",
-		Some(other) => {
+	let Some(effort) = reasoning.effort.as_deref().filter(|effort| *effort != "none") else {
+		return Ok(None);
+	};
+	if model_id.contains("amazon.nova") {
+		return nova_reasoning(effort, &ir.sampling).map(Some);
+	}
+	if model_id.contains("openai.gpt-oss") {
+		return Ok(Some(json!({"reasoning_effort": effort})));
+	}
+	if model_id.contains("openai.") || model_id.contains("xai.") {
+		return Ok(Some(json!({"reasoning": {"effort": effort}})));
+	}
+	Err(AdapterError::invalid(format!("Bedrock Converse cannot set a reasoning effort for `{model_id}`")))
+}
+
+fn nova_reasoning(effort: &str, sampling: &Sampling) -> Result<Value, AdapterError> {
+	let effort = match effort {
+		"minimal" | "low" => "low",
+		"medium" => "medium",
+		"high" => "high",
+		other => {
 			return Err(AdapterError::invalid(format!(
-				"unsupported reasoning effort for Bedrock Converse: `{other}` (expected none, minimal, low, medium, high)"
+				"unsupported reasoning effort for Amazon Nova: `{other}` (expected none, minimal, low, medium, high)"
 			)));
 		}
 	};
-	Ok(Some(json!({"reasoningConfig": {"type": "enabled", "maxReasoningEffort": effort}})))
+	if effort == "high" && (sampling.max_tokens.is_some() || sampling.temperature.is_some() || sampling.top_p.is_some()) {
+		return Err(AdapterError::invalid(
+			"Amazon Nova does not accept max_tokens, temperature or top_p with reasoning effort high",
+		));
+	}
+	Ok(json!({"reasoningConfig": {"type": "enabled", "maxReasoningEffort": effort}}))
 }

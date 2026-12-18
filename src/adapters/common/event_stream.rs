@@ -114,17 +114,33 @@ fn parse_headers(mut data: &[u8]) -> Result<Vec<(String, String)>, String> {
 	Ok(headers)
 }
 
-/// Maps an `exception` message of a Bedrock stream to its error event.
-pub fn exception_event(exception: &str, payload: &[u8]) -> StreamEvent {
-	let code = match exception {
-		"validationException" => "invalid_request_error",
-		"throttlingException" => "rate_limit_exceeded",
-		_ => "upstream_error",
-	};
+/// The error event of a Bedrock stream's `exception` or `error` message, `None` for any other message.
+pub fn error_event(message: &EventStreamMessage) -> Option<StreamEvent> {
+	match message.header(":message-type") {
+		Some("exception") => Some(exception_event(message.header(":exception-type").unwrap_or("unknown"), &message.payload)),
+		Some("error") => Some(upstream_error(
+			message.header(":error-code").unwrap_or("unknown"),
+			message.header(":error-message").map(str::to_string),
+		)),
+		_ => None,
+	}
+}
+
+fn exception_event(exception: &str, payload: &[u8]) -> StreamEvent {
 	let message = serde_json::from_slice::<serde_json::Value>(payload)
 		.ok()
-		.and_then(|body| body.get("message").and_then(serde_json::Value::as_str).map(str::to_string))
-		.filter(|message| !message.is_empty())
-		.unwrap_or_else(|| exception.to_string());
-	StreamEvent::Error { code: code.to_string(), message }
+		.and_then(|body| body.get("message").and_then(serde_json::Value::as_str).map(str::to_string));
+	upstream_error(exception, message)
+}
+
+fn upstream_error(code: &str, message: Option<String>) -> StreamEvent {
+	let kind = if code.eq_ignore_ascii_case("validationException") {
+		"invalid_request_error"
+	} else if code.eq_ignore_ascii_case("throttlingException") {
+		"rate_limit_exceeded"
+	} else {
+		"upstream_error"
+	};
+	let message = message.filter(|message| !message.is_empty()).unwrap_or_else(|| code.to_string());
+	StreamEvent::Error { code: kind.to_string(), message }
 }

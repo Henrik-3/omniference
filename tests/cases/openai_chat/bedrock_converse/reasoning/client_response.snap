@@ -22,7 +22,7 @@ input_file: tests/cases/openai_chat/bedrock_converse/reasoning/client_request.js
         ],
         "created": "[timestamp]",
         "id": "[uuid]",
-        "model": "case/amazon.nova-pro-v1:0",
+        "model": "case/amazon.nova-2-lite-v1:0",
         "object": "chat.completion.chunk"
       },
       "event": null
@@ -42,7 +42,7 @@ input_file: tests/cases/openai_chat/bedrock_converse/reasoning/client_request.js
         ],
         "created": "[timestamp]",
         "id": "[uuid]",
-        "model": "case/amazon.nova-pro-v1:0",
+        "model": "case/amazon.nova-2-lite-v1:0",
         "object": "chat.completion.chunk"
       },
       "event": null
@@ -68,7 +68,7 @@ input_file: tests/cases/openai_chat/bedrock_converse/reasoning/client_request.js
         ],
         "created": "[timestamp]",
         "id": "[uuid]",
-        "model": "case/amazon.nova-pro-v1:0",
+        "model": "case/amazon.nova-2-lite-v1:0",
         "object": "chat.completion.chunk"
       },
       "event": null
@@ -87,7 +87,7 @@ input_file: tests/cases/openai_chat/bedrock_converse/reasoning/client_request.js
         ],
         "created": "[timestamp]",
         "id": "[uuid]",
-        "model": "case/amazon.nova-pro-v1:0",
+        "model": "case/amazon.nova-2-lite-v1:0",
         "object": "chat.completion.chunk"
       },
       "event": null
@@ -106,7 +106,7 @@ input_file: tests/cases/openai_chat/bedrock_converse/reasoning/client_request.js
         ],
         "created": "[timestamp]",
         "id": "[uuid]",
-        "model": "case/amazon.nova-pro-v1:0",
+        "model": "case/amazon.nova-2-lite-v1:0",
         "object": "chat.completion.chunk"
       },
       "event": null
@@ -123,7 +123,7 @@ input_file: tests/cases/openai_chat/bedrock_converse/reasoning/client_request.js
         ],
         "created": "[timestamp]",
         "id": "[uuid]",
-        "model": "case/amazon.nova-pro-v1:0",
+        "model": "case/amazon.nova-2-lite-v1:0",
         "object": "chat.completion.chunk"
       },
       "event": null

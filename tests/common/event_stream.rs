@@ -67,3 +67,15 @@ pub fn exception(exception_type: &str, payload: &Value) -> Vec<u8> {
 		payload.to_string().as_bytes(),
 	)
 }
+
+/// A protocol-level error frame: code and message in headers, no JSON event.
+pub fn error(code: &str, message: &str) -> Vec<u8> {
+	frame(
+		&[
+			Header::Str(":error-code", code),
+			Header::Str(":error-message", message),
+			Header::Str(":message-type", "error"),
+		],
+		&[],
+	)
+}

@@ -1,5 +1,5 @@
 {
-  "model": "amazon.nova-pro-v1:0",
+  "model": "amazon.nova-2-lite-v1:0",
   "max_tokens": 2048,
   "messages": [
     {
@@ -11,7 +11,7 @@
     "type": "adaptive"
   },
   "output_config": {
-    "effort": "high"
+    "effort": "medium"
   },
   "stream": true
 }

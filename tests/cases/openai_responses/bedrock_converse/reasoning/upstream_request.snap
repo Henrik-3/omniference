@@ -9,7 +9,7 @@ input_file: tests/cases/openai_responses/bedrock_converse/reasoning/client_reque
       "body": {
         "additionalModelRequestFields": {
           "reasoningConfig": {
-            "maxReasoningEffort": "high",
+            "maxReasoningEffort": "medium",
             "type": "enabled"
           }
         },
@@ -33,7 +33,7 @@ input_file: tests/cases/openai_responses/bedrock_converse/reasoning/client_reque
         "content-type": "application/json"
       },
       "method": "POST",
-      "uri": "/model/amazon.nova-pro-v1%3A0/converse-stream"
+      "uri": "/model/amazon.nova-2-lite-v1%3A0/converse-stream"
     }
   ]
 }

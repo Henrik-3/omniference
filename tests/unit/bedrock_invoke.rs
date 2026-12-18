@@ -1,5 +1,5 @@
 use crate::common::{
-	event_stream::{event, exception},
+	event_stream::{error, event, exception},
 	upstream::{FakeUpstream, Reply},
 };
 use crate::unit::bedrock_stream::{CONTENT_TYPE, request};
@@ -161,6 +161,17 @@ async fn exception_frame_ends_the_stream_with_an_error() {
 		"{events:?}"
 	);
 	assert!(!events.iter().any(|e| matches!(e, StreamEvent::Done)));
+}
+
+#[tokio::test]
+async fn error_frame_ends_the_stream_with_its_message() {
+	let mut body = chunk(json!({"type": "message_start", "message": {"id": "m"}}));
+	body.extend(error("InternalServerException", "try again"));
+	let (events, _) = run(eventstream(body), ir(String::new(), true)).await;
+	assert!(
+		matches!(events.last(), Some(StreamEvent::Error { code, message }) if code == "upstream_error" && message == "try again"),
+		"{events:?}"
+	);
 }
 
 #[tokio::test]

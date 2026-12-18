@@ -50,7 +50,7 @@ async fn sent(ir: impl FnOnce(&FakeUpstream) -> ChatRequestIR) -> Value {
 	let _ = BedrockAdapter.execute_chat(ir, CancellationToken::new()).await;
 	let requests = upstream.requests();
 	assert_eq!(requests.len(), 1);
-	assert_eq!(requests[0].path, "/model/anthropic.claude%3A0/converse");
+	assert!(requests[0].path.ends_with("/converse"), "{}", requests[0].path);
 	requests[0].json.clone()
 }
 
@@ -254,35 +254,160 @@ fn fnv(value: &str) -> u64 {
 	value.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
+fn reasoning(model: &'static str, effort: Option<&'static str>, budget_tokens: Option<u32>) -> impl FnOnce(&FakeUpstream) -> ChatRequestIR {
+	move |u| {
+		let mut ir = ir(u, vec![text(Role::User, "hi")]);
+		ir.model.model_id = model.to_string();
+		ir.reasoning = Some(ReasoningConfig {
+			effort: effort.map(str::to_string),
+			budget_tokens,
+			summary: None,
+		});
+		ir
+	}
+}
+
 #[tokio::test]
 async fn reasoning_mapping() {
 	let cases = [
 		(
+			"us.amazon.nova-2-lite-v1:0",
 			Some("minimal"),
 			None,
 			Some(json!({"reasoningConfig": {"type": "enabled", "maxReasoningEffort": "low"}})),
 		),
 		(
+			"amazon.nova-2-lite-v1:0",
 			Some("high"),
 			None,
 			Some(json!({"reasoningConfig": {"type": "enabled", "maxReasoningEffort": "high"}})),
 		),
-		(Some("none"), None, None),
-		(Some("high"), Some(2048), Some(json!({"thinking": {"type": "enabled", "budget_tokens": 2048}}))),
+		("openai.gpt-oss-120b-1:0", Some("medium"), None, Some(json!({"reasoning_effort": "medium"}))),
+		("openai.gpt-5-mini", Some("minimal"), None, Some(json!({"reasoning": {"effort": "minimal"}}))),
+		("us.xai.grok-4", Some("high"), None, Some(json!({"reasoning": {"effort": "high"}}))),
+		("meta.llama3-3-70b-instruct-v1:0", Some("none"), None, None),
+		(
+			"anthropic.claude:0",
+			None,
+			Some(2048),
+			Some(json!({"thinking": {"type": "enabled", "budget_tokens": 2048}})),
+		),
 	];
-	for (effort, budget_tokens, expected) in cases {
-		let body = sent(|u| {
-			let mut ir = ir(u, vec![text(Role::User, "hi")]);
-			ir.reasoning = Some(ReasoningConfig {
-				effort: effort.map(str::to_string),
-				budget_tokens,
-				summary: None,
-			});
-			ir
-		})
-		.await;
-		assert_eq!(body.get("additionalModelRequestFields").cloned(), expected);
+	for (model, effort, budget_tokens, expected) in cases {
+		let body = sent(reasoning(model, effort, budget_tokens)).await;
+		assert_eq!(body.get("additionalModelRequestFields").cloned(), expected, "{model}");
 	}
+}
+
+#[tokio::test]
+async fn reasoning_the_model_cannot_take_is_invalid() {
+	refused(reasoning("meta.llama3-3-70b-instruct-v1:0", Some("high"), None)).await;
+	refused(reasoning("anthropic.claude:0", Some("high"), None)).await;
+	refused(reasoning("amazon.nova-2-lite-v1:0", None, Some(2048))).await;
+	refused(reasoning("amazon.nova-2-lite-v1:0", Some("max"), None)).await;
+	refused(|u| {
+		let mut ir = reasoning("amazon.nova-2-lite-v1:0", Some("high"), None)(u);
+		ir.sampling.max_tokens = Some(1024);
+		ir
+	})
+	.await;
+	let body = sent(|u| {
+		let mut ir = reasoning("amazon.nova-2-lite-v1:0", Some("medium"), None)(u);
+		ir.sampling.max_tokens = Some(1024);
+		ir
+	})
+	.await;
+	assert_eq!(body["inferenceConfig"]["maxTokens"], json!(1024));
+}
+
+fn tool_round(choice: ToolChoice, tools: Vec<ToolSpec>) -> impl FnOnce(&FakeUpstream) -> ChatRequestIR {
+	move |u| {
+		let mut ir = ir(
+			u,
+			vec![
+				text(Role::User, "go"),
+				message(
+					Role::Assistant,
+					vec![ContentPart::ToolCall {
+						id: "a".to_string(),
+						name: "t".to_string(),
+						arguments: r#"{"q":1}"#.to_string(),
+					}],
+				),
+				Message {
+					role: Role::Tool,
+					parts: vec![
+						ContentPart::Text("r".to_string()),
+						ContentPart::ImageUrl {
+							url: PNG.to_string(),
+							mime: None,
+						},
+					],
+					name: Some("a".to_string()),
+				},
+				Message {
+					role: Role::Tool,
+					parts: vec![],
+					name: Some("a".to_string()),
+				},
+				text(Role::User, "next"),
+			],
+		);
+		ir.tools = tools;
+		ir.tool_choice = choice;
+		ir
+	}
+}
+
+#[tokio::test]
+async fn tool_history_without_tools_becomes_text() {
+	for (choice, tools) in [(ToolChoice::Auto, vec![]), (ToolChoice::None, vec![tool("t")])] {
+		let body = sent(tool_round(choice, tools)).await;
+		assert!(body.get("toolConfig").is_none());
+		assert_eq!(
+			body["messages"],
+			json!([
+				{"role": "user", "content": [{"text": "go"}]},
+				{"role": "assistant", "content": [{"text": "[tool call a: t({\"q\":1})]"}]},
+				{"role": "user", "content": [
+					{"text": "[tool result for a]"},
+					{"text": "r"},
+					{"image": {"format": "png", "source": {"bytes": "QUJD"}}},
+					{"text": "[tool result for a]"},
+					{"text": "{}"},
+					{"text": "next"},
+				]},
+			])
+		);
+	}
+	let body = sent(tool_round(ToolChoice::Auto, vec![tool("t")])).await;
+	assert_eq!(body["messages"][1]["content"][0]["toolUse"]["name"], json!("t"));
+}
+
+#[tokio::test]
+async fn document_names_are_unique_and_ascii() {
+	let file = |filename: Option<&str>| ContentPart::File {
+		file_id: None,
+		filename: filename.map(str::to_string),
+		file_data: Some("data:application/pdf;base64,REVG".to_string()),
+	};
+	let body = sent(|u| {
+		ir(
+			u,
+			vec![message(
+				Role::User,
+				vec![file(None), file(None), file(Some("Bericht_Ü.pdf")), file(Some("Bericht_Ü.txt")), ContentPart::Text("see".to_string())],
+			)],
+		)
+	})
+	.await;
+	let names: Vec<&str> = body["messages"][0]["content"]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.filter_map(|block| block.pointer("/document/name")?.as_str())
+		.collect();
+	assert_eq!(names, ["document", "document (2)", "Bericht--", "Bericht-- (2)"]);
 }
 
 #[tokio::test]
@@ -382,16 +507,6 @@ async fn unsupported_requests_are_invalid() {
 	.await;
 	refused(|u| {
 		let mut ir = ir(u, vec![text(Role::User, "hi")]);
-		ir.reasoning = Some(ReasoningConfig {
-			effort: Some("max".to_string()),
-			budget_tokens: None,
-			summary: None,
-		});
-		ir
-	})
-	.await;
-	refused(|u| {
-		let mut ir = ir(u, vec![text(Role::User, "hi")]);
 		ir.anthropic_cache = Some(AnthropicCacheConfig {
 			enabled: true,
 			ttl: Some(AnthropicCacheTtl::OneHour),
@@ -449,30 +564,6 @@ async fn unsupported_requests_are_invalid() {
 			strict: None,
 			defer_loading: true,
 		}];
-		ir
-	})
-	.await;
-	refused(|u| {
-		let mut ir = ir(
-			u,
-			vec![
-				message(
-					Role::Assistant,
-					vec![ContentPart::ToolCall {
-						id: "a".to_string(),
-						name: "t".to_string(),
-						arguments: "{}".to_string(),
-					}],
-				),
-				Message {
-					role: Role::Tool,
-					parts: vec![ContentPart::Text("r".to_string())],
-					name: Some("a".to_string()),
-				},
-			],
-		);
-		ir.tools = vec![tool("t")];
-		ir.tool_choice = ToolChoice::None;
 		ir
 	})
 	.await;

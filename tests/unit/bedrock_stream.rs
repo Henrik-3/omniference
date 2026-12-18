@@ -1,5 +1,5 @@
 use crate::common::{
-	event_stream::{Header, event, exception, frame},
+	event_stream::{Header, error, event, exception, frame},
 	upstream::{FakeUpstream, Reply},
 };
 use axum::http::StatusCode;
@@ -293,6 +293,18 @@ async fn exceptions_end_the_stream_with_mapped_codes() {
 		);
 		assert!(!events.iter().any(|event| matches!(event, StreamEvent::Done)));
 	}
+}
+
+#[tokio::test]
+async fn error_frames_end_the_stream_with_their_message() {
+	let mut body = event("contentBlockDelta", &json!({"contentBlockIndex": 0, "delta": {"text": "partial"}}));
+	body.extend(error("ThrottlingException", "Too many tokens"));
+	body.extend(event("messageStop", &json!({"stopReason": "end_turn"})));
+	let events = collect(stream_reply(body), true).await;
+	assert!(
+		matches!(events.last(), Some(StreamEvent::Error { code, message }) if code == "rate_limit_exceeded" && message == "Too many tokens"),
+		"{events:?}"
+	);
 }
 
 #[tokio::test]

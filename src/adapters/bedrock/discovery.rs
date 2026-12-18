@@ -44,24 +44,20 @@ fn chat_protocol(summary: &Value) -> Option<Protocol> {
 	(summary["providerName"] == "Anthropic").then_some(Protocol::Messages)
 }
 
-fn model(provider_name: &str, id: &str, name: &str, source: Option<&Value>) -> DiscoveredModel {
-	let (input, output) = match source {
-		Some(source) => (modalities(source, "inputModalities"), modalities(source, "outputModalities")),
-		None => (vec![Modality::Text], vec![Modality::Text]),
-	};
+fn model(provider_name: &str, id: &str, name: &str, source: &Value) -> DiscoveredModel {
 	DiscoveredModel {
 		id: format!("{}/{id}", provider_name.to_lowercase()),
 		name: name.to_string(),
 		provider_name: provider_name.to_string(),
 		provider_kind: ProviderKind::Bedrock,
-		input_modalities: input,
-		output_modalities: output,
+		input_modalities: modalities(source, "inputModalities"),
+		output_modalities: modalities(source, "outputModalities"),
 		capabilities: Vec::new(),
 		context_length: None,
 		max_tokens: None,
 		pricing: None,
 		reasoning_budget: None,
-		chat_protocol: source.and_then(chat_protocol),
+		chat_protocol: chat_protocol(source),
 	}
 }
 
@@ -79,7 +75,7 @@ pub(super) async fn discover(provider_name: &str, endpoint: &ProviderEndpoint) -
 		let output = modalities(summary, "outputModalities");
 		let Some(id) = summary["modelId"].as_str() else { continue };
 		if on_demand && output.contains(&Modality::Text) {
-			models.push(model(provider_name, id, summary["modelName"].as_str().unwrap_or(id), Some(summary)));
+			models.push(model(provider_name, id, summary["modelName"].as_str().unwrap_or(id), summary));
 		}
 	}
 
@@ -94,10 +90,14 @@ pub(super) async fn discover(provider_name: &str, endpoint: &ProviderEndpoint) -
 			let Some(id) = profile["inferenceProfileId"].as_str().filter(|_| profile["status"] == "ACTIVE") else {
 				continue;
 			};
-			let source = profile["models"][0]["modelArn"]
+			// The foundation list holds only text models, so this also leaves out embedding and image profiles.
+			let Some(source) = profile["models"][0]["modelArn"]
 				.as_str()
 				.and_then(|arn| arn.split_once("foundation-model/"))
-				.and_then(|(_, model_id)| by_id.get(model_id).copied());
+				.and_then(|(_, model_id)| by_id.get(model_id).copied())
+			else {
+				continue;
+			};
 			models.push(model(provider_name, id, profile["inferenceProfileName"].as_str().unwrap_or(id), source));
 		}
 		token = page["nextToken"].as_str().map(str::to_string);

@@ -11,7 +11,7 @@ input_file: tests/cases/openai_responses/bedrock_converse/reasoning/client_reque
         "response": {
           "created_at": "[timestamp]",
           "id": "[uuid]",
-          "model": "case/amazon.nova-pro-v1:0",
+          "model": "case/amazon.nova-2-lite-v1:0",
           "object": "response",
           "output": [],
           "status": "in_progress"
@@ -216,12 +216,12 @@ input_file: tests/cases/openai_responses/bedrock_converse/reasoning/client_reque
       "data": {
         "created_at": "[timestamp]",
         "id": "[uuid]",
-        "model": "case/amazon.nova-pro-v1:0",
+        "model": "case/amazon.nova-2-lite-v1:0",
         "object": "response",
         "response": {
           "created_at": "[timestamp]",
           "id": "[uuid]",
-          "model": "case/amazon.nova-pro-v1:0",
+          "model": "case/amazon.nova-2-lite-v1:0",
           "object": "response",
           "output": [
             {
