@@ -36,14 +36,17 @@ fn model(id: &str) -> ConfiguredModel {
 async fn google_hosts_follow_the_selected_location() {
 	let tokens = FakeUpstream::always(token("access")).await;
 	let auth = credentials(&tokens);
-	for (location, host) in [
-		("global", "aiplatform.googleapis.com"),
-		("us", "aiplatform.us.rep.googleapis.com"),
-		("eu", "aiplatform.eu.rep.googleapis.com"),
-		("us-east5", "us-east5-aiplatform.googleapis.com"),
+	for (location, host, region) in [
+		("global", "aiplatform.googleapis.com", None),
+		("us", "aiplatform.us.rep.googleapis.com", Some("us")),
+		("eu", "aiplatform.eu.rep.googleapis.com", Some("eu")),
+		("us-east5", "us-east5-aiplatform.googleapis.com", Some("us")),
+		("europe-west1", "europe-west1-aiplatform.googleapis.com", Some("eu")),
+		("asia-southeast1", "asia-southeast1-aiplatform.googleapis.com", Some("apac")),
 	] {
 		let config = vertex("live", "project-1", location, vec![model(SONNET)], auth.clone()).unwrap();
 		assert_eq!(config.endpoint.base_url, format!("https://{host}/v1/projects/project-1/locations/{location}"));
+		assert_eq!(config.endpoint.options.region.as_deref(), region, "{location} is priced as {region:?}");
 	}
 	for (project, location) in [
 		("project/1", "global"),

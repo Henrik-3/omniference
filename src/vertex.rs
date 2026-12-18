@@ -13,14 +13,27 @@ pub fn managed_chat(project: &str, location: &str, models: Vec<ConfiguredModel>,
 		format!("https://{location}-aiplatform.googleapis.com")
 	};
 	let path = format!("/v1/projects/{project}/locations/{location}/endpoints/openapi/chat/completions");
-	Ok(chat_endpoint(base_url, path, models, auth))
+	Ok(chat_endpoint(base_url, path, models, auth, pricing_region(location)))
+}
+
+/// The pricing region of a Vertex location; models.dev prices every location but `global` as regional.
+pub(crate) fn pricing_region(location: &str) -> Option<String> {
+	let region = match location.split('-').next().unwrap_or(location) {
+		"global" => return None,
+		"eu" | "europe" => "eu",
+		"asia" | "australia" => "apac",
+		// shortcut: other areas (northamerica, southamerica, me, africa) count as `us`, which is only wrong for a
+		// multiplier that names `us` itself; models.dev prices Vertex as `not global`. Map them once it names more.
+		_ => "us",
+	};
+	Some(region.to_owned())
 }
 
 pub(crate) fn valid_segment(value: &str) -> bool {
 	!value.is_empty() && !value.starts_with('-') && !value.ends_with('-') && value.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-fn chat_endpoint(base_url: String, path: String, models: Vec<ConfiguredModel>, auth: GoogleAuth) -> ProviderEndpoint {
+fn chat_endpoint(base_url: String, path: String, models: Vec<ConfiguredModel>, auth: GoogleAuth, region: Option<String>) -> ProviderEndpoint {
 	ProviderEndpoint {
 		kind: ProviderKind::OpenAICompat,
 		base_url,
@@ -34,6 +47,7 @@ fn chat_endpoint(base_url: String, path: String, models: Vec<ConfiguredModel>, a
 		options: EndpointOptions {
 			google_auth: Some(auth),
 			models: Some(models),
+			region,
 			..EndpointOptions::default()
 		},
 	}
@@ -66,5 +80,5 @@ pub fn dedicated_chat(
 		));
 	}
 	let path = format!("/v1beta1/projects/{project}/locations/{region}/endpoints/{endpoint_id}/chat/completions");
-	Ok(chat_endpoint(format!("https://{host}"), path, models, auth))
+	Ok(chat_endpoint(format!("https://{host}"), path, models, auth, pricing_region(region)))
 }
