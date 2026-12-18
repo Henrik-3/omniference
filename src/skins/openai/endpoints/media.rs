@@ -123,44 +123,31 @@ impl OpenAIRerankSkin {
 /// `POST /v1/ocr` (Mistral shape).
 pub struct OpenAIOcrSkin;
 
-#[derive(Deserialize)]
-struct OcrFields {
-	#[allow(dead_code, reason = "required in the body; resolved before conversion")]
-	model: String,
-	document: OcrDocumentField,
-	#[serde(default)]
-	pages: Option<Vec<u32>>,
-}
-
-/// Mistral's document chunks; a `file` chunk (an uploaded file ID) has no IR form, so it is refused.
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum OcrDocumentField {
-	DocumentUrl { document_url: String },
-	ImageUrl { image_url: ImageUrlField },
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum ImageUrlField {
-	Url(String),
-	Object { url: String },
-}
-
 impl OpenAIOcrSkin {
 	/// Converts a Mistral OCR body into the IR for an already resolved `model`.
-	pub fn external_to_ir(body: Map<String, Value>, model: ModelRef) -> Result<OcrRequestIR, serde_json::Error> {
-		let fields: OcrFields = serde_json::from_value(Value::Object(body.clone()))?;
-		let document = match fields.document {
-			OcrDocumentField::DocumentUrl { document_url } => OcrDocument::Document { url: document_url },
-			OcrDocumentField::ImageUrl {
-				image_url: ImageUrlField::Url(url) | ImageUrlField::Object { url },
-			} => OcrDocument::Image { url },
+	pub fn external_to_ir(mut body: Map<String, Value>, model: ModelRef) -> Result<OcrRequestIR, serde_json::Error> {
+		if !matches!(body.get("model"), Some(Value::String(_))) {
+			return Err(serde::de::Error::missing_field("model"));
+		}
+		// Move the potentially large data URL into the IR, keeping provider options in the raw body.
+		let Some(document) = body.get_mut("document") else {
+			return Err(serde::de::Error::missing_field("document"));
+		};
+		let document = match document["type"].as_str() {
+			Some("document_url") => OcrDocument::Document {
+				url: String::deserialize(document["document_url"].take())?,
+			},
+			Some("image_url") => {
+				let image = &mut document["image_url"];
+				let url = if image.is_object() { image["url"].take() } else { image.take() };
+				OcrDocument::Image { url: String::deserialize(url)? }
+			}
+			_ => return Err(serde::de::Error::custom("expected document type document_url or image_url")),
 		};
 		Ok(OcrRequestIR {
 			model,
 			document,
-			pages: fields.pages,
+			pages: serde_json::from_value(body.remove("pages").unwrap_or(Value::Null))?,
 			raw_request: Some(body),
 			metadata: BTreeMap::new(),
 		})
@@ -172,10 +159,10 @@ impl OpenAIOcrSkin {
 		crate::server::SkinAwareJson(body): crate::server::SkinAwareJson<Map<String, Value>>,
 	) -> Response {
 		let model_name = match body.get("model") {
-			Some(Value::String(model)) => model.clone(),
+			Some(Value::String(model)) => model,
 			_ => return ctx.handle_json_error(serde::de::Error::missing_field("model")),
 		};
-		let model = match ctx.resolve_model_for(&model_name, ModelOperation::Ocr).await {
+		let model = match ctx.resolve_model_for(model_name, ModelOperation::Ocr).await {
 			Ok(model) => model,
 			Err(response) => return response,
 		};

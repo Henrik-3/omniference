@@ -8,7 +8,10 @@ input_file: tests/cases/openai_ocr/openai_compat/image/client_request.json
     {
       "body": {
         "document": {
-          "image_url": "data:image/png;base64,iVBORw0KGgo=",
+          "image_url": {
+            "detail": "high",
+            "url": "data:image/png;base64,iVBORw0KGgo="
+          },
           "type": "image_url"
         },
         "model": "mistral-ocr-2512"

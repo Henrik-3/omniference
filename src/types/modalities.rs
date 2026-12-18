@@ -95,7 +95,7 @@ pub enum OcrDocument {
 }
 
 /// An OCR request (Mistral `/v1/ocr` shape). `pages` are zero-based; `None` reads every page.
-/// `raw_request` holds provider-specific fields, forwarded like embeddings.
+/// `raw_request` holds provider options. The HTTP skin moves the URL and pages into their typed fields.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct OcrRequestIR {
 	pub model: ModelRef,

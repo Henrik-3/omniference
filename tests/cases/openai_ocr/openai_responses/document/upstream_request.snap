@@ -8,6 +8,7 @@ input_file: tests/cases/openai_ocr/openai_responses/document/client_request.json
     {
       "body": {
         "document": {
+          "document_name": "invoice.pdf",
           "document_url": "data:application/pdf;base64,JVBERi0xLjQKJcOkw7zDtsOfCg==",
           "type": "document_url"
         },

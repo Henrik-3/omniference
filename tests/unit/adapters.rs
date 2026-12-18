@@ -2980,6 +2980,24 @@ mod openai_rest_endpoints {
 	}
 
 	#[tokio::test]
+	async fn ocr_moves_the_url_and_forwards_options_with_the_edited_document() {
+		let mut upstream = FakeUpstream::always(Reply::json(json!({"pages": []}))).await;
+		let model = model(ProviderKind::OpenAICompat, upstream.base_url(), "mistral-ocr-latest");
+		let body = json!({"model": "m", "document": {"type": "image_url", "image_url": {"url": "data:image/png;base64,AQID", "detail": "high"}}});
+		let original = body["document"]["image_url"]["url"].as_str().unwrap().as_ptr();
+		let serde_json::Value::Object(body) = body else { unreachable!() };
+		let mut request = omniference::skins::OpenAIOcrSkin::external_to_ir(body, model).unwrap();
+		let OcrDocument::Image { url } = &mut request.document else { panic!("expected an image") };
+		assert_eq!(url.as_ptr(), original);
+		*url = "https://example.org/replacement.png".into();
+		OpenAIAdapter.execute_ocr(request).await.unwrap();
+		assert_eq!(
+			upstream.requests()[0].json["document"],
+			json!({"type": "image_url", "image_url": {"detail": "high", "url": "https://example.org/replacement.png"}})
+		);
+	}
+
+	#[tokio::test]
 	async fn ocr_posts_the_document_and_reads_pages_and_billed_pages() {
 		let mut upstream = FakeUpstream::always(Reply::json(json!({
 			"pages": [{"index": 0, "markdown": "# A", "images": []}, {"index": 2, "markdown": "C", "images": []}],

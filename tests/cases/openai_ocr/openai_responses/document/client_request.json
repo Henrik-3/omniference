@@ -2,6 +2,7 @@
 	"model": "mistral-ocr-2512",
 	"document": {
 		"type": "document_url",
+		"document_name": "invoice.pdf",
 		"document_url": "data:application/pdf;base64,JVBERi0xLjQKJcOkw7zDtsOfCg=="
 	},
 	"pages": [
