@@ -257,8 +257,13 @@ fn tool_result(message: &Message) -> Result<Value, AdapterError> {
 
 /// Earlier tool calls and results as text, for a request that declares no tools.
 fn tool_blocks_as_text(blocks: Vec<Value>) -> Vec<Value> {
+	// A reasoning signature covers the tool calls it was sent with, so it cannot go back next to their text form.
+	let calls_tools = blocks.iter().any(|block| block.get("toolUse").is_some());
 	let mut out = Vec::with_capacity(blocks.len());
 	for mut block in blocks {
+		if calls_tools && block.get("reasoningContent").is_some() {
+			continue;
+		}
 		if let Some(call) = block.get("toolUse") {
 			let (id, name) = (call["toolUseId"].as_str().unwrap_or_default(), call["name"].as_str().unwrap_or_default());
 			out.push(json!({"text": format!("[tool call {id}: {name}({})]", call["input"])}));

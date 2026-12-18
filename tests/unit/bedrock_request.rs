@@ -328,11 +328,14 @@ fn tool_round(choice: ToolChoice, tools: Vec<ToolSpec>) -> impl FnOnce(&FakeUpst
 				text(Role::User, "go"),
 				message(
 					Role::Assistant,
-					vec![ContentPart::ToolCall {
-						id: "a".to_string(),
-						name: "t".to_string(),
-						arguments: r#"{"q":1}"#.to_string(),
-					}],
+					vec![
+						reasoning_block(ReasoningBlock::FORMAT_BEDROCK, Some("sig")),
+						ContentPart::ToolCall {
+							id: "a".to_string(),
+							name: "t".to_string(),
+							arguments: r#"{"q":1}"#.to_string(),
+						},
+					],
 				),
 				Message {
 					role: Role::Tool,
@@ -381,7 +384,8 @@ async fn tool_history_without_tools_becomes_text() {
 		);
 	}
 	let body = sent(tool_round(ToolChoice::Auto, vec![tool("t")])).await;
-	assert_eq!(body["messages"][1]["content"][0]["toolUse"]["name"], json!("t"));
+	assert_eq!(body["messages"][1]["content"][0]["reasoningContent"]["reasoningText"]["signature"], json!("sig"));
+	assert_eq!(body["messages"][1]["content"][1]["toolUse"]["name"], json!("t"));
 }
 
 #[tokio::test]
