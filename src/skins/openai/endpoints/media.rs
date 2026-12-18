@@ -1,7 +1,8 @@
 use crate::skins::common::context::{Metadata, SkinContext, request_metadata};
 use crate::skins::openai::errors::invalid_body;
 use crate::types::{
-	EmbeddingInput, EmbeddingRequestIR, ImageInput, ImageOperation, ImageOptions, ImageRequestIR, ImageResponse, ModelOperation, ModelRef, ProviderKind, RerankRequestIR,
+	EmbeddingInput, EmbeddingRequestIR, ImageInput, ImageOperation, ImageOptions, ImageRequestIR, ImageResponse, ModelOperation, ModelRef, OcrDocument, OcrRequestIR,
+	ProviderKind, RerankRequestIR,
 };
 use axum::extract::{State, multipart::Multipart};
 use axum::response::{IntoResponse, Response};
@@ -113,6 +114,64 @@ impl OpenAIRerankSkin {
 		};
 		request.metadata = request_metadata(metadata);
 		match ctx.rerank(request).await {
+			Ok(response) => axum::Json(response.raw).into_response(),
+			Err(error) => ctx.handle_inference_error(&error),
+		}
+	}
+}
+
+/// `POST /v1/ocr` (Mistral shape).
+pub struct OpenAIOcrSkin;
+
+impl OpenAIOcrSkin {
+	/// Converts a Mistral OCR body into the IR for an already resolved `model`.
+	pub fn external_to_ir(mut body: Map<String, Value>, model: ModelRef) -> Result<OcrRequestIR, serde_json::Error> {
+		if !matches!(body.get("model"), Some(Value::String(_))) {
+			return Err(serde::de::Error::missing_field("model"));
+		}
+		// Move the potentially large data URL into the IR, keeping provider options in the raw body.
+		let Some(document) = body.get_mut("document") else {
+			return Err(serde::de::Error::missing_field("document"));
+		};
+		let document = match document["type"].as_str() {
+			Some("document_url") => OcrDocument::Document {
+				url: String::deserialize(document["document_url"].take())?,
+			},
+			Some("image_url") => {
+				let image = &mut document["image_url"];
+				let url = if image.is_object() { image["url"].take() } else { image.take() };
+				OcrDocument::Image { url: String::deserialize(url)? }
+			}
+			_ => return Err(serde::de::Error::custom("expected document type document_url or image_url")),
+		};
+		Ok(OcrRequestIR {
+			model,
+			document,
+			pages: serde_json::from_value(body.remove("pages").unwrap_or(Value::Null))?,
+			raw_request: Some(body),
+			metadata: BTreeMap::new(),
+		})
+	}
+
+	pub async fn handle_ocr(
+		State(ctx): State<SkinContext>,
+		metadata: Metadata,
+		crate::server::SkinAwareJson(body): crate::server::SkinAwareJson<Map<String, Value>>,
+	) -> Response {
+		let model_name = match body.get("model") {
+			Some(Value::String(model)) => model,
+			_ => return ctx.handle_json_error(serde::de::Error::missing_field("model")),
+		};
+		let model = match ctx.resolve_model_for(model_name, ModelOperation::Ocr).await {
+			Ok(model) => model,
+			Err(response) => return response,
+		};
+		let mut request = match Self::external_to_ir(body, model) {
+			Ok(request) => request,
+			Err(error) => return ctx.handle_json_error(error),
+		};
+		request.metadata = request_metadata(metadata);
+		match ctx.ocr(request).await {
 			Ok(response) => axum::Json(response.raw).into_response(),
 			Err(error) => ctx.handle_inference_error(&error),
 		}

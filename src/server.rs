@@ -41,7 +41,7 @@ pub struct ServerSecurityConfig {
 	pub max_body_bytes: usize,
 	pub max_concurrent_requests: usize,
 	pub request_start_timeout: Duration,
-	/// Body limit for `/images/edits`, which carries image files and so exceeds `max_body_bytes`.
+	/// Body limit for `/images/edits` and `/ocr`, which carry image or document files and so exceed `max_body_bytes`.
 	pub max_image_body_bytes: usize,
 	/// Body limit for `/audio/transcriptions` and `/audio/translations`, which carry audio files.
 	pub max_audio_body_bytes: usize,
@@ -136,6 +136,7 @@ impl OmniferenceServer {
 			routes = routes
 				.route(&format!("{prefix}/embeddings"), post(crate::skins::OpenAIEmbeddingsSkin::handle_embeddings))
 				.route(&format!("{prefix}/rerank"), post(crate::skins::OpenAIRerankSkin::handle_rerank))
+				.route(&format!("{prefix}/ocr"), post(crate::skins::OpenAIOcrSkin::handle_ocr).layer(image_limit))
 				.route(&format!("{prefix}/decisions"), post(crate::skins::OpenAIDecisionsSkin::handle_decisions))
 				.route(&format!("{prefix}/systemone"), post(crate::skins::SystemOneSkin::handle_systemone))
 				.route(&format!("{prefix}/images/generations"), post(crate::skins::OpenAIImagesSkin::handle_generations))

@@ -1,0 +1,30 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_ocr/openai_compat/document
+input_file: tests/cases/openai_ocr/openai_compat/document/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "document": {
+          "document_name": "invoice.pdf",
+          "document_url": "data:application/pdf;base64,JVBERi0xLjQKJcOkw7zDtsOfCg==",
+          "type": "document_url"
+        },
+        "include_image_base64": false,
+        "model": "mistral-ocr-2512",
+        "pages": [
+          0
+        ]
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/ocr"
+    }
+  ]
+}

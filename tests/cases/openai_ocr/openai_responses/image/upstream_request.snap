@@ -1,0 +1,28 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_ocr/openai_responses/image
+input_file: tests/cases/openai_ocr/openai_responses/image/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "document": {
+          "image_url": {
+            "detail": "high",
+            "url": "data:image/png;base64,iVBORw0KGgo="
+          },
+          "type": "image_url"
+        },
+        "model": "mistral-ocr-2512"
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/ocr"
+    }
+  ]
+}

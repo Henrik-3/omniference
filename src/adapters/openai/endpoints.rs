@@ -98,17 +98,34 @@ pub(crate) async fn rerank(request: RerankRequestIR) -> Result<RerankResponse, A
 /// number of pages returned.
 pub(crate) async fn ocr(request: OcrRequestIR) -> Result<OcrResponse, AdapterError> {
 	let mut body = request.raw_request.unwrap_or_default();
-	let document = match request.document {
-		OcrDocument::Document { url } => json!({"type": "document_url", "document_url": url}),
-		OcrDocument::Image { url } => json!({"type": "image_url", "image_url": url}),
-	};
-	body.insert("document".into(), document);
+	let mut raw = body.remove("document").unwrap_or(Value::Null);
+	let mut document = Map::new();
+	match request.document {
+		OcrDocument::Document { url } => {
+			document.insert("type".into(), "document_url".into());
+			document.insert("document_url".into(), Value::String(url));
+			set_if_some(&mut document, "document_name", raw.get_mut("document_name").map(Value::take));
+		}
+		OcrDocument::Image { url } => {
+			document.insert("type".into(), "image_url".into());
+			let image = if let Some(detail) = raw.pointer_mut("/image_url/detail") {
+				let mut image = json!({});
+				image["url"] = Value::String(url);
+				image["detail"] = detail.take();
+				image
+			} else {
+				Value::String(url)
+			};
+			document.insert("image_url".into(), image);
+		}
+	}
+	body.insert("document".into(), Value::Object(document));
 	match request.pages {
 		Some(pages) => body.insert("pages".into(), json!(pages)),
 		None => body.remove("pages"),
 	};
 	body.insert("model".into(), json!(request.model.model_id));
-	let (value, provider_cost) = send(&request.model, "v1/ocr", |call| call.json(&body)).await?;
+	let (value, provider_cost) = send(&request.model, "v1/ocr", move |call| call.json(&body)).await?;
 	let pages = value.get("pages").ok_or_else(|| AdapterError::http("ocr response did not contain pages"))?;
 	let pages = Vec::<OcrPage>::deserialize(pages).map_err(|error| AdapterError::http(format!("invalid ocr response: {error}")))?;
 	let billed = value

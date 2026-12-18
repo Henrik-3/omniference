@@ -236,6 +236,53 @@ async fn ocr_prices_a_discovered_model_id_by_its_native_id() {
 }
 
 #[tokio::test]
+async fn ocr_route_serves_both_prefixes_and_refuses_what_it_cannot_send() {
+	let reply = json!({"pages": [{"index": 0, "markdown": "a"}], "model": "mistral-ocr-2512", "usage_info": {"pages_processed": 2}});
+	let relayed = reply.clone();
+	let mut upstream = FakeUpstream::start(move |request| match request.path.as_str() {
+		"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "mistral-ocr-2512"}]})),
+		_ => Reply::json(reply.clone()),
+	})
+	.await;
+	let (mut compat, sink) = server(ProviderKind::OpenAICompat, upstream.base_url(), ServerSecurityConfig::default()).await;
+	let app = compat.app();
+	let document = json!({"type": "document_url", "document_url": "data:application/pdf;base64,JVBE"});
+
+	for prefix in ["/api/openai/v1", "/api/openai-compatible/v1"] {
+		let (status, body) = send(
+			&app,
+			post_json(&format!("{prefix}/ocr"), json!({"model": "up/mistral-ocr-2512", "document": document})),
+		)
+		.await;
+		assert_eq!(status, StatusCode::OK);
+		assert_eq!(body, relayed);
+	}
+	assert_eq!(upstream.requests_to("/v1/ocr").len(), 2);
+	assert_eq!(sink.records.lock().unwrap()[0].usage.pages, 2);
+
+	let large = format!("data:application/pdf;base64,{}", "A".repeat(3 * 1024 * 1024));
+	let request = json!({"model": "up/mistral-ocr-2512", "document": {"type": "document_url", "document_url": large}});
+	let (status, _) = send(&app, post_json("/api/openai/v1/ocr", request)).await;
+	assert_eq!(status, StatusCode::OK, "a document over the 2 MiB default body limit");
+	assert_eq!(upstream.requests_to("/v1/ocr").len(), 3);
+
+	let file = json!({"model": "up/mistral-ocr-2512", "document": {"type": "file", "file_id": "f-1"}});
+	let (status, _) = send(&app, post_json("/api/openai/v1/ocr", file)).await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+	assert_eq!(upstream.requests_to("/v1/ocr").len(), 3);
+
+	// The OpenAI kind serves OCR only with Mistral behind it.
+	let (mut openai, _) = server(ProviderKind::OpenAI, upstream.base_url(), ServerSecurityConfig::default()).await;
+	let (status, _) = send(
+		&openai.app(),
+		post_json("/api/openai/v1/ocr", json!({"model": "up/mistral-ocr-2512", "document": document})),
+	)
+	.await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+	assert_eq!(upstream.requests_to("/v1/ocr").len(), 3);
+}
+
+#[tokio::test]
 async fn decisions_route_records_input_and_cache_cost_but_not_output() {
 	let reply = json!({
 		"model": "gpt-6-luna",

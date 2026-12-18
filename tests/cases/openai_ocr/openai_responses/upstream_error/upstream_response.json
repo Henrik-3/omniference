@@ -1,0 +1,7 @@
+{
+	"object": "error",
+	"message": "Document could not be read: the PDF is encrypted",
+	"type": "invalid_request_error",
+	"param": null,
+	"code": "3310"
+}
