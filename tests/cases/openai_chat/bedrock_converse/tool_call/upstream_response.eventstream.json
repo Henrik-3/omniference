@@ -1,0 +1,67 @@
+[
+  {
+    "event": "messageStart",
+    "payload": {
+      "role": "assistant"
+    }
+  },
+  {
+    "event": "contentBlockStart",
+    "payload": {
+      "contentBlockIndex": 0,
+      "start": {
+        "toolUse": {
+          "toolUseId": "tooluse_Kq3vXw2dTn6yHjRzU1bPaA",
+          "name": "get_weather"
+        }
+      }
+    }
+  },
+  {
+    "event": "contentBlockDelta",
+    "payload": {
+      "contentBlockIndex": 0,
+      "delta": {
+        "toolUse": {
+          "input": "{\"city\":"
+        }
+      }
+    }
+  },
+  {
+    "event": "contentBlockDelta",
+    "payload": {
+      "contentBlockIndex": 0,
+      "delta": {
+        "toolUse": {
+          "input": "\"Berlin\"}"
+        }
+      }
+    }
+  },
+  {
+    "event": "contentBlockStop",
+    "payload": {
+      "contentBlockIndex": 0
+    }
+  },
+  {
+    "event": "messageStop",
+    "payload": {
+      "stopReason": "tool_use"
+    }
+  },
+  {
+    "event": "metadata",
+    "payload": {
+      "usage": {
+        "inputTokens": 58,
+        "outputTokens": 22,
+        "totalTokens": 80
+      },
+      "metrics": {
+        "latencyMs": 610
+      }
+    }
+  }
+]

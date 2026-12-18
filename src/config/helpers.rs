@@ -9,6 +9,7 @@ pub fn create_endpoint_from_config(provider: &crate::config::TestProviderConfig)
 		"OpenRouter" => ProviderKind::OpenRouter,
 		"Anthropic" => ProviderKind::Anthropic,
 		"Google" => ProviderKind::Google,
+		"Bedrock" => ProviderKind::Bedrock,
 		_ => ProviderKind::OpenAICompat, // fallback
 	};
 
@@ -39,6 +40,7 @@ pub fn create_test_request(provider_config: &crate::config::TestProviderConfig, 
 
 	ChatRequestIR {
 		model: ModelRef {
+			source_model: None,
 			alias: format!("{}-{}", provider_config.name, model_id),
 			provider: test_provider_config,
 			model_id: model_id.to_string(),

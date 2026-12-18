@@ -1,0 +1,39 @@
+---
+source: tests/unit/case_matrix.rs
+description: anthropic_messages/bedrock_converse/reasoning
+input_file: tests/cases/anthropic_messages/bedrock_converse/reasoning/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "additionalModelRequestFields": {
+          "reasoningConfig": {
+            "maxReasoningEffort": "medium",
+            "type": "enabled"
+          }
+        },
+        "inferenceConfig": {
+          "maxTokens": 2048
+        },
+        "messages": [
+          {
+            "content": [
+              {
+                "text": "What is 17 * 24? Think it through."
+              }
+            ],
+            "role": "user"
+          }
+        ]
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/model/amazon.nova-2-lite-v1%3A0/converse-stream"
+    }
+  ]
+}

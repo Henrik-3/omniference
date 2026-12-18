@@ -1,6 +1,6 @@
 [package]
 name = "omniference"
-version = "0.16.0"
+version = "0.17.0"
 edition = "2021"
 description = "A multi-protocol inference engine with provider adapters"
 license = "MIT"
@@ -26,6 +26,9 @@ dotenvy = "0.15.7"
 regex = "1.13"
 include_dir = "0.7.4"
 toml = "1.2"
+hmac = "0.13"
+sha2 = "0.11"
+hex = "0.4"
 
 # Google Application Default Credentials
 google-cloud-auth = { version = "1.16", optional = true }
@@ -44,7 +47,9 @@ async-stream = "0.3.6"
 
 # Bytes
 bytes = "1.12"
+crc32fast = "1.5"
 base64 = "0.23"
+percent-encoding = "2.3"
 
 # Other
 uuid = { version = "1.29", features = ["v4", "serde"] }

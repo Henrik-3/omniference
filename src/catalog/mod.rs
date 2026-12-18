@@ -91,6 +91,26 @@ impl Catalog {
 		(!entry.is_empty()).then_some(entry)
 	}
 
+	/// [`Self::lookup`] for a model that serves `source_model` (a Bedrock inference profile): when `model_id` has no
+	/// price of its own, the source model's catalog entry fills what `model_id` leaves out, so its usage is not priced at
+	/// zero. A host pricing override applies only to `model_id` itself, never through the source model.
+	pub async fn lookup_serving(
+		&self,
+		provider: &ProviderConfig,
+		model_id: &str,
+		source_model: Option<&str>,
+		live_facts: Option<CatalogEntry>,
+	) -> Option<CatalogEntry> {
+		let own = self.lookup(provider, model_id, live_facts).await;
+		let Some(source) = source_model.filter(|_| own.as_ref().is_none_or(|entry| entry.pricing.is_none())) else {
+			return own;
+		};
+		match (self.data.read().await.catalog_entry(provider, source, None), own) {
+			(Some(base), Some(own)) => Some(base.merge(own)),
+			(base, own) => base.or(own),
+		}
+	}
+
 	/// Pricing from models.dev and the TOML overrides, without the host-supplied pricing overrides.
 	pub async fn catalog_pricing(&self, provider: &ProviderConfig, model_id: &str) -> Option<ModelPricing> {
 		self.data.read().await.catalog_entry(provider, model_id, None).and_then(|entry| entry.pricing)
@@ -172,7 +192,7 @@ impl Catalog {
 		let local_model_id = model.id.split_once('/').map(|(_, model_id)| model_id).unwrap_or(&model.id).to_string();
 		let live_facts = entry_from_discovered_model(&model);
 
-		match self.lookup(provider, &local_model_id, Some(live_facts)).await {
+		match self.lookup_serving(provider, &local_model_id, model.source_model.as_deref(), Some(live_facts)).await {
 			Some(entry) => apply_entry_to_model(&mut model, entry),
 			None => tracing::warn!(
 				provider = %provider.name,

@@ -56,6 +56,12 @@ pub(crate) fn reject_tool_references(ir: &crate::ChatRequestIR, api: &str) -> Re
 	Ok(())
 }
 
+/// Anthropic and Bedrock accept tool use ids of `[a-zA-Z0-9_-]` only; other providers' ids (`functions.get_weather:0`)
+/// get `_` for every other character, the same for a call and its result.
+pub(crate) fn anthropic_tool_id(id: &str) -> String {
+	id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect()
+}
+
 /// Parses a tool call's complete arguments for `StreamEvent::ToolCallEnd`. Empty arguments are `{}`; anything but
 /// one JSON object (a model emitting `{"a":1}{"a":2}`, a cut-off object, a bare `"text"`) stays a JSON string holding
 /// the raw text, so skins relay exactly what the model sent instead of a silently empty call.

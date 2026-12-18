@@ -4,6 +4,10 @@
 //! without requiring external services or live API connections.
 
 pub mod adapters;
+pub mod bedrock_discovery;
+pub mod bedrock_invoke;
+pub mod bedrock_request;
+pub mod bedrock_stream;
 pub mod agent_compatibility;
 pub mod cancellation;
 pub mod case_matrix;

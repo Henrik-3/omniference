@@ -129,6 +129,7 @@ impl OmniferenceService {
 		registry.register(std::sync::Arc::new(crate::adapters::OpenRouterAdapter));
 		registry.register(std::sync::Arc::new(crate::adapters::AnthropicAdapter));
 		registry.register(std::sync::Arc::new(crate::adapters::GeminiAdapter));
+		registry.register(std::sync::Arc::new(crate::adapters::BedrockAdapter));
 
 		registry
 	}
@@ -659,9 +660,14 @@ impl ProviderManager {
 			Some(models) => models.iter().find(|entry| entry.public_id() == local)?.id.clone(),
 			None => local.to_string(),
 		};
+		let mut provider = provider.clone();
+		if discovered.chat_protocol.is_some() {
+			provider.endpoint.chat_protocol = discovered.chat_protocol;
+		}
 		let model_ref = ModelRef {
+			source_model: discovered.source_model.clone(),
 			alias: discovered.id.clone(),
-			provider: provider.clone(),
+			provider,
 			model_id,
 			input_modalities: discovered.input_modalities.clone(),
 			output_modalities: discovered.output_modalities.clone(),
@@ -695,6 +701,7 @@ fn validate_models(models: &[crate::types::ConfiguredModel]) -> Result<(), Strin
 fn configured_model(provider: &ProviderConfig, model: &crate::types::ConfiguredModel) -> DiscoveredModel {
 	let modalities = |values: &[crate::types::Modality]| if values.is_empty() { vec![crate::types::Modality::Text] } else { values.to_vec() };
 	DiscoveredModel {
+		source_model: model.source_model.clone(),
 		id: format!("{}/{}", provider.name, model.id),
 		name: model.public_id().to_string(),
 		provider_name: provider.name.clone(),
@@ -706,6 +713,7 @@ fn configured_model(provider: &ProviderConfig, model: &crate::types::ConfiguredM
 		context_length: None,
 		pricing: None,
 		reasoning_budget: None,
+		chat_protocol: model.chat_protocol,
 	}
 }
 

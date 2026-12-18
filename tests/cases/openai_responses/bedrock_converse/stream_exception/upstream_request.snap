@@ -1,0 +1,38 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_responses/bedrock_converse/stream_exception
+input_file: tests/cases/openai_responses/bedrock_converse/stream_exception/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "inferenceConfig": {
+          "maxTokens": 128
+        },
+        "messages": [
+          {
+            "content": [
+              {
+                "text": "Say hello in one short sentence."
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "system": [
+          {
+            "text": "You are a concise assistant."
+          }
+        ]
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/model/amazon.nova-pro-v1%3A0/converse-stream"
+    }
+  ]
+}

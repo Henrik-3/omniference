@@ -60,6 +60,7 @@ impl ChatAdapter for GeminiAdapter {
 				let parsed = self.live_model_facts(&model);
 				let model_id = model.name.strip_prefix("models/").unwrap_or(&model.name);
 				DiscoveredModel {
+					source_model: None,
 					id: format!("{}/{}", provider_name.to_lowercase(), model_id),
 					name: model.display_name.unwrap_or_else(|| model_id.to_string()),
 					provider_name: provider_name.to_string(),
@@ -71,6 +72,7 @@ impl ChatAdapter for GeminiAdapter {
 					max_tokens: parsed.max_tokens,
 					pricing: None,
 					reasoning_budget: None,
+					chat_protocol: None,
 				}
 			})
 			.collect())

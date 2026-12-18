@@ -32,7 +32,7 @@ pub fn env_flag(env: &Env, name: &str) -> bool {
 }
 
 /// Case directories under `tests/cases/<inbound>/` that a live target may name as its `adapter`.
-pub const ADAPTERS: [&str; 5] = ["openai_compat", "openai_responses", "openrouter", "anthropic", "gemini"];
+pub const ADAPTERS: [&str; 6] = ["openai_compat", "openai_responses", "openrouter", "anthropic", "gemini", "bedrock_converse"];
 
 /// One `[[target]]` of `tests/live_targets.toml`: a real provider endpoint that runs every generic case of its
 /// adapter, plus the cases whose `case.toml` names its `vendor`.
@@ -74,6 +74,7 @@ pub fn adapter_kind(adapter: &str) -> Option<ProviderKind> {
 		"openrouter" => Some(ProviderKind::OpenRouter),
 		"anthropic" => Some(ProviderKind::Anthropic),
 		"gemini" => Some(ProviderKind::Google),
+		"bedrock_converse" => Some(ProviderKind::Bedrock),
 		_ => None,
 	}
 }

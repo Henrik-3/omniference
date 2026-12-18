@@ -1,0 +1,42 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_chat/bedrock_converse/stream_exception
+input_file: tests/cases/openai_chat/bedrock_converse/stream_exception/client_request.json
+---
+{
+  "content_type": "text/event-stream",
+  "events": [
+    {
+      "data": {
+        "choices": [
+          {
+            "delta": {
+              "content": "Hello",
+              "role": "assistant"
+            },
+            "finish_reason": null,
+            "index": 0,
+            "logprobs": null
+          }
+        ],
+        "created": "[timestamp]",
+        "id": "[uuid]",
+        "model": "case/amazon.nova-pro-v1:0",
+        "object": "chat.completion.chunk"
+      },
+      "event": null
+    },
+    {
+      "data": {
+        "error": {
+          "code": "rate_limit_exceeded",
+          "message": "Too many requests, please wait before trying again.",
+          "param": null,
+          "type": "rate_limit_error"
+        }
+      },
+      "event": null
+    }
+  ],
+  "status": 200
+}

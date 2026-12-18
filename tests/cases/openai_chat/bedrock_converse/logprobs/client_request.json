@@ -1,0 +1,13 @@
+{
+  "model": "amazon.nova-pro-v1:0",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Reply with the single word yes."
+    }
+  ],
+  "logprobs": true,
+  "top_logprobs": 2,
+  "max_tokens": 16,
+  "stream": false
+}

@@ -739,6 +739,26 @@ mod pricing_overrides {
 	}
 
 	#[tokio::test]
+	async fn a_model_without_a_price_takes_the_price_of_the_model_it_serves() -> anyhow::Result<()> {
+		let catalog = Catalog::from_env()?;
+		let openai = openai_provider();
+		let profile = "arn:aws:bedrock:eu-west-1:123456789012:application-inference-profile/a1b2c3";
+		let gpt5 = catalog.catalog_pricing(&openai, "gpt-5").await;
+		assert!(gpt5.is_some());
+
+		let pricing = |entry: Option<omniference::catalog::CatalogEntry>| entry.and_then(|entry| entry.pricing);
+		assert_eq!(pricing(catalog.lookup_serving(&openai, profile, None, None).await), None);
+		assert_eq!(pricing(catalog.lookup_serving(&openai, profile, Some("gpt-5"), None).await), gpt5);
+
+		catalog.set_pricing_override("openai", "gpt-5", price(0.0)).await;
+		assert_eq!(pricing(catalog.lookup_serving(&openai, profile, Some("gpt-5"), None).await), gpt5);
+
+		catalog.set_pricing_override("openai", profile, price(7.0)).await;
+		assert_eq!(pricing(catalog.lookup_serving(&openai, profile, Some("gpt-5"), None).await), Some(price(7.0)));
+		Ok(())
+	}
+
+	#[tokio::test]
 	async fn overrides_can_be_cleared_and_replaced_as_a_set() -> anyhow::Result<()> {
 		let catalog = Catalog::from_env()?;
 		let openai = openai_provider();

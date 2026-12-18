@@ -68,6 +68,7 @@ async fn main() -> anyhow::Result<()> {
 			// Create chat request
 			let request = ChatRequestIR {
 				model: ModelRef {
+					source_model: None,
 					alias: model.id.clone(),
 					provider: engine.get_provider(&model.provider_name).await.unwrap(),
 					model_id: model.id.clone(),
@@ -119,6 +120,7 @@ async fn main() -> anyhow::Result<()> {
 			println!("\n🔄 Streaming example:");
 			let streaming_request = ChatRequestIR {
 				model: ModelRef {
+					source_model: None,
 					alias: model.id.clone(),
 					provider: engine.get_provider(&model.provider_name).await.unwrap(),
 					model_id: model.id.clone(),

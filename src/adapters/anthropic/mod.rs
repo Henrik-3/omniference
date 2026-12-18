@@ -17,6 +17,8 @@ use crate::types::providers::anthropic::ANTHROPIC_VERSION;
 
 pub struct AnthropicAdapter;
 
+/// The only `anthropic_version` Bedrock InvokeModel accepts.
+const BEDROCK_ANTHROPIC_VERSION: &str = "bedrock-2023-05-31";
 const DEFAULT_MAX_TOKENS: u32 = 64_000;
 /// Beta that allows `tool_addition` blocks in mid-conversation system messages.
 const MID_CONVERSATION_TOOL_CHANGES_BETA: &str = "mid-conversation-tool-changes-2026-07-01";
@@ -89,17 +91,33 @@ impl ChatAdapter for AnthropicAdapter {
 		};
 
 		let client = crate::adapters::common::http::shared_http_client().clone();
-		let mut request = match &prediction {
-			Some(url) => client.post(url),
-			None => client
-				.post(ir.model.provider.endpoint.url(Protocol::Messages.path()))
-				.header("anthropic-version", version.as_deref().unwrap_or(ANTHROPIC_VERSION)),
+		let bedrock = ir.model.provider.endpoint.kind == ProviderKind::Bedrock;
+		let mut request = if bedrock {
+			let object = payload.as_object_mut().ok_or_else(|| AdapterError::internal("expected a Messages object"))?;
+			object.remove("model");
+			object.remove("stream");
+			object.insert("anthropic_version".to_string(), serde_json::Value::from(BEDROCK_ANTHROPIC_VERSION));
+			let betas: Vec<&str> = beta.as_deref().unwrap_or_default().split(',').map(str::trim).filter(|beta| !beta.is_empty()).collect();
+			if !betas.is_empty() {
+				object.insert("anthropic_beta".to_string(), serde_json::json!(betas));
+			}
+			let action = if ir.stream { "invoke-with-response-stream" } else { "invoke" };
+			let model_id = crate::adapters::bedrock::path_segment(&self.upstream_model_id(&ir.model));
+			client.post(ir.model.provider.endpoint.url(&format!("/model/{model_id}/{action}")))
+		} else {
+			match &prediction {
+				Some(url) => client.post(url),
+				None => client
+					.post(ir.model.provider.endpoint.url(Protocol::Messages.path()))
+					.header("anthropic-version", version.as_deref().unwrap_or(ANTHROPIC_VERSION)),
+			}
 		}
-		.header("content-type", "application/json")
-		.body(request::messages_wire_body(&payload)?);
-		if let Some(beta) = beta.as_deref() {
+		.header("content-type", "application/json");
+		if let (false, Some(beta)) = (bedrock, beta.as_deref()) {
 			request = request.header("anthropic-beta", beta);
 		}
+
+		request = request.body(request::messages_wire_body(&payload)?);
 
 		let timeout = crate::adapters::common::http::endpoint_timeout(&ir.model.provider.endpoint);
 
@@ -107,6 +125,7 @@ impl ChatAdapter for AnthropicAdapter {
 			// Routers that also speak Messages take their usual bearer key; only Anthropic itself reads `x-api-key`.
 			request = match ir.model.provider.endpoint.kind {
 				ProviderKind::Anthropic if prediction.is_none() => request.header("x-api-key", api_key),
+				ProviderKind::Bedrock if ir.model.provider.endpoint.options.aws.is_some() => request,
 				_ => request.bearer_auth(api_key),
 			};
 		}
@@ -125,10 +144,12 @@ impl ChatAdapter for AnthropicAdapter {
 		if !resp.status().is_success() {
 			return Err(crate::adapters::common::upstream::http_error(resp, &model.provider.endpoint, &model.provider.name).await);
 		}
-		let request_id = resp.headers().get("request-id").and_then(|value| value.to_str().ok()).map(str::to_string);
+		let request_id_header = if bedrock { "x-amzn-requestid" } else { "request-id" };
+		let request_id = resp.headers().get(request_id_header).and_then(|value| value.to_str().ok()).map(str::to_string);
 
 		if streaming {
-			let s = stream::events(resp, timeout, cancel, request_id, preserve_anthropic_wire);
+			let wire = if bedrock { stream::Wire::EventStream } else { stream::Wire::Sse };
+			let s = stream::events(wire, resp, timeout, cancel, request_id, preserve_anthropic_wire);
 
 			Ok(Box::new(Box::pin(s.map(|r: Result<StreamEvent, AdapterError>| match r {
 				Ok(ev) => ev,
@@ -268,6 +289,7 @@ impl ChatAdapter for AnthropicAdapter {
 		let discovered_models: Vec<DiscoveredModel> = models
 			.into_iter()
 			.map(|model| DiscoveredModel {
+				source_model: None,
 				id: format!("{}/{}", provider_name.to_lowercase(), model.id),
 				name: model.display_name,
 				provider_name: provider_name.to_string(),
@@ -279,6 +301,7 @@ impl ChatAdapter for AnthropicAdapter {
 				max_tokens: None,
 				pricing: None,
 				reasoning_budget: None,
+				chat_protocol: None,
 			})
 			.collect();
 

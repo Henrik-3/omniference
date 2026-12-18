@@ -297,6 +297,7 @@ pub(crate) fn cases() -> Vec<Case> {
 pub(crate) fn request(case: &Case, base_url: String) -> ChatRequestIR {
 	ChatRequestIR {
 		model: ModelRef {
+			source_model: None,
 			alias: "model".to_string(),
 			provider: ProviderConfig {
 				name: case.name.to_string(),
@@ -459,6 +460,7 @@ mod byte_stream_relay {
 
 	fn model(base_url: String) -> ModelRef {
 		ModelRef {
+			source_model: None,
 			alias: "relay/model".to_string(),
 			provider: ProviderConfig {
 				name: "relay".to_string(),
@@ -570,5 +572,79 @@ mod byte_stream_relay {
 				assert_eq!(format!("{split:?}"), format!("{baseline:?}"), "transcribe={transcribe}: relay differs under chunking");
 			}
 		}
+	}
+}
+
+/// Bedrock's binary event stream: frames may split anywhere, including inside headers, checksums and
+/// UTF-8 characters of the JSON payload.
+mod bedrock {
+	use super::*;
+	use crate::unit::bedrock_stream::{CONTENT_TYPE, request, text_stream_body, thinking_tool_stream_body};
+	use axum::http::StatusCode;
+	use omniference::adapters::BedrockAdapter;
+
+	async fn run(body: &[u8], offsets: &[usize]) -> Vec<StreamEvent> {
+		let upstream = FakeUpstream::always(Reply::new(StatusCode::OK, CONTENT_TYPE, body.to_vec()).split_at(offsets)).await;
+		let stream = BedrockAdapter
+			.execute_chat(request(upstream.base_url(), true), CancellationToken::new())
+			.await
+			.unwrap();
+		stream.collect().await
+	}
+
+	#[tokio::test]
+	async fn events_do_not_depend_on_chunking() {
+		for body in [text_stream_body(), thinking_tool_stream_body()] {
+			let baseline = run(&body, &[]).await;
+			assert!(matches!(baseline.last(), Some(StreamEvent::Done)), "{baseline:?}");
+			let every_byte: Vec<usize> = (1..body.len()).collect();
+			let split = run(&body, &every_byte).await;
+			assert_eq!(format!("{split:?}"), format!("{baseline:?}"));
+		}
+	}
+
+	proptest! {
+		#![proptest_config(ProptestConfig::with_cases(16))]
+
+		#[test]
+		fn random_chunking_matches_single_chunk(cuts in proptest::collection::vec(any::<usize>(), 1..8)) {
+			let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+			runtime.block_on(async {
+				for body in [text_stream_body(), thinking_tool_stream_body()] {
+					let offsets: Vec<usize> = cuts.iter().map(|cut| cut % body.len()).collect();
+					let baseline = run(&body, &[]).await;
+					let split = run(&body, &offsets).await;
+					assert_eq!(format!("{split:?}"), format!("{baseline:?}"), "split at {offsets:?}");
+				}
+			});
+		}
+	}
+}
+
+/// Claude on Bedrock: Anthropic events wrapped in event-stream `chunk` frames, split anywhere.
+mod bedrock_invoke {
+	use super::*;
+	use crate::unit::bedrock_invoke::invoke_stream_body;
+	use crate::unit::bedrock_stream::{CONTENT_TYPE, request};
+	use axum::http::StatusCode;
+	use omniference::adapters::AnthropicAdapter;
+
+	async fn run(body: &[u8], offsets: &[usize]) -> Vec<StreamEvent> {
+		let upstream = FakeUpstream::always(Reply::new(StatusCode::OK, CONTENT_TYPE, body.to_vec()).split_at(offsets)).await;
+		let stream = AnthropicAdapter
+			.execute_chat(request(upstream.base_url(), true), CancellationToken::new())
+			.await
+			.unwrap();
+		stream.collect().await
+	}
+
+	#[tokio::test]
+	async fn events_do_not_depend_on_chunking() {
+		let body = invoke_stream_body();
+		let baseline = run(&body, &[]).await;
+		assert!(matches!(baseline.last(), Some(StreamEvent::Done)), "{baseline:?}");
+		let every_byte: Vec<usize> = (1..body.len()).collect();
+		let split = run(&body, &every_byte).await;
+		assert_eq!(format!("{split:?}"), format!("{baseline:?}"));
 	}
 }

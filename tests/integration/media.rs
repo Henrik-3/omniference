@@ -215,6 +215,7 @@ async fn ocr_prices_a_discovered_model_id_by_its_native_id() {
 	let provider = provider(ProviderKind::OpenAICompat, upstream.base_url());
 	let request = OcrRequestIR {
 		model: ModelRef {
+			source_model: None,
 			alias: "up/mistral-ocr-2512".into(),
 			provider,
 			model_id: "up/mistral-ocr-2512".into(),
@@ -474,6 +475,7 @@ async fn endpoints_reject_models_of_another_kind() {
 fn models_without_kind_facts_are_allowed_everywhere() {
 	use omniference::types::{DiscoveredModel, Modality, ModelCapabilities, ModelOperation};
 	let mut model = DiscoveredModel {
+		source_model: None,
 		id: "vllm/my-model".into(),
 		name: "my-model".into(),
 		provider_name: "vllm".into(),
@@ -485,6 +487,7 @@ fn models_without_kind_facts_are_allowed_everywhere() {
 		capabilities: Vec::new(),
 		pricing: None,
 		reasoning_budget: None,
+		chat_protocol: None,
 	};
 	for operation in [
 		ModelOperation::Chat,
@@ -505,6 +508,7 @@ fn models_without_kind_facts_are_allowed_everywhere() {
 fn decision_capability_adds_to_chat_while_system_one_excludes_it() {
 	use omniference::types::{DiscoveredModel, Modality, ModelCapabilities, ModelOperation};
 	let model = |capabilities| DiscoveredModel {
+		source_model: None,
 		id: "up/model".into(),
 		name: "model".into(),
 		provider_name: "up".into(),
@@ -516,6 +520,7 @@ fn decision_capability_adds_to_chat_while_system_one_excludes_it() {
 		capabilities,
 		pricing: None,
 		reasoning_budget: None,
+		chat_protocol: None,
 	};
 	let luna = model(vec![ModelCapabilities::Tools, ModelCapabilities::Decision]);
 	assert!(luna.supports(ModelOperation::Chat) && luna.supports(ModelOperation::Decision));

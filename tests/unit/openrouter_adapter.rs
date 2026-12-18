@@ -48,6 +48,7 @@ fn own_key_requests_add_the_upstream_cost_to_the_fee() {
 fn ir(base_url: &str, messages: Vec<Message>) -> ChatRequestIR {
 	ChatRequestIR {
 		model: ModelRef {
+			source_model: None,
 			alias: "m".to_string(),
 			provider: ProviderConfig {
 				name: "openrouter".to_string(),

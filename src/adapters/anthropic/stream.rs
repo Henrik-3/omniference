@@ -2,8 +2,32 @@
 
 use super::*;
 
-/// Reads Anthropic's SSE stream into IR events; with `preserve_anthropic_wire` the raw events are relayed too.
+/// What carries the Anthropic events: SSE, or Bedrock's event stream whose `chunk` messages hold them base64-encoded.
+pub(super) enum Wire {
+	Sse,
+	EventStream,
+}
+
+enum Incoming {
+	Event(Option<String>, serde_json::Value),
+	Exception(StreamEvent),
+}
+
+fn bedrock_chunk(message: &crate::adapters::common::event_stream::EventStreamMessage) -> Option<Incoming> {
+	use base64::Engine;
+	if let Some(event) = crate::adapters::common::event_stream::error_event(message) {
+		return Some(Incoming::Exception(event));
+	}
+	let wrapper: serde_json::Value = serde_json::from_slice(&message.payload).ok()?;
+	let bytes = base64::engine::general_purpose::STANDARD.decode(wrapper.get("bytes")?.as_str()?).ok()?;
+	let data: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+	let name = data.get("type").and_then(serde_json::Value::as_str).map(str::to_string);
+	Some(Incoming::Event(name, data))
+}
+
+/// Reads Anthropic's stream into IR events; with `preserve_anthropic_wire` the raw events are relayed too.
 pub(super) fn events(
+	wire: Wire,
 	mut resp: reqwest::Response,
 	timeout: Option<std::time::Duration>,
 	cancel: CancellationToken,
@@ -30,6 +54,7 @@ pub(super) fn events(
 		let mut cache_write_1h_tokens = 0u32;
 		let mut stop_reason: Option<String> = None;
 		let mut sse_parser = SseParser::new();
+		let mut decoder = crate::adapters::common::event_stream::EventStreamDecoder::new();
 
 		loop {
 			let chunk = match crate::adapters::common::http::read_stream_chunk(&mut resp, timeout, &cancel).await {
@@ -42,18 +67,33 @@ pub(super) fn events(
 				crate::adapters::common::http::StreamRead::Fail(error) => Err(error)?,
 			};
 
-			// Feed the chunk to the SSE parser - it will buffer incomplete events
-			let events = sse_parser.feed(&chunk);
+			let incoming: Vec<Incoming> = match wire {
+				Wire::Sse => sse_parser
+					.feed(&chunk)
+					.into_iter()
+					.filter_map(|event| Some(Incoming::Event(event.event_type, serde_json::from_str(&event.data).ok()?)))
+					.collect(),
+				Wire::EventStream => decoder
+					.feed(&chunk)
+					.map_err(AdapterError::http)?
+					.iter()
+					.filter_map(bedrock_chunk)
+					.collect(),
+			};
 
-			for sse_event in events {
-				let Ok(raw_event) = serde_json::from_str::<serde_json::Value>(&sse_event.data) else {
-					continue;
+			for item in incoming {
+				let (event_type, raw_event) = match item {
+					Incoming::Event(event_type, raw_event) => (event_type, raw_event),
+					Incoming::Exception(event) => {
+						yield event;
+						return;
+					}
 				};
 				web_searches = web_search_requests(&raw_event).unwrap_or(web_searches);
 				let parsed = AnthropicStreamEvent::deserialize(&raw_event);
 				if preserve_anthropic_wire {
 					yield StreamEvent::AnthropicEvent {
-						event: sse_event.event_type.clone(),
+						event: event_type,
 						data: raw_event,
 					};
 				}

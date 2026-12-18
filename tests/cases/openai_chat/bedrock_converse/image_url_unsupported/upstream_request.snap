@@ -1,0 +1,8 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_chat/bedrock_converse/image_url_unsupported
+input_file: tests/cases/openai_chat/bedrock_converse/image_url_unsupported/client_request.json
+---
+{
+  "requests": []
+}

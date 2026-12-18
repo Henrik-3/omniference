@@ -87,6 +87,7 @@ impl ChatAdapter for OpenAIAdapter {
 		let discovered_models: Vec<DiscoveredModel> = ids
 			.into_iter()
 			.map(|model| DiscoveredModel {
+				source_model: None,
 				id: format!("{}/{}", provider_name.to_lowercase(), model),
 				name: model.to_string(),
 				provider_name: provider_name.to_string(),
@@ -98,6 +99,7 @@ impl ChatAdapter for OpenAIAdapter {
 				max_tokens: None,
 				pricing: None,
 				reasoning_budget: None,
+				chat_protocol: None,
 			})
 			.collect();
 

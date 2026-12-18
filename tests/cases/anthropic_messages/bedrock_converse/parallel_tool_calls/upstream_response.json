@@ -1,0 +1,36 @@
+{
+  "output": {
+    "message": {
+      "role": "assistant",
+      "content": [
+        {
+          "toolUse": {
+            "toolUseId": "tooluse_a1Z8mP0cT9uRkQ7wYdLxGg",
+            "name": "get_weather",
+            "input": {
+              "city": "Tokyo"
+            }
+          }
+        },
+        {
+          "toolUse": {
+            "toolUseId": "tooluse_b2Y7nQ1dU8vSlR6xZeMyHh",
+            "name": "get_time",
+            "input": {
+              "city": "Tokyo"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "stopReason": "tool_use",
+  "usage": {
+    "inputTokens": 71,
+    "outputTokens": 48,
+    "totalTokens": 119
+  },
+  "metrics": {
+    "latencyMs": 700
+  }
+}

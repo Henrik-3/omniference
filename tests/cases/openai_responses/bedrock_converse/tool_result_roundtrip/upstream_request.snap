@@ -1,0 +1,85 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_responses/bedrock_converse/tool_result_roundtrip
+input_file: tests/cases/openai_responses/bedrock_converse/tool_result_roundtrip/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "inferenceConfig": {
+          "maxTokens": 512
+        },
+        "messages": [
+          {
+            "content": [
+              {
+                "text": "What is the weather in Berlin?"
+              }
+            ],
+            "role": "user"
+          },
+          {
+            "content": [
+              {
+                "toolUse": {
+                  "input": {
+                    "city": "Berlin"
+                  },
+                  "name": "get_weather",
+                  "toolUseId": "toolu_01A09q90qw90lq917835lq9"
+                }
+              }
+            ],
+            "role": "assistant"
+          },
+          {
+            "content": [
+              {
+                "toolResult": {
+                  "content": [
+                    {
+                      "text": "{\"temperature_c\":14,\"condition\":\"light rain\"}"
+                    }
+                  ],
+                  "toolUseId": "toolu_01A09q90qw90lq917835lq9"
+                }
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "toolConfig": {
+          "tools": [
+            {
+              "toolSpec": {
+                "description": "Get the current weather for a city",
+                "inputSchema": {
+                  "json": {
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "name": "get_weather"
+              }
+            }
+          ]
+        }
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/model/amazon.nova-pro-v1%3A0/converse"
+    }
+  ]
+}

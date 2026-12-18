@@ -1,0 +1,31 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_chat/bedrock_converse/usage
+input_file: tests/cases/openai_chat/bedrock_converse/usage/client_request.json
+---
+[
+  {
+    "TextDelta": {
+      "content": "Prince Hamlet of Denmark seeks revenge on his uncle Claudius, who murdered Hamlet's father and took the throne."
+    }
+  },
+  {
+    "Tokens": {
+      "input": 1330,
+      "output": 28
+    }
+  },
+  {
+    "OpenAIMetadata": {
+      "completion_tokens_details": null,
+      "prompt_tokens_details": {
+        "audio_tokens": 0,
+        "cache_write_tokens": 256,
+        "cached_tokens": 1024
+      },
+      "service_tier": null,
+      "system_fingerprint": null
+    }
+  },
+  "Done"
+]

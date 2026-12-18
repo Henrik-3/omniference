@@ -16,6 +16,8 @@ pub enum ProviderKind {
 	OpenRouter,
 	Anthropic,
 	Google,
+	/// Amazon Bedrock Runtime: the Converse API, signed with SigV4 or a Bedrock API key.
+	Bedrock,
 	Custom(String),
 }
 
@@ -30,7 +32,7 @@ impl ProviderKind {
 			Self::OpenAI | Self::OpenRouter => Some(Protocol::Responses),
 			Self::OpenAICompat => Some(Protocol::Chat),
 			Self::Anthropic => Some(Protocol::Messages),
-			Self::Google | Self::Custom(_) => None,
+			Self::Google | Self::Bedrock | Self::Custom(_) => None,
 		}
 	}
 
@@ -80,7 +82,7 @@ impl ProviderKind {
 			Self::OpenAICompat => &[Protocol::Chat],
 			Self::OpenRouter => &[Protocol::Responses, Protocol::SystemOne, Protocol::Embeddings, Protocol::Rerank, Protocol::Transcriptions, Protocol::Speech],
 			Self::Anthropic => &[Protocol::Messages],
-			Self::Google | Self::Custom(_) => &[],
+			Self::Google | Self::Bedrock | Self::Custom(_) => &[],
 		}
 	}
 
@@ -110,6 +112,12 @@ pub struct ConfiguredModel {
 	pub input_modalities: Vec<Modality>,
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub output_modalities: Vec<Modality>,
+	/// The chat protocol the model is served in, when it differs from the endpoint's.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub chat_protocol: Option<Protocol>,
+	/// The upstream model an inference profile or alias serves, used for model-specific request fields while requests still go to `id`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub source_model: Option<String>,
 }
 
 impl ConfiguredModel {
@@ -129,6 +137,31 @@ pub struct EndpointOptions {
 	/// When present, replaces all provider discovery, including on refresh.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub models: Option<Vec<ConfiguredModel>>,
+	/// AWS credentials: requests are signed with SigV4 instead of sending `api_key` as a bearer token.
+	#[serde(default, skip_serializing)]
+	pub aws: Option<AwsCredentials>,
+}
+
+/// AWS SigV4 credentials for Amazon Bedrock. Never serialized; secrets are redacted from `Debug`.
+#[derive(Clone, Deserialize)]
+pub struct AwsCredentials {
+	pub region: String,
+	pub access_key_id: String,
+	pub secret_access_key: String,
+	#[serde(default)]
+	pub session_token: Option<String>,
+}
+
+impl std::fmt::Debug for AwsCredentials {
+	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter
+			.debug_struct("AwsCredentials")
+			.field("region", &self.region)
+			.field("access_key_id", &"[REDACTED]")
+			.field("secret_access_key", &"[REDACTED]")
+			.field("session_token", &self.session_token.as_ref().map(|_| "[REDACTED]"))
+			.finish()
+	}
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -280,6 +313,13 @@ pub struct DiscoveredModel {
 	pub pricing: Option<crate::catalog::ModelPricing>,
 	#[serde(default)]
 	pub reasoning_budget: Option<ReasoningBudget>,
+	/// The chat protocol this model is served in when it differs from the endpoint's
+	/// ([`ProviderEndpoint::chat_protocol`]), such as Claude on Bedrock (Messages) next to Converse models.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub chat_protocol: Option<Protocol>,
+	/// The upstream model an inference profile or alias serves, used for model-specific request fields while requests still go to `id`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub source_model: Option<String>,
 }
 
 /// An endpoint family a model can be routed to.
@@ -632,6 +672,8 @@ pub struct ModelRef {
 	pub model_id: String,
 	pub input_modalities: Vec<Modality>,
 	pub output_modalities: Vec<Modality>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub source_model: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -743,6 +785,7 @@ impl ReasoningAccumulator {
 impl ReasoningBlock {
 	pub const FORMAT_ANTHROPIC: &'static str = "anthropic-claude-v1";
 	pub const FORMAT_GEMINI: &'static str = "google-gemini-v1";
+	pub const FORMAT_BEDROCK: &'static str = "bedrock-converse-v1";
 	pub const FORMAT_OPENAI_RESPONSES: &'static str = "openai-responses-v1";
 	pub const FORMAT_UNSIGNED: &'static str = "unsigned";
 
@@ -1137,6 +1180,7 @@ impl Default for ChatRequestIR {
 	fn default() -> Self {
 		Self {
 			model: ModelRef {
+				source_model: None,
 				alias: String::new(),
 				provider: ProviderConfig {
 					name: String::new(),

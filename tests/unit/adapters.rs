@@ -361,6 +361,7 @@ mod openai_chat_completions {
 
 	fn model(base_url: String) -> ModelRef {
 		ModelRef {
+			source_model: None,
 			alias: "gpt".to_string(),
 			provider: ProviderConfig {
 				name: "openai-chat-test".to_string(),
@@ -1189,6 +1190,7 @@ mod gemini_interactions {
 	fn request(base_url: String, stream: bool) -> ChatRequestIR {
 		ChatRequestIR {
 			model: ModelRef {
+				source_model: None,
 				alias: "gemini".to_string(),
 				provider: provider(base_url),
 				model_id: "google/gemini-3.5-flash".to_string(),
@@ -1341,6 +1343,7 @@ mod gemini_interactions {
 		let response = GeminiAdapter
 			.execute_image(ImageRequestIR {
 				model: ModelRef {
+					source_model: None,
 					alias: "image".to_string(),
 					provider: provider(base_url),
 					model_id: "google/gemini-3.1-flash-image".to_string(),
@@ -1410,6 +1413,7 @@ mod gemini_interactions {
 		let mut upstream = FakeUpstream::sequence(Vec::new()).await;
 		let request = EmbeddingRequestIR {
 			model: ModelRef {
+				source_model: None,
 				alias: "gemini-embedding-001".to_string(),
 				provider: provider(upstream.base_url()),
 				model_id: "gemini-embedding-001".to_string(),
@@ -1467,6 +1471,7 @@ mod unsupported_params_rejected {
 	fn request(kind: ProviderKind, base_url: String) -> ChatRequestIR {
 		ChatRequestIR {
 			model: ModelRef {
+				source_model: None,
 				alias: "model".to_string(),
 				provider: ProviderConfig {
 					name: "case".to_string(),
@@ -1589,6 +1594,7 @@ mod anthropic_cache_usage {
 		let upstream = FakeUpstream::sequence(vec![Reply::json(response)]).await;
 		let ir = ChatRequestIR {
 			model: ModelRef {
+				source_model: None,
 				alias: "model".to_string(),
 				provider: ProviderConfig {
 					name: "case".to_string(),
@@ -1640,6 +1646,7 @@ mod anthropic_wire_key_order {
 	fn ir(base_url: String) -> ChatRequestIR {
 		ChatRequestIR {
 			model: ModelRef {
+				source_model: None,
 				alias: "model".to_string(),
 				provider: ProviderConfig {
 					name: "case".to_string(),
@@ -1787,6 +1794,7 @@ mod parallel_tool_call_ordering {
 	fn request(kind: ProviderKind, base_url: String) -> ChatRequestIR {
 		ChatRequestIR {
 			model: ModelRef {
+				source_model: None,
 				alias: "model".to_string(),
 				provider: ProviderConfig {
 					name: "case".to_string(),
@@ -1878,6 +1886,7 @@ mod responses_tool_history {
 		let base_url = upstream.base_url();
 		let ir = ChatRequestIR {
 			model: ModelRef {
+				source_model: None,
 				alias: "model".to_string(),
 				provider: ProviderConfig {
 					name: "case".to_string(),
@@ -1984,6 +1993,7 @@ mod anthropic_thinking_and_cache {
 	fn ir(base_url: String) -> ChatRequestIR {
 		ChatRequestIR {
 			model: ModelRef {
+				source_model: None,
 				alias: "model".to_string(),
 				provider: ProviderConfig {
 					name: "case".to_string(),
@@ -2285,6 +2295,7 @@ mod responses_tool_choice_and_tolerance {
 	fn ir(base_url: String, stream: bool) -> ChatRequestIR {
 		ChatRequestIR {
 			model: ModelRef {
+				source_model: None,
 				alias: "model".to_string(),
 				provider: ProviderConfig {
 					name: "case".to_string(),
@@ -2453,6 +2464,7 @@ mod streamed_reasoning_fragments {
 		let upstream = FakeUpstream::sequence(vec![Reply::sse_chunks(sse)]).await;
 		let ir = ChatRequestIR {
 			model: ModelRef {
+				source_model: None,
 				alias: "model".to_string(),
 				provider: ProviderConfig {
 					name: "case".to_string(),
@@ -2522,6 +2534,7 @@ mod streamed_reasoning_fragments {
 		let upstream = FakeUpstream::sequence(vec![Reply::sse_chunks(sse)]).await;
 		let ir = ChatRequestIR {
 			model: ModelRef {
+				source_model: None,
 				alias: "model".to_string(),
 				provider: ProviderConfig {
 					name: "case".to_string(),
@@ -2585,6 +2598,7 @@ mod provider_reported_cost {
 	fn request(base_url: String, stream: bool, reported_cost: Option<ReportedCost>) -> ChatRequestIR {
 		ChatRequestIR {
 			model: ModelRef {
+				source_model: None,
 				alias: "m".to_string(),
 				provider: ProviderConfig {
 					name: "provider".to_string(),
@@ -2775,6 +2789,7 @@ mod openai_rest_endpoints {
 
 	fn model(kind: ProviderKind, base_url: String, model_id: &str) -> ModelRef {
 		ModelRef {
+			source_model: None,
 			alias: format!("up/{model_id}"),
 			provider: ProviderConfig {
 				name: "up".to_string(),
@@ -3172,6 +3187,7 @@ mod openai_audio_endpoints {
 
 	fn model(kind: ProviderKind, base_url: String, model_id: &str, timeout: u64) -> ModelRef {
 		ModelRef {
+			source_model: None,
 			alias: format!("up/{model_id}"),
 			provider: ProviderConfig {
 				name: "up".to_string(),
@@ -3490,6 +3506,7 @@ mod decision_endpoints {
 	fn model(kind: ProviderKind, base_url: String, model_id: &str) -> ModelRef {
 		let protocols = if kind == SYSTEM_ONE { vec![Protocol::SystemOne] } else { Vec::new() };
 		ModelRef {
+			source_model: None,
 			alias: format!("up/{model_id}"),
 			provider: ProviderConfig {
 				name: "up".to_string(),
