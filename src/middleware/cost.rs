@@ -355,7 +355,7 @@ impl Middleware for CostMiddleware {
 		let provider = request.model.provider.clone();
 		let model_id = request.model.model_id.clone();
 		let metadata = request.metadata.clone();
-		let catalog_entry = self.catalog.lookup(&provider, &model_id, None).await;
+		let catalog_entry = self.catalog.lookup_serving(&provider, &model_id, request.model.source_model.as_deref(), None).await;
 		let started = Instant::now();
 		let started_at = SystemTime::now();
 		let service_tier = requested_service_tier(&metadata);
