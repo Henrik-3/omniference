@@ -429,7 +429,7 @@ pub(crate) async fn send(
 	body: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
 ) -> Result<(Value, Option<f64>), AdapterError> {
 	let (response, header_cost) = open(model, path, body, false).await?;
-	let value: Value = read_json_limited(response, MAX_RESPONSE_BODY_BYTES, "Failed to parse response").await?;
+	let value: Value = read_json_limited(response, "Failed to parse response").await?;
 	let cost = header_cost.or_else(|| body_cost(model, &value));
 	Ok((value, cost))
 }

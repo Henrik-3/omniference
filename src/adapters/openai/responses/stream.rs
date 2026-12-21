@@ -62,7 +62,7 @@ pub(super) fn events(
 				let raw_event = match serde_json::from_str::<serde_json::Value>(json_str) {
 					Ok(raw_event) => raw_event,
 					Err(error) => {
-						tracing::warn!(%error, data = %json_str, "failed to parse OpenAI Responses stream event");
+						tracing::warn!(%error, "failed to parse OpenAI Responses stream event");
 						continue;
 					}
 				};

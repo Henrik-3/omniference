@@ -16,6 +16,8 @@ pub const RESERVED_EXTRA_BODY_PATHS: &[&str] = &[
 	"system_instruction",
 	"instructions",
 	"previous_response_id",
+	"conversation",
+	"prompt",
 	"stream",
 	"stream_options",
 	"tools",

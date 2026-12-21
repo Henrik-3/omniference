@@ -57,12 +57,7 @@ impl ChatAdapter for OpenAIResponsesAdapter {
 			return Err(crate::adapters::common::upstream::http_error(resp, endpoint, provider_name).await);
 		}
 
-		let models_response: OpenAIModelsResponse = crate::adapters::common::http::read_json_limited(
-			resp,
-			crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES,
-			"Failed to parse models response",
-		)
-		.await?;
+		let models_response: OpenAIModelsResponse = crate::adapters::common::http::read_json_limited(resp, "Failed to parse models response").await?;
 
 		let discovered_models: Vec<DiscoveredModel> = models_response
 			.data
@@ -222,12 +217,7 @@ impl OpenAIResponsesAdapter {
 				}),
 			}))))
 		} else {
-			let raw_response: serde_json::Value = crate::adapters::common::http::read_json_limited(
-				resp,
-				crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES,
-				"Failed to parse response",
-			)
-			.await?;
+			let raw_response: serde_json::Value = crate::adapters::common::http::read_json_limited(resp, "Failed to parse response").await?;
 			let response = serde_json::from_value::<OpenAIResponsesResponse>(raw_response.clone());
 			let cache_write_tokens = usage_cache_write_tokens(&raw_response);
 			let service_tier = raw_response.get("service_tier").and_then(serde_json::Value::as_str).map(str::to_string);

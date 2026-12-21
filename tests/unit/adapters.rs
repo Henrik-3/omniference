@@ -2778,7 +2778,7 @@ mod extra_body_merge {
 	}
 
 	#[test]
-	fn responses_instructions_and_previous_response_id_are_reserved() {
+	fn responses_instructions_and_stored_conversations_are_reserved() {
 		let out = merged(
 			json!({"model": "gpt-4o", "instructions": "host prompt"}),
 			json!({
@@ -2786,11 +2786,13 @@ mod extra_body_merge {
 				"Instructions": "override2",
 				"previous_response_id": "resp_evil",
 				"Previous_Response_Id": "resp_evil2",
+				"conversation": "conv_evil",
+				"prompt": {"id": "pmpt_evil"},
 				"temperature": 0.2
 			}),
 		);
 		assert_eq!(out, json!({"model": "gpt-4o", "instructions": "host prompt", "temperature": 0.2}));
-		for key in ["instructions", "Instructions", "previous_response_id", "Previous_Response_Id"] {
+		for key in ["instructions", "Instructions", "previous_response_id", "Previous_Response_Id", "conversation", "prompt"] {
 			assert!(is_reserved_extra_body_key(key), "{key}");
 		}
 	}

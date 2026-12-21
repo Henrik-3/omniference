@@ -137,20 +137,18 @@ fn reports_incomplete_trailing_event() {
 }
 
 #[test]
-fn rejects_line_exceeding_max_event_bytes_and_caps_buffer() {
+fn rejects_line_exceeding_max_event_bytes() {
 	use omniference::sse::SseError;
 
 	let mut parser = SseParser::with_max_event_bytes(16);
 	assert!(parser.try_feed(b"data: 123456").unwrap().is_empty());
 	let err = parser.try_feed(b"78901234567890").unwrap_err();
 	assert_eq!(err, SseError::LineTooLong { limit: 16 });
-	assert!(parser.remaining().len() <= 16);
 
-	// A single oversized chunk without newlines is rejected before buffering past the cap.
+	// A single oversized chunk without newlines.
 	let mut parser = SseParser::with_max_event_bytes(16);
 	let err = parser.try_feed(vec![b'a'; 1024]).unwrap_err();
 	assert_eq!(err, SseError::LineTooLong { limit: 16 });
-	assert!(parser.remaining().len() <= 16);
 }
 
 #[test]

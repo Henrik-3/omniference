@@ -63,47 +63,42 @@ impl SseParser {
 		if chunk.is_empty() {
 			return Ok(events);
 		}
-		let step = self.max_event_bytes.clamp(1, 64 * 1024);
-		for slice in chunk.chunks(step) {
-			// Everything buffered is already searched, except a trailing `\r` that may start a `\r\n`.
-			let mut search = self.buffer.len().saturating_sub(1);
-			self.buffer.extend_from_slice(slice);
+		// Everything buffered is already searched, except a trailing `\r` that may start a `\r\n`.
+		let mut search = self.buffer.len().saturating_sub(1);
+		self.buffer.extend_from_slice(chunk);
 
-			if !self.bom_checked {
-				if self.buffer.len() < BOM.len() && BOM.starts_with(&self.buffer) {
-					continue;
-				}
-				if self.buffer.starts_with(BOM) {
-					self.buffer.drain(..BOM.len());
-				}
-				self.bom_checked = true;
-				search = 0;
+		if !self.bom_checked {
+			if self.buffer.len() < BOM.len() && BOM.starts_with(&self.buffer) {
+				return Ok(events);
 			}
+			if self.buffer.starts_with(BOM) {
+				self.buffer.drain(..BOM.len());
+			}
+			self.bom_checked = true;
+			search = 0;
+		}
 
-			let mut start = 0;
-			while let Some(offset) = self.buffer[search..].iter().position(|byte| matches!(byte, b'\n' | b'\r')) {
-				let end = search + offset;
-				let terminator_len = match (self.buffer[end], self.buffer.get(end + 1)) {
-					(b'\r', Some(b'\n')) => 2,
-					(b'\r', None) => break,
-					_ => 1,
-				};
-				if end - start > self.max_event_bytes {
-					self.buffer.drain(..start);
-					return Err(SseError::LineTooLong { limit: self.max_event_bytes });
-				}
-				let line = String::from_utf8_lossy(&self.buffer[start..end]).into_owned();
-				start = end + terminator_len;
-				search = start;
-				if let Some(event) = self.process_line(&line)? {
-					events.push(event);
-				}
-			}
-			self.buffer.drain(..start);
-			if self.buffer.len() > self.max_event_bytes {
-				self.buffer.truncate(self.max_event_bytes);
+		let mut start = 0;
+		while let Some(offset) = self.buffer[search..].iter().position(|byte| matches!(byte, b'\n' | b'\r')) {
+			let end = search + offset;
+			let terminator_len = match (self.buffer[end], self.buffer.get(end + 1)) {
+				(b'\r', Some(b'\n')) => 2,
+				(b'\r', None) => break,
+				_ => 1,
+			};
+			if end - start > self.max_event_bytes {
 				return Err(SseError::LineTooLong { limit: self.max_event_bytes });
 			}
+			let line = String::from_utf8_lossy(&self.buffer[start..end]).into_owned();
+			start = end + terminator_len;
+			search = start;
+			if let Some(event) = self.process_line(&line)? {
+				events.push(event);
+			}
+		}
+		self.buffer.drain(..start);
+		if self.buffer.len() > self.max_event_bytes {
+			return Err(SseError::LineTooLong { limit: self.max_event_bytes });
 		}
 
 		Ok(events)

@@ -279,12 +279,7 @@ impl ChatAdapter for AnthropicAdapter {
 				return Err(crate::adapters::common::upstream::http_error(resp, endpoint, provider_name).await);
 			}
 
-			let page: AnthropicModelsResponse = crate::adapters::common::http::read_json_limited(
-				resp,
-				crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES,
-				"Failed to parse models response",
-			)
-			.await?;
+			let page: AnthropicModelsResponse = crate::adapters::common::http::read_json_limited(resp, "Failed to parse models response").await?;
 			models.extend(page.data);
 			match page.last_id {
 				Some(last_id) if page.has_more && after_id.as_ref() != Some(&last_id) => after_id = Some(last_id),

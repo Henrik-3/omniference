@@ -191,13 +191,9 @@ pub async fn read_body_limited(mut response: reqwest::Response, max_bytes: usize
 	Ok(buf)
 }
 
-/// Reads and deserializes a JSON upstream response body up to `max_bytes`.
-pub(crate) async fn read_json_limited<T: serde::de::DeserializeOwned>(
-	response: reqwest::Response,
-	max_bytes: usize,
-	context: &str,
-) -> Result<T, AdapterError> {
-	let body = read_body_limited(response, max_bytes).await?;
+/// Reads and deserializes a JSON upstream response body up to [`MAX_RESPONSE_BODY_BYTES`].
+pub(crate) async fn read_json_limited<T: serde::de::DeserializeOwned>(response: reqwest::Response, context: &str) -> Result<T, AdapterError> {
+	let body = read_body_limited(response, MAX_RESPONSE_BODY_BYTES).await?;
 	serde_json::from_slice(&body).map_err(|error| AdapterError::Http(format!("{context}: {error}")))
 }
 

@@ -66,12 +66,7 @@ impl ChatAdapter for OpenAIAdapter {
 			return Err(crate::adapters::common::upstream::http_error(resp, endpoint, provider_name).await);
 		}
 
-		let list: serde_json::Value = crate::adapters::common::http::read_json_limited(
-			resp,
-			crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES,
-			"Failed to parse models response",
-		)
-		.await?;
+		let list: serde_json::Value = crate::adapters::common::http::read_json_limited(resp, "Failed to parse models response").await?;
 		// System One servers list `{name, ...}` entries, as a bare array or under `models`; those models answer System One
 		// decisions only. An OpenAI `data` list keeps its `id`s.
 		let (entries, key, fallback) = match list.get("data") {

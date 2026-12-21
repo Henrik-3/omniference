@@ -21,12 +21,7 @@ async fn get(provider_name: &str, endpoint: &ProviderEndpoint, path: &str, query
 	if !response.status().is_success() {
 		return Err(crate::adapters::common::upstream::http_error(response, endpoint, provider_name).await);
 	}
-	crate::adapters::common::http::read_json_limited(
-		response,
-		crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES,
-		"Failed to parse Bedrock model list",
-	)
-	.await
+	crate::adapters::common::http::read_json_limited(response, "Failed to parse Bedrock model list").await
 }
 
 fn modalities(value: &Value, key: &str) -> Vec<Modality> {

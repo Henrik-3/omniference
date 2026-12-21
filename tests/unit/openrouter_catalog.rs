@@ -181,6 +181,14 @@ mod cortecs_catalog_meta {
 		assert!(models[1].providers.is_empty() && models[1].providers_details.is_empty());
 	}
 
+	#[tokio::test]
+	async fn failed_fetches_do_not_repeat_the_upstream_body() {
+		let key = "custom-gw-api-key-987654321";
+		let upstream = FakeUpstream::always(Reply::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "text/plain", format!("bad key {key}"))).await;
+		let error = fetch_cortecs_models(&upstream.base_url(), Some(key), &BTreeMap::new(), None).await.unwrap_err().to_string();
+		assert!(error.contains("500") && !error.contains(key), "{error}");
+	}
+
 	#[test]
 	fn tags_give_discovered_models_their_kind() {
 		let model = |value: serde_json::Value| serde_json::from_value::<omniference::catalog::CortecsModel>(value).expect("parses").to_discovered("Cortecs");

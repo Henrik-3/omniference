@@ -66,12 +66,7 @@ pub(super) async fn embeddings(adapter: &GeminiAdapter, request: EmbeddingReques
 	if !response.status().is_success() {
 		return Err(crate::adapters::common::upstream::http_error(response, endpoint, &request.model.provider.name).await);
 	}
-	let value: Value = crate::adapters::common::http::read_json_limited(
-		response,
-		crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES,
-		"failed to parse embeddings response",
-	)
-	.await?;
+	let value: Value = crate::adapters::common::http::read_json_limited(response, "failed to parse embeddings response").await?;
 	let reply = BatchEmbedReply::deserialize(&value).map_err(|error| AdapterError::http(format!("invalid embeddings response: {error}")))?;
 	if reply.embeddings.len() != texts.len() {
 		return Err(AdapterError::http("embeddings response did not contain one embedding per input"));
