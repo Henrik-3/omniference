@@ -648,3 +648,35 @@ async fn queued_cost_sink_shutdown_reports_a_worker_panic() {
 		assert_eq!(result, Err(CostSinkStopped));
 	}
 }
+
+#[tokio::test]
+async fn cost_middleware_uses_pricing_lookup_for_unknown_and_priced_models() {
+	let catalog = Arc::new(Catalog::from_env().unwrap());
+	let sink = Arc::new(RecordingUsageSink::default());
+	let middleware = CostMiddleware::with_sink(Arc::clone(&catalog), sink.clone());
+	let handler = EventHandler {
+		events: vec![StreamEvent::Tokens { input: 100, output: 50 }, StreamEvent::Done],
+	};
+
+	// Unknown model records usage without computing cost.
+	let mut unknown_req = ChatRequestIR::default();
+	unknown_req.model.model_id = "definitely-unknown-model-xyz".to_string();
+	unknown_req.model.provider.name = "openai".to_string();
+	unknown_req.model.provider.endpoint.kind = omniference::types::ProviderKind::OpenAI;
+	let stream = middleware.handle(unknown_req, CancellationToken::new(), &handler).await.unwrap();
+	stream.collect::<Vec<_>>().await;
+	assert_eq!(sink.records.lock().unwrap().len(), 1);
+
+	// Known model with pricing computes and records cost.
+	let cost_sink = Arc::new(RecordingCostSink::default());
+	let priced_middleware = CostMiddleware::with_sink(Arc::clone(&catalog), cost_sink.clone());
+	let mut known_req = ChatRequestIR::default();
+	known_req.model.model_id = "gpt-5".to_string();
+	known_req.model.provider.name = "openai".to_string();
+	known_req.model.provider.endpoint.kind = omniference::types::ProviderKind::OpenAI;
+	let stream = priced_middleware.handle(known_req, CancellationToken::new(), &handler).await.unwrap();
+	stream.collect::<Vec<_>>().await;
+	let costs = cost_sink.costs.lock().unwrap();
+	assert_eq!(costs.len(), 1);
+	assert!(costs[0] > 0.0);
+}

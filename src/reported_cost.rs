@@ -103,6 +103,22 @@ fn scale_for(path: &str) -> f64 {
 }
 
 impl ReportedCost {
+	/// Whether this configuration can read a cost from a JSON response body.
+	#[must_use]
+	pub(crate) fn reads_body(&self) -> bool {
+		!matches!(self.source, Some(CostSource::Header { .. }))
+	}
+
+	/// Whether the text of a JSON body names a field this configuration reads, a cheap check before parsing it.
+	pub(crate) fn may_read_from(&self, json: &str) -> bool {
+		let names = |path: &str| path.split('.').next().is_some_and(|root| json.contains(root));
+		match &self.source {
+			Some(CostSource::Body { path }) => names(path),
+			Some(CostSource::Header { .. }) => false,
+			None => KNOWN_BODY_FIELDS.iter().any(|field| names(field.path)),
+		}
+	}
+
 	/// Reads the cost from a JSON response body or stream chunk that holds a `usage` object.
 	#[must_use]
 	pub fn read_body(&self, body: &Value) -> Option<CostDetails> {

@@ -1,4 +1,4 @@
-use crate::catalog::{Catalog, CostSkip, UsageBreakdown, compute_cost};
+use crate::catalog::{Catalog, CostSkip, PricingLookup, UsageBreakdown, compute_cost};
 use crate::middleware::{ChatStream, Middleware, RequestHandler};
 use crate::stream::{CostDetails, FinishReason, StreamEvent};
 use crate::types::ChatRequestIR;
@@ -202,7 +202,7 @@ impl CostSink for TracingCostSink {
 struct CostFinalizer {
 	provider: String,
 	model: String,
-	catalog_entry: Option<crate::catalog::CatalogEntry>,
+	pricing: PricingLookup,
 	usage: UsageBreakdown,
 	metadata: BTreeMap<String, String>,
 	saw_usage: bool,
@@ -311,17 +311,18 @@ impl CostFinalizer {
 		}
 
 		self.finalized = true;
-		let result = match &self.catalog_entry {
-			Some(entry) => {
+		let result = match &self.pricing {
+			PricingLookup::Found(pricing) => {
 				// Chat usage counts audio tokens inside prompt and completion tokens; compute_cost prices them apart.
 				let priced = UsageBreakdown {
 					input_tokens: self.usage.input_tokens.saturating_sub(self.usage.input_audio_tokens),
 					output_tokens: self.usage.output_tokens.saturating_sub(self.usage.output_audio_tokens),
 					..self.usage.clone()
 				};
-				compute_cost(entry.pricing.as_ref(), &priced, self.started_at, self.service_tier.as_deref())
+				compute_cost(Some(pricing), &priced, self.started_at, self.service_tier.as_deref())
 			}
-			None => Err(CostSkip::UnknownModel),
+			PricingLookup::NoPricing => Err(CostSkip::NoPricing),
+			PricingLookup::UnknownModel => Err(CostSkip::UnknownModel),
 		};
 		match result {
 			Ok(cost) => {
@@ -352,10 +353,13 @@ impl Drop for CostFinalizer {
 #[async_trait]
 impl Middleware for CostMiddleware {
 	async fn handle(&self, request: ChatRequestIR, cancel: CancellationToken, next: &dyn RequestHandler) -> anyhow::Result<ChatStream> {
-		let provider = request.model.provider.clone();
+		let provider_name = request.model.provider.name.clone();
 		let model_id = request.model.model_id.clone();
 		let metadata = request.metadata.clone();
-		let catalog_entry = self.catalog.lookup_serving(&provider, &model_id, request.model.source_model.as_deref(), None).await;
+		let pricing = self
+			.catalog
+			.lookup_serving_pricing(&request.model.provider, &model_id, request.model.source_model.as_deref())
+			.await;
 		let started = Instant::now();
 		let started_at = SystemTime::now();
 		let service_tier = requested_service_tier(&metadata);
@@ -364,9 +368,9 @@ impl Middleware for CostMiddleware {
 		let sink = self.sink.clone();
 		let stream = async_stream::stream! {
 			let mut finalizer = CostFinalizer {
-				provider: provider.name.clone(),
-				model: model_id.clone(),
-				catalog_entry,
+				provider: provider_name,
+				model: model_id,
+				pricing,
 				usage: UsageBreakdown::default(),
 				metadata,
 				saw_usage: false,

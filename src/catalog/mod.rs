@@ -20,15 +20,35 @@ pub use schema::{CatalogEntry, ContextTier, Limits, ModelPricing, PRICING_REGION
 
 use crate::types::{DiscoveredModel, Modality, ModelCapabilitiesWithModalities, ProviderConfig};
 use schema::CatalogKey;
-use std::{collections::HashMap, sync::OnceLock};
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 use tokio::sync::RwLock;
+
+/// Outcome of a pricing-only catalog lookup, preserving the distinction between an unknown model
+/// and a known catalog entry that has no configured pricing.
+#[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum PricingLookup {
+	UnknownModel,
+	NoPricing,
+	Found(ModelPricing),
+}
+
+impl PricingLookup {
+	pub fn into_pricing(self) -> Option<ModelPricing> {
+		match self {
+			Self::Found(pricing) => Some(pricing),
+			Self::UnknownModel | Self::NoPricing => None,
+		}
+	}
+}
 
 #[derive(Clone, Default)]
 pub struct CatalogData {
 	modelsdev: HashMap<CatalogKey, CatalogEntry>,
 	modelsdev_v2: HashMap<CatalogKey, CatalogEntry>,
-	checked_in_overrides: HashMap<CatalogKey, CatalogEntry>,
-	runtime_overrides: HashMap<CatalogKey, CatalogEntry>,
+	checked_in_overrides: Arc<HashMap<CatalogKey, CatalogEntry>>,
+	runtime_overrides: Arc<HashMap<CatalogKey, CatalogEntry>>,
 	pricing_overrides: HashMap<String, HashMap<String, ModelPricing>>,
 	aliases: HashMap<CatalogKey, CatalogKey>,
 }
@@ -45,26 +65,44 @@ impl Catalog {
 		let mut data = embedded.clone().map_err(anyhow::Error::msg)?;
 
 		if let Ok(dir) = std::env::var(refresh::ENV_OVERRIDE_DIR) {
-			insert_overrides(&mut data, overrides::load_runtime(std::path::Path::new(&dir))?, OverrideLayer::Runtime);
+			let mut runtime = HashMap::new();
+			insert_overrides_into(&mut runtime, &mut data.aliases, overrides::load_runtime(std::path::Path::new(&dir))?);
+			data.runtime_overrides = Arc::new(runtime);
 		}
 
 		Ok(Self { data: RwLock::new(data) })
 	}
 
 	pub async fn replace_modelsdev_json(&self, json: &str) -> anyhow::Result<()> {
-		let entries = modelsdev::parse_api_json(json)?;
-		let mut data = self.data.write().await;
-		data.modelsdev.clear();
-		data.aliases.clear();
-		let checked_in = data.checked_in_overrides.clone();
-		let runtime = data.runtime_overrides.clone();
-		for (key, entry) in checked_in {
-			insert_entry(&mut data, key, entry, OverrideLayer::CheckedIn);
-		}
-		for (key, entry) in runtime {
-			insert_entry(&mut data, key, entry, OverrideLayer::Runtime);
-		}
-		insert_modelsdev(&mut data, entries, OverrideLayer::ModelsDev);
+		let (checked_in, runtime) = {
+			let data = self.data.read().await;
+			(Arc::clone(&data.checked_in_overrides), Arc::clone(&data.runtime_overrides))
+		};
+		let json = json.to_owned();
+		let (new_modelsdev, new_aliases) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+			let entries = modelsdev::parse_api_json(&json)?;
+			let mut aliases = HashMap::new();
+			for (key, entry) in checked_in.iter() {
+				record_aliases(&mut aliases, key, entry);
+			}
+			for (key, entry) in runtime.iter() {
+				record_aliases(&mut aliases, key, entry);
+			}
+			let mut modelsdev = HashMap::with_capacity(entries.len());
+			insert_modelsdev_into(&mut modelsdev, &mut aliases, entries);
+			Ok((modelsdev, aliases))
+		})
+		.await
+		.map_err(|error| anyhow::anyhow!("models.dev v1 catalog rebuild task failed: {error}"))??;
+
+		let (old_modelsdev, old_aliases) = {
+			let mut data = self.data.write().await;
+			(
+				std::mem::replace(&mut data.modelsdev, new_modelsdev),
+				std::mem::replace(&mut data.aliases, new_aliases),
+			)
+		};
+		drop((old_modelsdev, old_aliases));
 		Ok(())
 	}
 
@@ -75,20 +113,30 @@ impl Catalog {
 	///
 	/// Returns an error when the JSON is not a models.dev provider map.
 	pub async fn replace_modelsdev_v2_json(&self, json: &str) -> anyhow::Result<()> {
-		let entries = modelsdev::parse_v2_json(json)?;
-		let mut data = self.data.write().await;
-		data.modelsdev_v2.clear();
-		insert_modelsdev(&mut data, entries, OverrideLayer::ModelsDevV2);
+		let json = json.to_owned();
+		let (new_v2, new_aliases) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+			let entries = modelsdev::parse_v2_json(&json)?;
+			let mut modelsdev_v2 = HashMap::with_capacity(entries.len());
+			let mut aliases = HashMap::new();
+			insert_modelsdev_into(&mut modelsdev_v2, &mut aliases, entries);
+			Ok((modelsdev_v2, aliases))
+		})
+		.await
+		.map_err(|error| anyhow::anyhow!("models.dev v2 catalog rebuild task failed: {error}"))??;
+
+		let old_v2 = {
+			let mut data = self.data.write().await;
+			data.aliases.extend(new_aliases);
+			std::mem::replace(&mut data.modelsdev_v2, new_v2)
+		};
+		if !old_v2.is_empty() {
+			drop(tokio::task::spawn_blocking(move || drop(old_v2)));
+		}
 		Ok(())
 	}
 
 	pub async fn lookup(&self, provider: &ProviderConfig, model_id: &str, live_facts: Option<CatalogEntry>) -> Option<CatalogEntry> {
-		let data = self.data.read().await;
-		let mut entry = data.catalog_entry(provider, model_id, live_facts).unwrap_or_default();
-		if let Some(pricing) = data.pricing_override(provider, model_id) {
-			entry.pricing = Some(pricing);
-		}
-		(!entry.is_empty()).then_some(entry)
+		self.data.read().await.lookup_entry(provider, model_id, live_facts)
 	}
 
 	/// [`Self::lookup`] for a model that serves `source_model` (a Bedrock inference profile): when `model_id` has no
@@ -101,19 +149,37 @@ impl Catalog {
 		source_model: Option<&str>,
 		live_facts: Option<CatalogEntry>,
 	) -> Option<CatalogEntry> {
-		let own = self.lookup(provider, model_id, live_facts).await;
+		let data = self.data.read().await;
+		let own = data.lookup_entry(provider, model_id, live_facts);
 		let Some(source) = source_model.filter(|_| own.as_ref().is_none_or(|entry| entry.pricing.is_none())) else {
 			return own;
 		};
-		match (self.data.read().await.catalog_entry(provider, source, None), own) {
+		match (data.catalog_entry(provider, source, None), own) {
 			(Some(base), Some(own)) => Some(base.merge(own)),
 			(base, own) => base.or(own),
 		}
 	}
 
+	/// Pricing-only equivalent of [`Self::lookup_serving`] that resolves under a single read lock
+	/// without cloning or merging non-pricing catalog metadata.
+	pub async fn lookup_serving_pricing(&self, provider: &ProviderConfig, model_id: &str, source_model: Option<&str>) -> PricingLookup {
+		let data = self.data.read().await;
+		let own = data.effective_pricing_lookup(provider, model_id);
+		if matches!(own, PricingLookup::Found(_)) {
+			return own;
+		}
+		let Some(source) = source_model else {
+			return own;
+		};
+		match data.catalog_pricing_lookup(provider, source) {
+			PricingLookup::UnknownModel => own,
+			priced => priced,
+		}
+	}
+
 	/// Pricing from models.dev and the TOML overrides, without the host-supplied pricing overrides.
 	pub async fn catalog_pricing(&self, provider: &ProviderConfig, model_id: &str) -> Option<ModelPricing> {
-		self.data.read().await.catalog_entry(provider, model_id, None).and_then(|entry| entry.pricing)
+		self.data.read().await.catalog_pricing_lookup(provider, model_id).into_pricing()
 	}
 
 	/// Sets a host-supplied price for one model of one provider, for example an admin-defined price
@@ -161,7 +227,7 @@ impl Catalog {
 	/// This is catalog metadata, not a guarantee of the cost emitted for a request.
 	/// A provider-reported `StreamEvent::Cost` remains authoritative at execution time.
 	pub async fn effective_pricing(&self, provider: &ProviderConfig, model_id: &str) -> Option<ModelPricing> {
-		self.lookup(provider, model_id, None).await.and_then(|entry| entry.pricing)
+		self.data.read().await.effective_pricing_lookup(provider, model_id).into_pricing()
 	}
 
 	/// Whether the configured catalog pricing has zero token and per-unit rates.
@@ -290,45 +356,70 @@ fn apply_entry_to_model(model: &mut DiscoveredModel, entry: CatalogEntry) {
 }
 
 impl CatalogData {
-	fn catalog_entry(&self, provider: &ProviderConfig, model_id: &str, live_facts: Option<CatalogEntry>) -> Option<CatalogEntry> {
-		let provider_slug = modelsdev::provider_slug(&provider.endpoint.kind, provider.vendor_slug());
-		let normalized_model_id = normalize_model_id(model_id);
-		let key = CatalogKey {
-			provider_slug: provider_slug.clone(),
-			model_id: normalized_model_id.clone(),
-		};
-		let canonical_key = CatalogKey {
-			provider_slug: None,
-			model_id: normalized_model_id,
-		};
+	fn lookup_entry(&self, provider: &ProviderConfig, model_id: &str, live_facts: Option<CatalogEntry>) -> Option<CatalogEntry> {
+		let mut entry = self.catalog_entry(provider, model_id, live_facts).unwrap_or_default();
+		if let Some(pricing) = self.pricing_override(provider, model_id) {
+			entry.pricing = Some(pricing);
+		}
+		(!entry.is_empty()).then_some(entry)
+	}
 
+	/// Every entry known for a model, highest priority first.
+	fn layers(&self, provider: &ProviderConfig, model_id: &str) -> [Option<&CatalogEntry>; 6] {
+		let model_id = normalize_model_id(model_id);
+		let key = CatalogKey {
+			provider_slug: modelsdev::provider_slug(&provider.endpoint.kind, provider.vendor_slug()),
+			model_id: model_id.clone(),
+		};
+		let canonical_key = CatalogKey { provider_slug: None, model_id };
 		let provider_key = self.aliases.get(&key).unwrap_or(&key);
 		let canonical_key = self.aliases.get(&canonical_key).unwrap_or(&canonical_key);
 
-		let mut entry = live_facts.unwrap_or_default();
-
 		let modelsdev = |key: &CatalogKey| self.modelsdev_v2.get(key).or_else(|| self.modelsdev.get(key));
-		if let Some(base) = modelsdev(canonical_key) {
-			entry = entry.merge(base.clone());
-		}
-		if let Some(base) = modelsdev(provider_key) {
-			entry = entry.merge(base.clone());
-		}
-		if let Some(override_entry) = self.checked_in_overrides.get(canonical_key) {
-			entry = entry.merge(override_entry.clone());
-		}
-		if let Some(override_entry) = self.checked_in_overrides.get(provider_key) {
-			entry = entry.merge(override_entry.clone());
-		}
-		if let Some(override_entry) = self.runtime_overrides.get(canonical_key) {
-			entry = entry.merge(override_entry.clone());
-		}
-		if let Some(override_entry) = self.runtime_overrides.get(provider_key) {
-			entry = entry.merge(override_entry.clone());
+		[
+			self.runtime_overrides.get(provider_key),
+			self.runtime_overrides.get(canonical_key),
+			self.checked_in_overrides.get(provider_key),
+			self.checked_in_overrides.get(canonical_key),
+			modelsdev(provider_key),
+			modelsdev(canonical_key),
+		]
+	}
+
+	fn catalog_entry(&self, provider: &ProviderConfig, model_id: &str, live_facts: Option<CatalogEntry>) -> Option<CatalogEntry> {
+		let mut entry = live_facts.unwrap_or_default();
+		for layer in self.layers(provider, model_id).into_iter().rev().flatten() {
+			entry = entry.merge(layer.clone());
 		}
 
 		entry.pricing = entry.pricing.map(|pricing| pricing.in_region(provider.endpoint.options.region.as_deref()));
 		(!entry.is_empty()).then_some(entry)
+	}
+
+	fn effective_pricing_lookup(&self, provider: &ProviderConfig, model_id: &str) -> PricingLookup {
+		if let Some(pricing) = self.pricing_override(provider, model_id) {
+			return PricingLookup::Found(pricing);
+		}
+		self.catalog_pricing_lookup(provider, model_id)
+	}
+
+	/// The price of the highest [layer](Self::layers) that has one, without merging the rest of the entries.
+	fn catalog_pricing_lookup(&self, provider: &ProviderConfig, model_id: &str) -> PricingLookup {
+		let mut known_model = false;
+		for entry in self.layers(provider, model_id).into_iter().flatten() {
+			if let Some(pricing) = &entry.pricing {
+				return PricingLookup::Found(pricing.clone().in_region(provider.endpoint.options.region.as_deref()));
+			}
+			if !entry.is_empty() {
+				known_model = true;
+			}
+		}
+
+		if known_model {
+			PricingLookup::NoPricing
+		} else {
+			PricingLookup::UnknownModel
+		}
 	}
 
 	fn pricing_override(&self, provider: &ProviderConfig, model_id: &str) -> Option<ModelPricing> {
@@ -343,51 +434,17 @@ fn default_text(modalities: Vec<Modality>) -> Vec<Modality> {
 
 fn embedded_data() -> anyhow::Result<CatalogData> {
 	let mut data = CatalogData::default();
-	insert_modelsdev(&mut data, modelsdev::parse_api_json(snapshot::API_JSON)?, OverrideLayer::ModelsDev);
-	insert_modelsdev(&mut data, modelsdev::parse_v2_json(snapshot::API_V2_JSON)?, OverrideLayer::ModelsDevV2);
-	insert_overrides(&mut data, overrides::load_embedded()?, OverrideLayer::CheckedIn);
+	insert_modelsdev_into(&mut data.modelsdev, &mut data.aliases, modelsdev::parse_api_json(snapshot::API_JSON)?);
+	insert_modelsdev_into(&mut data.modelsdev_v2, &mut data.aliases, modelsdev::parse_v2_json(snapshot::API_V2_JSON)?);
+	let mut checked_in = HashMap::new();
+	insert_overrides_into(&mut checked_in, &mut data.aliases, overrides::load_embedded()?);
+	data.checked_in_overrides = Arc::new(checked_in);
 	Ok(data)
 }
 
-fn insert_modelsdev(data: &mut CatalogData, entries: Vec<(String, String, CatalogEntry)>, layer: OverrideLayer) {
-	for (provider_slug, model_id, entry) in entries {
-		insert_entry(
-			data,
-			CatalogKey {
-				provider_slug: Some(provider_slug),
-				model_id: normalize_model_id(&model_id),
-			},
-			entry,
-			layer,
-		);
-	}
-}
-
-#[derive(Clone, Copy)]
-enum OverrideLayer {
-	ModelsDev,
-	ModelsDevV2,
-	CheckedIn,
-	Runtime,
-}
-
-fn insert_overrides(data: &mut CatalogData, entries: Vec<(Option<String>, String, CatalogEntry)>, layer: OverrideLayer) {
-	for (provider_slug, model_id, entry) in entries {
-		insert_entry(
-			data,
-			CatalogKey {
-				provider_slug,
-				model_id: normalize_model_id(&model_id),
-			},
-			entry,
-			layer,
-		);
-	}
-}
-
-fn insert_entry(data: &mut CatalogData, key: CatalogKey, entry: CatalogEntry, layer: OverrideLayer) {
+fn record_aliases(aliases: &mut HashMap<CatalogKey, CatalogKey>, key: &CatalogKey, entry: &CatalogEntry) {
 	for alias in &entry.aliases {
-		data.aliases.insert(
+		aliases.insert(
 			CatalogKey {
 				provider_slug: key.provider_slug.clone(),
 				model_id: normalize_model_id(alias),
@@ -395,19 +452,34 @@ fn insert_entry(data: &mut CatalogData, key: CatalogKey, entry: CatalogEntry, la
 			key.clone(),
 		);
 	}
+}
 
-	match layer {
-		OverrideLayer::ModelsDev => {
-			data.modelsdev.insert(key, entry);
-		}
-		OverrideLayer::ModelsDevV2 => {
-			data.modelsdev_v2.insert(key, entry);
-		}
-		OverrideLayer::CheckedIn => {
-			data.checked_in_overrides.insert(key, entry);
-		}
-		OverrideLayer::Runtime => {
-			data.runtime_overrides.insert(key, entry);
-		}
+fn insert_modelsdev_into(
+	target: &mut HashMap<CatalogKey, CatalogEntry>,
+	aliases: &mut HashMap<CatalogKey, CatalogKey>,
+	entries: Vec<(String, String, CatalogEntry)>,
+) {
+	for (provider_slug, model_id, entry) in entries {
+		let key = CatalogKey {
+			provider_slug: Some(provider_slug),
+			model_id: normalize_model_id(&model_id),
+		};
+		record_aliases(aliases, &key, &entry);
+		target.insert(key, entry);
+	}
+}
+
+fn insert_overrides_into(
+	target: &mut HashMap<CatalogKey, CatalogEntry>,
+	aliases: &mut HashMap<CatalogKey, CatalogKey>,
+	entries: Vec<(Option<String>, String, CatalogEntry)>,
+) {
+	for (provider_slug, model_id, entry) in entries {
+		let key = CatalogKey {
+			provider_slug,
+			model_id: normalize_model_id(&model_id),
+		};
+		record_aliases(aliases, &key, &entry);
+		target.insert(key, entry);
 	}
 }

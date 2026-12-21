@@ -182,7 +182,7 @@ impl OpenAIResponsesAdapter {
 			let ir = ir;
 			let mut request_body = self.build_openai_request(&ir, dialect)?;
 			dialect.patch_request(&mut request_body, &ir)?;
-			let mut payload = crate::adapters::common::extra_body::merge_extra_body(&request_body, &ir.extra_body)?;
+			let mut payload = crate::adapters::common::extra_body::merge_extra_body_value(request_body, &ir.extra_body);
 			if let Some(vendor) = vendor.as_deref() {
 				vendor.rules_for(Protocol::Responses).apply(&mut payload, vendor.vendor_name())?;
 			}
@@ -217,19 +217,29 @@ impl OpenAIResponsesAdapter {
 				}),
 			}))))
 		} else {
-			let raw_response: serde_json::Value = crate::adapters::common::http::read_json_limited(resp, "Failed to parse response").await?;
-			let response = serde_json::from_value::<OpenAIResponsesResponse>(raw_response.clone());
-			let cache_write_tokens = usage_cache_write_tokens(&raw_response);
-			let service_tier = raw_response.get("service_tier").and_then(serde_json::Value::as_str).map(str::to_string);
-			let cost = header_cost
-				.or_else(|| reported_cost.as_ref().and_then(|config| config.read_body(&raw_response)))
-				.or_else(|| raw_response.get("usage").and_then(|usage| dialect.usage_cost(usage)));
+			let body = crate::adapters::common::http::read_body_limited(resp, crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES).await?;
+			let parse_error = |error: serde_json::Error| AdapterError::Http(format!("Failed to parse response: {}", error));
+			let reads_cost = header_cost.is_none() && (reported_cost.as_ref().is_some_and(crate::reported_cost::ReportedCost::reads_body) || dialect.has_usage_cost());
+			let raw_response: Option<serde_json::Value> = (preserve_openai_wire || reads_cost).then(|| serde_json::from_slice(&body)).transpose().map_err(parse_error)?;
+			let response = serde_json::from_slice::<OpenAIResponsesResponse>(&body);
+			if raw_response.is_none() && response.is_err() {
+				// A body that is not JSON fails the call; JSON of another shape is an error in the stream.
+				serde_json::from_slice::<serde::de::IgnoredAny>(&body).map_err(parse_error)?;
+			}
+			let cost = header_cost.or_else(|| {
+				let raw = raw_response.as_ref()?;
+				reported_cost
+					.as_ref()
+					.and_then(|config| config.read_body(raw))
+					.or_else(|| raw.get("usage").and_then(|usage| dialect.usage_cost(usage)))
+			});
+			let wire_response = raw_response.filter(|_| preserve_openai_wire);
 
 			let s = async_stream::try_stream! {
 				if let Some(cost) = cost {
 					yield StreamEvent::Cost { cost };
 				}
-				if preserve_openai_wire {
+				if let Some(raw_response) = wire_response {
 					yield redactor.redact_stream_event(StreamEvent::OpenAIResponsesResponse {
 						response: raw_response,
 					});
@@ -335,6 +345,8 @@ impl OpenAIResponsesAdapter {
 				if let Some(usage) = response.usage {
 					let reasoning_tokens = usage.output_tokens_details.reasoning_tokens as u32;
 					let cached_tokens = usage.input_tokens_details.cached_tokens as u32;
+					let cache_write_tokens = usage.input_tokens_details.cache_write_tokens.unwrap_or(0);
+					let service_tier = response.service_tier.as_ref().map(|tier| tier.as_str().to_string());
 
 					yield StreamEvent::Tokens {
 						input: usage.input_tokens,
@@ -344,7 +356,7 @@ impl OpenAIResponsesAdapter {
 					if reasoning_tokens > 0 || cached_tokens > 0 || cache_write_tokens > 0 || service_tier.is_some() {
 						yield StreamEvent::OpenAIMetadata {
 							system_fingerprint: None,
-							service_tier: service_tier.clone(),
+							service_tier,
 							prompt_tokens_details: (cached_tokens > 0 || cache_write_tokens > 0).then_some(crate::types::PromptTokensDetails {
 								cached_tokens,
 								audio_tokens: 0,

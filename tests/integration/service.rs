@@ -872,3 +872,181 @@ mod cost_order {
 		assert!(run(Arc::new(Cached)).await.is_empty());
 	}
 }
+
+#[cfg(test)]
+mod model_index_and_concurrent_discovery {
+	use crate::common::upstream::{FakeUpstream, Reply, Step};
+	use omniference::service::OmniferenceService;
+	use omniference::types::{Protocol, ProviderConfig, ProviderEndpoint, ProviderKind};
+	use serde_json::json;
+	use std::collections::BTreeMap;
+	use std::time::{Duration, Instant};
+
+	fn make_provider(name: &str, kind: ProviderKind, base_url: String) -> ProviderConfig {
+		ProviderConfig {
+			name: name.to_string(),
+			enabled: true,
+			endpoint: ProviderEndpoint {
+				kind,
+				base_url,
+				api_key: Some("test-key".to_string()),
+				extra_headers: BTreeMap::new(),
+				timeout: Some(5_000),
+				reported_cost: None,
+				protocols: Vec::new(),
+				paths: Default::default(),
+				chat_protocol: None,
+				options: Default::default(),
+			},
+			catalog_provider_slug: None,
+			profile: None,
+			resolved_profile: None,
+		}
+	}
+
+	fn explicit_provider(name: &str, models: serde_json::Value) -> ProviderConfig {
+		serde_json::from_value(json!({
+			"name": name,
+			"enabled": true,
+			"endpoint": {
+				"kind": "OpenAI",
+				"base_url": "http://127.0.0.1:1",
+				"models": models
+			}
+		}))
+		.unwrap()
+	}
+
+	#[tokio::test]
+	async fn bare_model_index_handles_unique_ambiguous_aliases_and_reregistration() {
+		let service = OmniferenceService::new();
+		service
+			.register_provider(explicit_provider(
+				"alpha",
+				json!([
+					{"id": "shared-model", "source_model": "src-alpha", "chat_protocol": "responses"},
+					{"id": "unique-a"},
+					{"id": "native-slash", "alias": "vendor/slash-alias"}
+				]),
+			))
+			.await
+			.unwrap();
+		service
+			.register_provider(explicit_provider(
+				"beta",
+				json!([
+					{"id": "shared-model"},
+					{"id": "unique-b"}
+				]),
+			))
+			.await
+			.unwrap();
+
+		let manager = service.provider_manager();
+		{
+			let guard = manager.read().await;
+			// Qualified IDs resolve directly and preserve metadata.
+			let (discovered_alpha, ref_alpha) = guard.resolve_model("alpha/shared-model").expect("qualified alpha");
+			assert_eq!(ref_alpha.provider.name, "alpha");
+			assert_eq!(ref_alpha.model_id, "shared-model");
+			assert_eq!(ref_alpha.source_model.as_deref(), Some("src-alpha"));
+			assert_eq!(discovered_alpha.chat_protocol, Some(Protocol::Responses));
+
+			// Unique bare IDs resolve in O(1); case-sensitive miss returns None.
+			assert_eq!(guard.get_model("unique-a").unwrap().id, "alpha/unique-a");
+			assert_eq!(guard.get_model("unique-b").unwrap().id, "beta/unique-b");
+			assert!(guard.get_model("UNIQUE-A").is_none());
+
+			// Bare alias containing a slash resolves directly.
+			assert_eq!(guard.get_model("vendor/slash-alias").unwrap().id, "alpha/vendor/slash-alias");
+
+			// Ambiguous bare ID returns None until ambiguity is resolved.
+			assert!(guard.get_model("shared-model").is_none());
+			assert!(guard.resolve_model("shared-model").is_none());
+		}
+
+		// Re-registering beta without shared-model resolves ambiguity for alpha/shared-model.
+		service
+			.register_provider(explicit_provider("beta", json!([{"id": "unique-b"}])))
+			.await
+			.unwrap();
+		let guard = manager.read().await;
+		let now_unique = guard.get_model("shared-model").expect("ambiguity resolved");
+		assert_eq!(now_unique.id, "alpha/shared-model");
+		assert_eq!(guard.resolve_model("shared-model").unwrap().1.provider.name, "alpha");
+	}
+
+	#[tokio::test]
+	async fn openrouter_discovery_fetches_primary_and_image_models_concurrently() {
+		let delay = Duration::from_millis(120);
+		let delayed_json = move |value: serde_json::Value| {
+			let mut reply = Reply::json(value);
+			reply.steps.insert(0, Step::Delay(delay));
+			reply
+		};
+		let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
+			"/v1/models" | "/v1/models/user" => delayed_json(json!({
+				"data": [{
+					"id": "openai/gpt-5",
+					"name": "GPT-5",
+					"pricing": {"prompt": "0.000001", "completion": "0.000002"},
+					"architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+					"supported_parameters": []
+				}]
+			})),
+			"/v1/images/models" => delayed_json(json!({
+				"data": [{
+					"id": "openai/gpt-image-1",
+					"name": "GPT Image 1",
+					"pricing": {"prompt": "0.000001", "completion": "0.000002"},
+					"architecture": {"input_modalities": ["text"], "output_modalities": ["image"]},
+					"supported_parameters": []
+				}]
+			})),
+			other => panic!("unexpected OpenRouter discovery path: {other}"),
+		})
+		.await;
+
+		let service = OmniferenceService::new();
+		service
+			.register_provider(make_provider("openrouter", ProviderKind::OpenRouter, upstream.base_url()))
+			.await
+			.unwrap();
+
+		let start = Instant::now();
+		let report = service.discover_models_report().await.unwrap();
+		let elapsed = start.elapsed();
+
+		assert!(report.failures.is_empty(), "unexpected discovery failures: {:?}", report.failures);
+		assert_eq!(report.models.len(), 2);
+		assert!(
+			elapsed < delay * 2 - Duration::from_millis(30),
+			"expected concurrent OpenRouter discovery to finish faster than 2x delay, took {elapsed:?}"
+		);
+	}
+
+	#[tokio::test]
+	async fn openrouter_discovery_returns_error_when_primary_fails() {
+		let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
+			"/v1/models" | "/v1/models/user" => Reply::json(json!({"error": {"message": "upstream down"}})).status(reqwest::StatusCode::INTERNAL_SERVER_ERROR),
+			// Never answers: the failure of the primary list must not wait for it.
+			"/v1/images/models" => {
+				let mut reply = Reply::json(json!({}));
+				reply.steps = vec![Step::Stall];
+				reply
+			}
+			other => panic!("unexpected OpenRouter discovery path: {other}"),
+		})
+		.await;
+
+		let service = OmniferenceService::new();
+		service
+			.register_provider(make_provider("openrouter", ProviderKind::OpenRouter, upstream.base_url()))
+			.await
+			.unwrap();
+
+		let report = tokio::time::timeout(Duration::from_secs(2), service.discover_models_report()).await.unwrap().unwrap();
+		assert!(report.models.is_empty());
+		assert_eq!(report.failures.len(), 1);
+	}
+}

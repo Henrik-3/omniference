@@ -30,7 +30,7 @@ impl ChatAdapter for BedrockAdapter {
 		let endpoint = &provider.endpoint;
 		let model_id = self.upstream_model_id(&ir.model);
 		let body = request::converse_request(&ir, &model_id)?;
-		let body = crate::adapters::common::extra_body::merge_extra_body(&body, &ir.extra_body)?;
+		let body = crate::adapters::common::extra_body::merge_extra_body_value(body, &ir.extra_body);
 		let action = if ir.stream { "converse-stream" } else { "converse" };
 		let url = endpoint.url(&format!("/model/{}/{action}", path_segment(&model_id)));
 

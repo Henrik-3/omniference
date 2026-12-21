@@ -15,6 +15,15 @@ where
 	Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
+/// A side field (citations, a counter) of an unexpected type counts as unset, so it never costs the reply it came with.
+pub(crate) fn mistyped_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+	D: Deserializer<'de>,
+	T: serde::de::DeserializeOwned + Default,
+{
+	Ok(serde_json::from_value(serde_json::Value::deserialize(deserializer)?).unwrap_or_default())
+}
+
 pub(crate) fn assistant_role() -> String {
 	"assistant".to_string()
 }

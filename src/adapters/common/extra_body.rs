@@ -93,6 +93,19 @@ fn merge_value<'a>(target: &mut serde_json::Map<String, serde_json::Value>, extr
 	}
 }
 
+/// Merges `extra` into an existing [`serde_json::Value`] payload in place, skipping reserved paths.
+/// Returns `payload` untouched when `extra` is empty.
+#[must_use]
+pub fn merge_extra_body_value(mut payload: serde_json::Value, extra: &serde_json::Map<String, serde_json::Value>) -> serde_json::Value {
+	if extra.is_empty() {
+		return payload;
+	}
+	if let serde_json::Value::Object(map) = &mut payload {
+		merge_value(map, extra, &mut Vec::new());
+	}
+	payload
+}
+
 /// Serializes a provider payload and merges the request's extra body fields into it. Objects
 /// merge field by field, arrays keep the generated entries and gain the new ones, other values
 /// are replaced, and reserved paths are skipped, so extra fields can never undo what the IR set.
@@ -102,9 +115,6 @@ fn merge_value<'a>(target: &mut serde_json::Map<String, serde_json::Value>, extr
 /// Returns [`AdapterError`] when the payload cannot be serialized.
 pub fn merge_extra_body<T: serde::Serialize>(payload: &T, extra: &serde_json::Map<String, serde_json::Value>) -> Result<serde_json::Value, AdapterError> {
 	let bytes = serde_json::to_vec(payload).map_err(|error| AdapterError::invalid(error.to_string()))?;
-	let mut value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| AdapterError::invalid(error.to_string()))?;
-	if let serde_json::Value::Object(map) = &mut value {
-		merge_value(map, extra, &mut Vec::new());
-	}
-	Ok(value)
+	let value = serde_json::from_slice(&bytes).map_err(|error| AdapterError::invalid(error.to_string()))?;
+	Ok(merge_extra_body_value(value, extra))
 }

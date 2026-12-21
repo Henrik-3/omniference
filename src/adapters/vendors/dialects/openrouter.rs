@@ -87,6 +87,10 @@ impl ChatDialect for OpenRouterDialect {
 	fn usage_cost(&self, usage: &Value) -> Option<CostDetails> {
 		usage_cost(usage)
 	}
+
+	fn has_usage_cost(&self) -> bool {
+		true
+	}
 }
 
 impl MessagesDialect for OpenRouterDialect {
@@ -138,4 +142,9 @@ impl ResponsesDialect for OpenRouterDialect {
 
 	fn usage_cost(&self, usage: &Value) -> Option<CostDetails> {
 		usage_cost(usage)
-	}}
+	}
+
+	fn has_usage_cost(&self) -> bool {
+		true
+	}
+}

@@ -23,16 +23,6 @@ const DEFAULT_MAX_TOKENS: u32 = 64_000;
 /// Beta that allows `tool_addition` blocks in mid-conversation system messages.
 const MID_CONVERSATION_TOOL_CHANGES_BETA: &str = "mid-conversation-tool-changes-2026-07-01";
 
-/// `usage.server_tool_use.web_search_requests` of a message or stream event (`message_start`
-/// nests it under `message`); the typed usage does not carry it.
-fn web_search_requests(value: &serde_json::Value) -> Option<u32> {
-	let usage = value.get("usage").or_else(|| value.pointer("/message/usage"))?;
-	usage
-		.pointer("/server_tool_use/web_search_requests")
-		.and_then(serde_json::Value::as_u64)
-		.map(|count| u32::try_from(count).unwrap_or(u32::MAX))
-}
-
 // ChatAdapter Implementation
 // ============================================================================
 
@@ -59,7 +49,7 @@ impl ChatAdapter for AnthropicAdapter {
 					serde_json::Value::String(self.upstream_model_id(&ir.model)),
 				);
 				object.insert("stream".to_string(), serde_json::Value::Bool(ir.stream));
-				crate::adapters::common::extra_body::merge_extra_body(&body, &ir.extra_body)?
+				crate::adapters::common::extra_body::merge_extra_body_value(body, &ir.extra_body)
 			}
 			None => {
 				let mut anthropic_request = self.build_anthropic_request(&ir)?;
@@ -162,10 +152,20 @@ impl ChatAdapter for AnthropicAdapter {
 		} else {
 			let body = crate::adapters::common::http::read_body_limited(resp, crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES).await?;
 			let parse_error = |e: serde_json::Error| AdapterError::Http(format!("Failed to parse response: {}", e));
-			let raw: serde_json::Value = serde_json::from_slice(&body).map_err(parse_error)?;
-			let response = AnthropicMessagesResponse::deserialize(&raw).map_err(parse_error)?;
-			let web_searches = web_search_requests(&raw).unwrap_or_default();
-			let raw_response = preserve_anthropic_wire.then_some(raw);
+			let (response, raw_response) = if preserve_anthropic_wire {
+				let raw: serde_json::Value = serde_json::from_slice(&body).map_err(parse_error)?;
+				let response = AnthropicMessagesResponse::deserialize(&raw).map_err(parse_error)?;
+				(response, Some(raw))
+			} else {
+				let response: AnthropicMessagesResponse = serde_json::from_slice(&body).map_err(parse_error)?;
+				(response, None)
+			};
+			let web_searches = response
+				.usage
+				.as_ref()
+				.and_then(|usage| usage.server_tool_use.as_ref())
+				.and_then(|tool_use| tool_use.web_search_requests)
+				.unwrap_or_default();
 			let stop_reason = response.stop_reason.clone();
 
 			let s = async_stream::try_stream! {

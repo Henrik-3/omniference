@@ -220,6 +220,7 @@ Hooks that exist today:
 | `message_reasoning` | `ChatDialect` | for a non-streamed message | `reasoning_content`, else `reasoning` |
 | `replays_reasoning` | `ResponsesDialect` | for each reasoning block of an earlier turn | only `openai-responses-v1` blocks |
 | `usage_cost` | `ResponsesDialect` | on the `usage` of a finished response, when no header or `reported_cost` gave a cost | none |
+| `has_usage_cost` | `ChatDialect`, `ResponsesDialect` | before `usage_cost`, which is skipped when `false` on replies that are not relayed raw | `false`: return `true` next to every `usage_cost` override |
 | `takes_reasoning_budget` | `ResponsesDialect` | before building a request with a reasoning token budget | `false`: the budget is a 400 (OpenRouter sends it as `reasoning.max_tokens`) |
 
 Rules for hooks:

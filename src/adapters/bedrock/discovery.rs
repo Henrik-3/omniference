@@ -59,9 +59,29 @@ fn model(provider_name: &str, id: &str, name: &str, source: &Value, source_model
 	}
 }
 
+async fn list_inference_profiles(provider_name: &str, endpoint: &ProviderEndpoint) -> Result<Vec<Value>, AdapterError> {
+	let mut pages = Vec::new();
+	let mut token: Option<String> = None;
+	loop {
+		let mut query = vec![("maxResults", "1000")];
+		if let Some(token) = &token {
+			query.push(("nextToken", token));
+		}
+		let page = get(provider_name, endpoint, "/inference-profiles", &query).await?;
+		token = page["nextToken"].as_str().map(str::to_string);
+		pages.push(page);
+		if token.is_none() {
+			return Ok(pages);
+		}
+	}
+}
+
 pub(super) async fn discover(provider_name: &str, endpoint: &ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
 	let endpoint = &control_plane(endpoint);
-	let foundation = get(provider_name, endpoint, "/foundation-models", &[("byOutputModality", "TEXT")]).await?;
+	let (foundation, profile_pages) = tokio::try_join!(
+		get(provider_name, endpoint, "/foundation-models", &[("byOutputModality", "TEXT")]),
+		list_inference_profiles(provider_name, endpoint),
+	)?;
 	let summaries = foundation["modelSummaries"].as_array().map(Vec::as_slice).unwrap_or_default();
 	let by_id: HashMap<&str, &Value> = summaries.iter().filter_map(|summary| Some((summary["modelId"].as_str()?, summary))).collect();
 
@@ -77,13 +97,7 @@ pub(super) async fn discover(provider_name: &str, endpoint: &ProviderEndpoint) -
 		}
 	}
 
-	let mut token: Option<String> = None;
-	loop {
-		let mut query = vec![("maxResults", "1000")];
-		if let Some(token) = &token {
-			query.push(("nextToken", token));
-		}
-		let page = get(provider_name, endpoint, "/inference-profiles", &query).await?;
+	for page in &profile_pages {
 		for profile in page["inferenceProfileSummaries"].as_array().into_iter().flatten() {
 			let key = if profile["type"] == "APPLICATION" { "inferenceProfileArn" } else { "inferenceProfileId" };
 			let Some(id) = profile[key].as_str().filter(|_| profile["status"] == "ACTIVE") else {
@@ -100,9 +114,7 @@ pub(super) async fn discover(provider_name: &str, endpoint: &ProviderEndpoint) -
 			let name = profile["inferenceProfileName"].as_str().unwrap_or(id);
 			models.push(model(provider_name, id, name, source, Some(source_id)));
 		}
-		token = page["nextToken"].as_str().map(str::to_string);
-		if token.is_none() {
-			return Ok(models);
-		}
 	}
+
+	Ok(models)
 }

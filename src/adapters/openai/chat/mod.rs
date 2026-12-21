@@ -126,13 +126,18 @@ impl ChatAdapter for OpenAIAdapter {
 			let ir = ir;
 			let mut openai_request = self.build_openai_request(&ir)?;
 			dialect.patch_request(&mut openai_request, &ir)?;
-			let mut payload = crate::adapters::common::extra_body::merge_extra_body(&openai_request, &ir.extra_body)?;
-			if let Some(vendor) = &vendor {
-				vendor.rules_for(Protocol::Chat).apply(&mut payload, vendor.vendor_name())?;
-			}
 			let client = crate::adapters::common::http::shared_http_client().clone();
 			let url = ir.model.provider.endpoint.url(Protocol::Chat.path());
-			let mut request = client.post(&url).json(&payload);
+			let has_vendor_rules = vendor.as_deref().is_some_and(|v| !v.rules_for(Protocol::Chat).is_empty());
+			let mut request = if ir.extra_body.is_empty() && !has_vendor_rules {
+				client.post(&url).json(&openai_request)
+			} else {
+				let mut payload = crate::adapters::common::extra_body::merge_extra_body(&openai_request, &ir.extra_body)?;
+				if let Some(vendor) = &vendor {
+					vendor.rules_for(Protocol::Chat).apply(&mut payload, vendor.vendor_name())?;
+				}
+				client.post(&url).json(&payload)
+			};
 			if let Some(api_key) = &ir.model.provider.endpoint.api_key {
 				request = request.header("Authorization", format!("Bearer {}", api_key));
 			}
@@ -162,26 +167,58 @@ impl ChatAdapter for OpenAIAdapter {
 			}))))
 		} else {
 			let body = crate::adapters::common::http::read_body_limited(resp, crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES).await?;
-			let raw_response: serde_json::Value =
-				serde_json::from_slice(&body).map_err(|e| AdapterError::Http(format!("Failed to parse response: {}", e)))?;
-			let mut response: OpenAIChatResponse = match final_turn_as_message(&raw_response) {
-				Some(normalized) => serde_path_to_error::deserialize(normalized),
-				None => serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_slice(&body)),
-			}
-			.map_err(|error| AdapterError::Http(format!("Failed to parse response: {}", error)))?;
+			let mut raw_response: Option<serde_json::Value> = if preserve_openai_wire {
+				Some(serde_json::from_slice(&body).map_err(|e| AdapterError::Http(format!("Failed to parse response: {}", e)))?)
+			} else {
+				None
+			};
+
+			let mut response: OpenAIChatResponse = if let Some(raw) = raw_response.as_ref() {
+				match final_turn_as_message(raw) {
+					Some(normalized) => serde_path_to_error::deserialize(normalized),
+					None => parse_chat_response(&body),
+				}
+				.map_err(|error| AdapterError::Http(format!("Failed to parse response: {}", error)))?
+			} else {
+				match parse_chat_response(&body) {
+					Ok(parsed) if !parsed.choices.iter().any(|choice| choice.message.is_none()) => parsed,
+					direct => {
+						// Mistral `chat.multi_completion` puts turns under `choices[*].messages` instead of `message`.
+						let parsed_raw: Option<serde_json::Value> = serde_json::from_slice(&body).ok();
+						if let Some(normalized) = parsed_raw.as_ref().and_then(final_turn_as_message) {
+							raw_response = parsed_raw;
+							serde_path_to_error::deserialize(normalized)
+								.map_err(|error| AdapterError::Http(format!("Failed to parse response: {}", error)))?
+						} else {
+							raw_response = parsed_raw;
+							direct.map_err(|error| AdapterError::Http(format!("Failed to parse response: {}", error)))?
+						}
+					}
+				}
+			};
 			response.usage = response.usage.map(OpenAIUsage::with_derived_total);
-			let cost = header_cost
-				.or_else(|| reported_cost.as_ref().and_then(|config| config.read_body(&raw_response)))
-				.or_else(|| raw_response.get("usage").and_then(|usage| dialect.usage_cost(usage)));
+
+			let needs_raw_cost = header_cost.is_none()
+				&& (reported_cost.as_ref().is_some_and(crate::reported_cost::ReportedCost::reads_body)
+					|| (response.usage.is_some() && dialect.has_usage_cost()));
+			if needs_raw_cost && raw_response.is_none() {
+				raw_response = serde_json::from_slice(&body).ok();
+			}
+			let cost = header_cost.or_else(|| {
+				let raw = raw_response.as_ref()?;
+				reported_cost
+					.as_ref()
+					.and_then(|config| config.read_body(raw))
+					.or_else(|| raw.get("usage").and_then(|usage| dialect.usage_cost(usage)))
+			});
+			let wire_response = preserve_openai_wire.then(|| raw_response.expect("raw_response parsed when preserve_openai_wire is true"));
 
 			let s = async_stream::try_stream! {
 				if let Some(cost) = cost {
 					yield StreamEvent::Cost { cost };
 				}
-				if preserve_openai_wire {
-					yield redactor.redact_stream_event(StreamEvent::OpenAIChatCompletion {
-						response: raw_response,
-					});
+				if let Some(response) = wire_response {
+					yield redactor.redact_stream_event(StreamEvent::OpenAIChatCompletion { response });
 				}
 				if let Some(choice) = response.choices.first() {
 					if let Some(message) = &choice.message {
@@ -315,6 +352,16 @@ impl OpenAIAdapter {
 		(prompt_tokens_details, completion_tokens_details)
 	}
 
+}
+
+/// Parses one whole JSON document: like `serde_json::from_slice` it refuses anything after it, but errors name their path.
+fn parse_chat_response(json: &[u8]) -> Result<OpenAIChatResponse, serde_path_to_error::Error<serde_json::Error>> {
+	let mut deserializer = serde_json::Deserializer::from_slice(json);
+	let response = serde_path_to_error::deserialize(&mut deserializer)?;
+	match deserializer.end() {
+		Ok(()) => Ok(response),
+		Err(error) => Err(serde_path_to_error::Error::new(serde_path_to_error::Track::new().path(), error)),
+	}
 }
 
 /// Mistral's hosted tools (`chat.multi_completion`) put every turn of a choice in `messages`, server-side tool

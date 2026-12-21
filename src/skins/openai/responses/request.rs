@@ -197,12 +197,26 @@ impl Skin for OpenAIResponsesSkin {
 
 	fn external_to_ir(req: Self::Request, model: ModelRef) -> anyhow::Result<crate::ChatRequestIR> {
 		let original_request = serde_json::to_value(&req)?;
-		let adapter_kind = model.provider.endpoint.chat_adapter_kind();
-		let takes_raw = crate::skins::openai::responses::tools::takes_raw_responses(&model.provider.endpoint);
-		if !takes_raw && has_file_id_image(&original_request["input"]) {
-			anyhow::bail!("`input_image` without `image_url` is only supported on OpenAI and OpenRouter providers");
-		}
-		let mut messages: Vec<Message> = Vec::new();
+		external_to_ir_with_raw(req, model, original_request)
+	}
+
+	fn error_handler() -> &'static dyn SkinErrorHandler {
+		&OPENAI_ERROR_HANDLER
+	}
+
+	fn skin_id() -> &'static str {
+		"openai-responses"
+	}
+}
+
+/// [`Skin::external_to_ir`] with the client's own body, kept on the IR for providers that take it unchanged.
+pub(super) fn external_to_ir_with_raw(req: OpenAIResponsesRequestPayload, model: ModelRef, raw_request: serde_json::Value) -> anyhow::Result<crate::ChatRequestIR> {
+	let adapter_kind = model.provider.endpoint.chat_adapter_kind();
+	let takes_raw = crate::skins::openai::responses::tools::takes_raw_responses(&model.provider.endpoint);
+	if !takes_raw && has_file_id_image(&raw_request["input"]) {
+		anyhow::bail!("`input_image` without `image_url` is only supported on OpenAI and OpenRouter providers");
+	}
+	let mut messages: Vec<Message> = Vec::new();
 
 		if let Some(instructions) = &req.instructions {
 			messages.push(Message {
@@ -495,18 +509,9 @@ impl Skin for OpenAIResponsesSkin {
 			anthropic_cache,
 			safety_identifier: req.safety_identifier,
 			openai_chat_request: None,
-			openai_responses_request: Some(Box::new(original_request)),
+			openai_responses_request: Some(Box::new(raw_request)),
 			anthropic_messages_request: None,
 			provider_routing: None,
 			extra_body: serde_json::Map::new(),
 		})
-	}
-
-	fn error_handler() -> &'static dyn SkinErrorHandler {
-		&OPENAI_ERROR_HANDLER
-	}
-
-	fn skin_id() -> &'static str {
-		"openai-responses"
-	}
 }
