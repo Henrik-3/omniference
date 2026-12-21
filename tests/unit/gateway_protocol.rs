@@ -299,7 +299,7 @@ async fn streaming_adapters_redact_endpoint_secrets_in_stream_error_events() {
 	use crate::common::upstream::{FakeUpstream, Reply};
 	use axum::http::StatusCode;
 	use futures_util::StreamExt;
-	use omniference::adapter::ChatAdapter;
+	use omniference::adapters::ChatAdapter;
 	use omniference::adapters::{AnthropicAdapter, BedrockAdapter, GeminiAdapter, OpenAIAdapter};
 	use omniference::stream::StreamEvent;
 	use omniference::types::{

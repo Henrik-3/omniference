@@ -290,6 +290,7 @@ pub struct CatalogEntry {
 	pub limits: Limits,
 	pub input_modalities: Vec<Modality>,
 	pub output_modalities: Vec<Modality>,
+	#[serde(deserialize_with = "crate::types::known_capabilities")]
 	pub capabilities: Vec<ModelCapabilities>,
 	pub pricing: Option<ModelPricing>,
 	pub reasoning_budget: Option<ReasoningBudget>,

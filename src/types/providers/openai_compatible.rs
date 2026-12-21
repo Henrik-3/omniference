@@ -193,6 +193,9 @@ pub struct OpenAIModel {
 	/// lists, where some providers (Mistral) send an object here.
 	#[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
 	pub capabilities: Vec<String>,
+	/// Omniference extension: the model's reasoning token range. Never read from upstream lists.
+	#[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+	pub reasoning_budget: Option<crate::types::ReasoningBudget>,
 }
 
 /// Response from the models endpoint

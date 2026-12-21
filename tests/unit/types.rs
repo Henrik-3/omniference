@@ -157,6 +157,16 @@ fn from_code_parses_known_capabilities_and_modalities() {
 }
 
 #[test]
+fn saved_models_with_removed_capability_codes_still_load() {
+	use omniference::types::{DiscoveredModel, ModelCapabilities, ProviderKind};
+
+	let mut saved = serde_json::to_value(DiscoveredModel::text("up", ProviderKind::Anthropic, "claude", "Claude")).unwrap();
+	saved["capabilities"] = serde_json::json!(["REASONING", "REASONING_BUDGET_TOKENS_1024_64000", "TOOLS"]);
+	let model: DiscoveredModel = serde_json::from_value(saved).unwrap();
+	assert_eq!(model.capabilities, vec![ModelCapabilities::Reasoning, ModelCapabilities::Tools]);
+}
+
+#[test]
 fn discovered_model_text_sets_expected_defaults() {
 	use omniference::types::{DiscoveredModel, Modality, ProviderKind};
 

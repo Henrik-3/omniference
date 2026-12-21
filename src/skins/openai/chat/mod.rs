@@ -284,7 +284,7 @@ impl OpenAIChatSkin {
 		}
 	}
 
-	/// Lists models with their primary `type` and capability codes. `?type=` keeps only models of
+	/// Lists models with their primary `type`, capability codes and reasoning budget. `?type=` keeps only models of
 	/// that type (one of [`crate::types::MODEL_TYPES`]); an unknown value is a 400.
 	pub async fn handle_models(State(ctx): State<SkinContext>, axum::extract::Query(query): axum::extract::Query<ModelsQuery>) -> axum::response::Response {
 		if let Some(requested) = query.r#type.as_deref().filter(|requested| !crate::types::MODEL_TYPES.contains(requested)) {
@@ -307,6 +307,7 @@ impl OpenAIChatSkin {
 				created: Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()),
 				owned_by: Some(model.provider_name),
 				capabilities: model.capabilities.iter().map(|capability| capability.as_str().to_string()).collect(),
+				reasoning_budget: model.reasoning_budget,
 			})
 			.collect();
 

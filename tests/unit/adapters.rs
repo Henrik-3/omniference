@@ -3988,7 +3988,7 @@ mod decision_endpoints {
 mod security_hardening_adapters {
 	use crate::common::upstream::{FakeUpstream, Reply};
 	use axum::http::StatusCode;
-	use omniference::adapter::ChatAdapter;
+	use omniference::adapters::ChatAdapter;
 	use omniference::adapters::{AnthropicAdapter, BedrockAdapter, GeminiAdapter, OpenAIAdapter};
 	use omniference::types::*;
 	use serde_json::{Map, Value, json};
@@ -4302,7 +4302,7 @@ mod security_hardening_adapters {
 				.await
 				.err()
 				.expect("3xx should fail without following");
-			assert!(matches!(err, omniference::adapter::AdapterError::Provider { http_status: Some(code), .. } if code == status.as_u16()));
+			assert!(matches!(err, omniference::adapters::AdapterError::Provider { http_status: Some(code), .. } if code == status.as_u16()));
 
 			// Gemini (x-goog-api-key + extra_headers)
 			let err = GeminiAdapter
@@ -4310,7 +4310,7 @@ mod security_hardening_adapters {
 				.await
 				.err()
 				.expect("3xx should fail without following");
-			assert!(matches!(err, omniference::adapter::AdapterError::Provider { http_status: Some(code), .. } if code == status.as_u16()));
+			assert!(matches!(err, omniference::adapters::AdapterError::Provider { http_status: Some(code), .. } if code == status.as_u16()));
 
 			// Bedrock (x-amz-security-token + extra_headers)
 			let err = BedrockAdapter
@@ -4318,7 +4318,7 @@ mod security_hardening_adapters {
 				.await
 				.err()
 				.expect("3xx should fail without following");
-			assert!(matches!(err, omniference::adapter::AdapterError::Provider { http_status: Some(code), .. } if code == status.as_u16()));
+			assert!(matches!(err, omniference::adapters::AdapterError::Provider { http_status: Some(code), .. } if code == status.as_u16()));
 
 			// Redirect target must have received zero requests!
 			assert!(target.requests().is_empty(), "redirect target received requests on HTTP {status}");
@@ -4329,7 +4329,7 @@ mod security_hardening_adapters {
 mod perf_serialization_and_deserialization {
 	use crate::common::upstream::{FakeUpstream, Reply};
 	use futures_util::StreamExt;
-	use omniference::adapter::ChatAdapter;
+	use omniference::adapters::ChatAdapter;
 	use omniference::adapters::common::extra_body::{merge_extra_body, merge_extra_body_value};
 	use omniference::adapters::{AnthropicAdapter, OpenAIAdapter, OpenAIResponsesAdapter, OpenRouterAdapter};
 	use omniference::stream::StreamEvent;

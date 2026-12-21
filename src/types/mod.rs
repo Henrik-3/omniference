@@ -106,7 +106,7 @@ pub struct ConfiguredModel {
 	/// Client-facing name without the provider prefix. Defaults to the upstream ID.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub alias: Option<String>,
-	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	#[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "known_capabilities")]
 	pub capabilities: Vec<ModelCapabilities>,
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub input_modalities: Vec<Modality>,
@@ -312,6 +312,7 @@ pub struct DiscoveredModel {
 	pub output_modalities: Vec<Modality>,
 	pub context_length: Option<u32>,
 	pub max_tokens: Option<u32>,
+	#[serde(deserialize_with = "known_capabilities")]
 	pub capabilities: Vec<ModelCapabilities>,
 	#[serde(default)]
 	pub pricing: Option<crate::catalog::ModelPricing>,
@@ -479,6 +480,20 @@ pub enum ModelCapabilities {
 	Ocr,
 }
 
+/// Skips codes this version does not know, so models saved by another version still load.
+pub(crate) fn known_capabilities<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<ModelCapabilities>, D::Error> {
+	Ok(Vec::<String>::deserialize(deserializer)?
+		.into_iter()
+		.filter_map(|code| {
+			let capability = ModelCapabilities::from_code(&code);
+			if capability.is_none() {
+				tracing::warn!(%code, "ignoring an unknown model capability");
+			}
+			capability
+		})
+		.collect())
+}
+
 impl ModelCapabilities {
 	pub fn as_str(&self) -> &'static str {
 		match self {
@@ -598,6 +613,7 @@ pub struct ImageResponse {
 pub struct ModelCapabilitiesWithModalities {
 	pub context_length: Option<u32>,
 	pub max_tokens: Option<u32>,
+	#[serde(deserialize_with = "known_capabilities")]
 	pub capabilities: Vec<ModelCapabilities>,
 	pub input_modalities: Vec<Modality>,
 	pub output_modalities: Vec<Modality>,
