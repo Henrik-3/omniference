@@ -445,7 +445,7 @@ pub struct OpenAIResponseMessage {
 	pub content: Option<OpenAIResponseContent>,
 	pub tool_calls: Option<Vec<OpenAIToolCall>>,
 	pub refusal: Option<String>,
-	#[serde(default)]
+	#[serde(default, deserialize_with = "null_as_default")]
 	pub annotations: Vec<serde_json::Value>,
 	#[serde(default, deserialize_with = "string_or_text_blocks", skip_serializing_if = "Option::is_none")]
 	pub reasoning_content: Option<String>,
@@ -501,7 +501,7 @@ pub struct OpenAIDelta {
 	pub reasoning_content: Option<String>,
 	pub refusal: Option<String>,
 	pub tool_calls: Option<Vec<OpenAIToolCallDelta>>,
-	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	#[serde(default, deserialize_with = "null_as_default", skip_serializing_if = "Vec::is_empty")]
 	pub annotations: Vec<serde_json::Value>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub thinking_blocks: Option<Vec<serde_json::Value>>,

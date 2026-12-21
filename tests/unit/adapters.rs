@@ -4427,6 +4427,18 @@ mod perf_serialization_and_deserialization {
 	}
 
 	#[tokio::test]
+	async fn null_annotations_do_not_drop_the_text() {
+		let choice = |field: &str| json!({"choices": [{"index": 0, field: {"role": "assistant", "content": "hi", "annotations": null}, "finish_reason": "stop"}]});
+		let sse = Reply::sse(format!("data: {}\n\ndata: [DONE]\n\n", choice("delta")));
+		let upstream = FakeUpstream::sequence(vec![sse, Reply::json(choice("message"))]).await;
+		for stream in [true, false] {
+			let ir = ir_for(ProviderKind::OpenAICompat, upstream.base_url(), "m", stream);
+			let events: Vec<StreamEvent> = OpenAIAdapter.execute_chat(ir, CancellationToken::new()).await.unwrap().collect().await;
+			assert!(events.iter().any(|e| matches!(e, StreamEvent::TextDelta { content } if content == "hi")), "stream {stream}: {events:?}");
+		}
+	}
+
+	#[tokio::test]
 	async fn single_pass_responses_extracts_cache_write_tokens_and_service_tier() {
 		let reply = Reply::json(json!({
 			"id": "resp_1",

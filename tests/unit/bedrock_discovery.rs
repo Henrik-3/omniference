@@ -171,16 +171,18 @@ async fn signs_with_sigv4_instead_of_a_bearer() {
 
 #[tokio::test]
 async fn paths_override_and_upstream_errors_fail_discovery() {
-	let mut upstream = FakeUpstream::always(Reply::json(json!({"message": "denied"})).status(reqwest::StatusCode::FORBIDDEN)).await;
+	// Only the overridden path fails, so discovery cannot end before its request arrived.
+	let mut upstream = FakeUpstream::start(|request| match request.path.as_str() {
+		"/inference-profiles" => Reply::json(json!({"inferenceProfileSummaries": []})),
+		_ => Reply::json(json!({"message": "denied"})).status(reqwest::StatusCode::FORBIDDEN),
+	})
+	.await;
 	let mut provider = provider(upstream.base_url(), false);
 	provider.endpoint.paths.insert("/foundation-models".to_string(), "/custom/models".to_string());
 	assert!(BedrockAdapter.discover_models("Bedrock", &provider.endpoint).await.is_err());
 	let requests = upstream.requests();
-	assert!(
-		requests.iter().any(|request| request.path == "/custom/models") || requests.iter().any(|request| request.path == "/inference-profiles"),
-		"expected discovery request to hit overridden or profile path, got: {:?}",
-		requests.iter().map(|r| r.path.as_str()).collect::<Vec<_>>()
-	);
+	assert!(requests.iter().any(|request| request.path == "/custom/models"));
+	assert!(requests.iter().all(|request| request.path != "/foundation-models"));
 }
 
 #[tokio::test]

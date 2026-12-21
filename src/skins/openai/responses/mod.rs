@@ -135,18 +135,15 @@ impl OpenAIResponsesSkin {
 		let takes_raw = crate::skins::openai::responses::tools::takes_raw_responses(&model_ref.provider.endpoint);
 		let stream = raw_request.get("stream").and_then(serde_json::Value::as_bool).unwrap_or(false);
 		let max_output_tokens = raw_request.get("max_output_tokens").and_then(serde_json::Value::as_i64);
-		let (typed_request, parse_error, namespaced, raw_for_ir, has_file_id_img) = if takes_raw {
-			let typed = <OpenAIResponsesRequestPayload as serde::Deserialize>::deserialize(&raw_request);
-			let parse_error = typed.as_ref().err().map(ToString::to_string);
-			(typed.ok(), parse_error, Default::default(), Some(raw_request), false)
+		let (typed_request, namespaced) = if takes_raw {
+			(<OpenAIResponsesRequestPayload as serde::Deserialize>::deserialize(&raw_request), Default::default())
 		} else {
-			let mut raw_request = raw_request;
-			let has_file_id_img = request::has_file_id_image(&raw_request["input"]);
-			let namespaced = crate::skins::openai::responses::tools::flatten_namespaces(&mut raw_request);
-			let typed = serde_json::from_value::<OpenAIResponsesRequestPayload>(raw_request);
-			let parse_error = typed.as_ref().err().map(ToString::to_string);
-			(typed.ok(), parse_error, namespaced, None, has_file_id_img)
+			let mut chat_request = raw_request.clone();
+			let namespaced = crate::skins::openai::responses::tools::flatten_namespaces(&mut chat_request);
+			(serde_json::from_value::<OpenAIResponsesRequestPayload>(chat_request), namespaced)
 		};
+		let parse_error = typed_request.as_ref().err().map(ToString::to_string);
+		let typed_request = typed_request.ok();
 		let response_settings = (!stream).then(|| {
 			typed_request
 				.as_ref()
@@ -177,7 +174,7 @@ impl OpenAIResponsesSkin {
 
 		let model_alias = model_ref.alias.clone();
 		let mut ir = match typed_request {
-			Some(request) => match request::external_to_ir_with_raw(request, model_ref, raw_for_ir, has_file_id_img) {
+			Some(request) => match request::external_to_ir_with_raw(request, model_ref, raw_request) {
 				Ok(ir) => ir,
 				Err(error) => return ctx.handle_inference_error(&crate::adapters::InferenceError::InvalidRequest(error.to_string())),
 			},
@@ -193,7 +190,7 @@ impl OpenAIResponsesSkin {
 					..Default::default()
 				};
 				ir.metadata.insert("request_id".to_string(), Uuid::new_v4().to_string());
-				ir.openai_responses_request = raw_for_ir.map(Box::new);
+				ir.openai_responses_request = Some(Box::new(raw_request));
 				ir
 			}
 		};

@@ -933,14 +933,15 @@ mod anthropic_skin {
 mod json_offload_and_responses_skin {
 	use crate::common::upstream::{FakeUpstream, Reply};
 	use axum::body::Body;
+	use axum::extract::FromRequest;
 	use axum::http::{Request, StatusCode};
-	use omniference::server::{OmniferenceServer, OmniferenceServerBuilder, ServerSecurityConfig};
-	use omniference::types::{Protocol, ProviderConfig, ProviderEndpoint, ProviderKind};
+	use omniference::middleware::{ChatStream, Middleware, RequestHandler};
+	use omniference::server::{OmniferenceServer, OmniferenceServerBuilder, ServerSecurityConfig, SkinAwareJson};
+	use omniference::types::{ChatRequestIR, Protocol, ProviderConfig, ProviderEndpoint, ProviderKind};
 	use serde_json::{Value, json};
 	use std::collections::BTreeMap;
 	use std::sync::Arc;
-	use std::sync::atomic::{AtomicUsize, Ordering};
-	use std::time::Duration;
+	use tokio_util::sync::CancellationToken;
 	use tower::ServiceExt;
 
 	async fn responses_server(reply: impl Fn() -> Reply + Send + Sync + 'static) -> (OmniferenceServer, FakeUpstream) {
@@ -1064,7 +1065,37 @@ mod json_offload_and_responses_skin {
 		assert_eq!(body["output"][0]["content"][0]["text"], "hello");
 	}
 
-	#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+	struct Reroute(ProviderConfig);
+
+	#[async_trait::async_trait]
+	impl Middleware for Reroute {
+		async fn handle(&self, mut request: ChatRequestIR, cancel: CancellationToken, next: &dyn RequestHandler) -> anyhow::Result<ChatStream> {
+			request.model.provider = self.0.clone();
+			next.handle(request, cancel).await
+		}
+	}
+
+	#[tokio::test]
+	async fn a_request_rerouted_to_a_responses_provider_keeps_the_client_body() {
+		let (server, mut upstream) = responses_server(|| Reply::json(json!({"id": "resp_1", "status": "completed", "output": []}))).await;
+		let service = server.service();
+		let openai = service.get_provider("openai").await.unwrap();
+		let mut chat_only: ProviderConfig = openai.clone();
+		chat_only.name = "chatonly".to_string();
+		chat_only.endpoint.kind = ProviderKind::OpenAICompat;
+		chat_only.endpoint.chat_protocol = None;
+		service.register_provider(chat_only).await.unwrap();
+		service.add_middleware(Arc::new(Reroute(openai)));
+
+		let body = json!({"model": "chatonly/gpt-5", "input": "hi", "tools": [{"type": "web_search"}]});
+		let request = Request::post("/api/openai/v1/responses").header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
+		let mut server = server;
+		let (status, reply) = send(&mut server, request).await;
+		assert_eq!(status, StatusCode::OK, "{reply}");
+		assert_eq!(upstream.requests_to("/v1/responses")[0].json["tools"], body["tools"]);
+	}
+
+	#[tokio::test]
 	async fn large_json_bodies_parse_off_thread_and_preserve_error_formatting() {
 		let (mut server, _upstream) = responses_server(|| {
 			Reply::json(json!({
@@ -1103,20 +1134,18 @@ mod json_offload_and_responses_skin {
 		assert_eq!(err["type"], "error");
 		assert_eq!(err["error"]["type"], "invalid_request_error");
 
-		// Valid multi-megabyte JSON payload (> 64 KiB) parses off-thread without starving a concurrent task.
-		let large_input = "a".repeat(2 * 1024 * 1024);
-		let large_body = json!({"model": "openai/gpt-5", "input": large_input}).to_string();
-		let ticks = Arc::new(AtomicUsize::new(0));
-		let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-		let tick_counter = Arc::clone(&ticks);
-		let stop_flag = Arc::clone(&stop);
-		let ticker = tokio::spawn(async move {
-			while !stop_flag.load(Ordering::Relaxed) {
-				tick_counter.fetch_add(1, Ordering::Relaxed);
-				tokio::time::sleep(Duration::from_millis(1)).await;
-			}
-		});
+		// Only a body over the threshold leaves the async thread: its first poll cannot be ready.
+		let extract = |size: usize| {
+			let body = json!({"input": "a".repeat(size)}).to_string();
+			SkinAwareJson::<Value>::from_request(Request::post("/api/openai/v1/responses").body(Body::from(body)).unwrap(), &())
+		};
+		let mut small = std::pin::pin!(extract(1024));
+		assert!(futures_util::poll!(small.as_mut()).is_ready());
+		let mut large = std::pin::pin!(extract(1024 * 1024));
+		assert!(futures_util::poll!(large.as_mut()).is_pending());
+		assert!(large.await.is_ok());
 
+		let large_body = json!({"model": "openai/gpt-5", "input": "a".repeat(2 * 1024 * 1024)}).to_string();
 		let ok_large = Request::builder()
 			.method("POST")
 			.uri("/api/openai/v1/responses")
@@ -1124,11 +1153,8 @@ mod json_offload_and_responses_skin {
 			.body(Body::from(large_body))
 			.unwrap();
 		let (status, body) = send(&mut server, ok_large).await;
-		stop.store(true, Ordering::Relaxed);
-		ticker.await.unwrap();
 
 		assert_eq!(status, StatusCode::OK, "{body}");
 		assert_eq!(body["output"][0]["content"][0]["text"], "big ok");
-		assert!(ticks.load(Ordering::Relaxed) > 0, "concurrent task should run while large JSON parses off-thread");
 	}
 }

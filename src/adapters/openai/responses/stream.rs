@@ -17,14 +17,6 @@ fn is_response_completed_json(json_str: &str) -> bool {
 			== Some("response.completed")
 }
 
-fn chunk_may_have_reported_cost(json_str: &str, reported_cost: &crate::reported_cost::ReportedCost) -> bool {
-	match &reported_cost.source {
-		Some(crate::reported_cost::CostSource::Header { .. }) => false,
-		Some(crate::reported_cost::CostSource::Body { path }) => path.split('.').next().is_some_and(|root| json_str.contains(root)),
-		None => json_str.contains("\"usage\"") || json_str.contains("\"x_nanogpt_pricing\""),
-	}
-}
-
 /// Reads a Responses SSE stream into IR events; with `preserve_openai_wire` the raw events are relayed too.
 pub(super) fn events(
 	mut resp: reqwest::Response,
@@ -113,7 +105,7 @@ pub(super) fn events(
 					let maybe_reported_cost = !cost_seen
 						&& reported_cost
 							.as_ref()
-							.is_some_and(|config| chunk_may_have_reported_cost(json_str, config));
+							.is_some_and(|config| config.may_read_from(json_str));
 					let maybe_dialect_cost = !cost_seen && dialect.has_usage_cost() && json_str.contains("\"usage\"");
 					if maybe_reported_cost || maybe_dialect_cost {
 						let raw_event = match serde_json::from_str::<serde_json::Value>(json_str) {

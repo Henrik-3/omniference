@@ -117,23 +117,8 @@ impl Catalog {
 		let (new_v2, new_aliases) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
 			let entries = modelsdev::parse_v2_json(&json)?;
 			let mut modelsdev_v2 = HashMap::with_capacity(entries.len());
-			let mut aliases = Vec::new();
-			for (provider_slug, model_id, entry) in entries {
-				let key = CatalogKey {
-					provider_slug: Some(provider_slug),
-					model_id: normalize_model_id(&model_id),
-				};
-				for alias in &entry.aliases {
-					aliases.push((
-						CatalogKey {
-							provider_slug: key.provider_slug.clone(),
-							model_id: normalize_model_id(alias),
-						},
-						key.clone(),
-					));
-				}
-				modelsdev_v2.insert(key, entry);
-			}
+			let mut aliases = HashMap::new();
+			insert_modelsdev_into(&mut modelsdev_v2, &mut aliases, entries);
 			Ok((modelsdev_v2, aliases))
 		})
 		.await
@@ -141,9 +126,7 @@ impl Catalog {
 
 		let old_v2 = {
 			let mut data = self.data.write().await;
-			for (alias_key, target_key) in new_aliases {
-				data.aliases.insert(alias_key, target_key);
-			}
+			data.aliases.extend(new_aliases);
 			std::mem::replace(&mut data.modelsdev_v2, new_v2)
 		};
 		if !old_v2.is_empty() {
