@@ -5,7 +5,7 @@
 //! audio, vision, reasoning, and advanced parameters.
 
 use super::openai_compatible::{CompletionTokensDetails, PromptTokensDetails};
-use super::tolerant::{assistant_role, known_items, lenient_count, null_as_assistant_role, null_as_default, null_or_float_as_u64, string_or_text_blocks};
+use super::tolerant::{assistant_role, known_items, lenient_count, mistyped_as_default, null_as_assistant_role, null_as_default, null_or_float_as_u64, string_or_text_blocks};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
@@ -445,7 +445,7 @@ pub struct OpenAIResponseMessage {
 	pub content: Option<OpenAIResponseContent>,
 	pub tool_calls: Option<Vec<OpenAIToolCall>>,
 	pub refusal: Option<String>,
-	#[serde(default, deserialize_with = "null_as_default")]
+	#[serde(default, deserialize_with = "mistyped_as_default")]
 	pub annotations: Vec<serde_json::Value>,
 	#[serde(default, deserialize_with = "string_or_text_blocks", skip_serializing_if = "Option::is_none")]
 	pub reasoning_content: Option<String>,
@@ -501,7 +501,7 @@ pub struct OpenAIDelta {
 	pub reasoning_content: Option<String>,
 	pub refusal: Option<String>,
 	pub tool_calls: Option<Vec<OpenAIToolCallDelta>>,
-	#[serde(default, deserialize_with = "null_as_default", skip_serializing_if = "Vec::is_empty")]
+	#[serde(default, deserialize_with = "mistyped_as_default", skip_serializing_if = "Vec::is_empty")]
 	pub annotations: Vec<serde_json::Value>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub thinking_blocks: Option<Vec<serde_json::Value>>,
@@ -1354,7 +1354,7 @@ pub mod response_usage {
 	#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 	pub struct InputTokensDetails {
 		pub cached_tokens: i64,
-		#[serde(default, skip_serializing_if = "Option::is_none")]
+		#[serde(default, deserialize_with = "crate::types::providers::tolerant::mistyped_as_default", skip_serializing_if = "Option::is_none")]
 		pub cache_write_tokens: Option<u32>,
 	}
 	#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -2590,7 +2590,7 @@ pub struct ResponsesStreamCompletedResponse {
 	pub id: String,
 	#[serde(default)]
 	pub status: Option<String>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[serde(default, deserialize_with = "mistyped_as_default", skip_serializing_if = "Option::is_none")]
 	pub service_tier: Option<String>,
 	#[serde(default)]
 	pub usage: Option<ResponsesStreamUsage>,
@@ -2619,7 +2619,7 @@ pub struct ResponsesStreamUsage {
 pub struct ResponsesStreamInputTokensDetails {
 	#[serde(default, deserialize_with = "null_as_default")]
 	pub cached_tokens: i64,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[serde(default, deserialize_with = "mistyped_as_default", skip_serializing_if = "Option::is_none")]
 	pub cache_write_tokens: Option<u32>,
 }
 

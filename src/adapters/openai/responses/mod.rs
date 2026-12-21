@@ -218,45 +218,22 @@ impl OpenAIResponsesAdapter {
 			}))))
 		} else {
 			let body = crate::adapters::common::http::read_body_limited(resp, crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES).await?;
-			let (wire_response, response, cache_write_tokens, service_tier, cost) = if preserve_openai_wire {
-				let raw_response: serde_json::Value =
-					serde_json::from_slice(&body).map_err(|e| AdapterError::Http(format!("Failed to parse response: {}", e)))?;
-				let response = serde_json::from_slice::<OpenAIResponsesResponse>(&body);
-				let cache_write_tokens = usage_cache_write_tokens(&raw_response);
-				let service_tier = raw_response.get("service_tier").and_then(serde_json::Value::as_str).map(str::to_string);
-				let cost = header_cost
-					.or_else(|| reported_cost.as_ref().and_then(|config| config.read_body(&raw_response)))
-					.or_else(|| raw_response.get("usage").and_then(|usage| dialect.usage_cost(usage)));
-				(Some(raw_response), response, cache_write_tokens, service_tier, cost)
-			} else {
-				let response = serde_json::from_slice::<OpenAIResponsesResponse>(&body);
-				let (cache_write_tokens, service_tier, has_usage) = match &response {
-					Ok(parsed) => (
-						parsed
-							.usage
-							.as_ref()
-							.and_then(|usage| usage.input_tokens_details.cache_write_tokens)
-							.unwrap_or(0),
-						parsed.service_tier.as_ref().map(|tier| tier.as_str().to_string()),
-						parsed.usage.is_some(),
-					),
-					Err(_) => (0, None, false),
-				};
-				let needs_raw_cost = header_cost.is_none()
-					&& (reported_cost.as_ref().is_some_and(crate::reported_cost::ReportedCost::reads_body)
-						|| (has_usage && dialect.has_usage_cost()));
-				let cost = header_cost.or_else(|| {
-					if !needs_raw_cost {
-						return None;
-					}
-					let raw: serde_json::Value = serde_json::from_slice(&body).ok()?;
-					reported_cost
-						.as_ref()
-						.and_then(|config| config.read_body(&raw))
-						.or_else(|| raw.get("usage").and_then(|usage| dialect.usage_cost(usage)))
-				});
-				(None, response, cache_write_tokens, service_tier, cost)
-			};
+			let parse_error = |error: serde_json::Error| AdapterError::Http(format!("Failed to parse response: {}", error));
+			let reads_cost = header_cost.is_none() && (reported_cost.as_ref().is_some_and(crate::reported_cost::ReportedCost::reads_body) || dialect.has_usage_cost());
+			let raw_response: Option<serde_json::Value> = (preserve_openai_wire || reads_cost).then(|| serde_json::from_slice(&body)).transpose().map_err(parse_error)?;
+			let response = serde_json::from_slice::<OpenAIResponsesResponse>(&body);
+			if raw_response.is_none() && response.is_err() {
+				// A body that is not JSON fails the call; JSON of another shape is an error in the stream.
+				serde_json::from_slice::<serde::de::IgnoredAny>(&body).map_err(parse_error)?;
+			}
+			let cost = header_cost.or_else(|| {
+				let raw = raw_response.as_ref()?;
+				reported_cost
+					.as_ref()
+					.and_then(|config| config.read_body(raw))
+					.or_else(|| raw.get("usage").and_then(|usage| dialect.usage_cost(usage)))
+			});
+			let wire_response = raw_response.filter(|_| preserve_openai_wire);
 
 			let s = async_stream::try_stream! {
 				if let Some(cost) = cost {
@@ -368,6 +345,8 @@ impl OpenAIResponsesAdapter {
 				if let Some(usage) = response.usage {
 					let reasoning_tokens = usage.output_tokens_details.reasoning_tokens as u32;
 					let cached_tokens = usage.input_tokens_details.cached_tokens as u32;
+					let cache_write_tokens = usage.input_tokens_details.cache_write_tokens.unwrap_or(0);
+					let service_tier = response.service_tier.as_ref().map(|tier| tier.as_str().to_string());
 
 					yield StreamEvent::Tokens {
 						input: usage.input_tokens,
@@ -377,7 +356,7 @@ impl OpenAIResponsesAdapter {
 					if reasoning_tokens > 0 || cached_tokens > 0 || cache_write_tokens > 0 || service_tier.is_some() {
 						yield StreamEvent::OpenAIMetadata {
 							system_fingerprint: None,
-							service_tier: service_tier.clone(),
+							service_tier,
 							prompt_tokens_details: (cached_tokens > 0 || cache_write_tokens > 0).then_some(crate::types::PromptTokensDetails {
 								cached_tokens,
 								audio_tokens: 0,

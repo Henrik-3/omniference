@@ -454,20 +454,21 @@ impl OmniferenceService {
 		let models = if let Some(entries) = configured {
 			entries.iter().map(|entry| configured_model(provider, entry)).collect()
 		} else {
-			let cortecs_future = async {
-				if provider.vendor_slug() == Some("cortecs") {
-					let endpoint = &provider.endpoint;
-					Some(crate::catalog::fetch_cortecs_models(&endpoint.base_url, endpoint.api_key.as_deref(), &endpoint.extra_headers, endpoint.timeout).await)
-				} else {
-					None
-				}
-			};
-			let (primary_result, image_result, cortecs_result) = tokio::join!(
+			// Only the primary list can fail discovery, and it does so without waiting for the other two.
+			let (mut models, image_result, cortecs_result) = tokio::try_join!(
 				adapter.discover_models(&provider.name, &provider.endpoint),
-				adapter.discover_image_models(&provider.name, &provider.endpoint),
-				cortecs_future,
-			);
-			let mut models = primary_result.map_err(|error| DiscoveryFailure {
+				async { Ok(adapter.discover_image_models(&provider.name, &provider.endpoint).await) },
+				async {
+					if provider.vendor_slug() != Some("cortecs") {
+						return Ok(None);
+					}
+					let endpoint = &provider.endpoint;
+					Ok(Some(
+						crate::catalog::fetch_cortecs_models(&endpoint.base_url, endpoint.api_key.as_deref(), &endpoint.extra_headers, endpoint.timeout).await,
+					))
+				},
+			)
+			.map_err(|error| DiscoveryFailure {
 				provider_name: provider.name.clone(),
 				message: error.to_string(),
 			})?;

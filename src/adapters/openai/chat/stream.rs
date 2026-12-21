@@ -2,12 +2,6 @@
 
 use super::*;
 
-#[derive(serde::Deserialize)]
-struct StreamErrorProbe {
-	#[serde(default)]
-	error: Option<serde_json::Value>,
-}
-
 /// Reads a Chat Completions SSE stream into IR events; with `preserve_openai_wire` the raw chunks are relayed too.
 pub(super) fn events(
 	mut resp: reqwest::Response,
@@ -76,13 +70,17 @@ pub(super) fn events(
 					return;
 				}
 
-				let parsed = if preserve_openai_wire {
+				let may_carry_cost = !cost_seen
+					&& (reported_cost.as_ref().is_some_and(|config| config.may_read_from(json_str)) || (dialect.has_usage_cost() && json_str.contains("\"usage\"")));
+				let parsed = if preserve_openai_wire || may_carry_cost || json_str.contains("\"error\"") {
 					let Ok(raw_chunk) = serde_json::from_str::<serde_json::Value>(json_str) else {
 						continue;
 					};
-					yield StreamEvent::OpenAIChatCompletionChunk {
-						chunk: raw_chunk.clone(),
-					};
+					if preserve_openai_wire {
+						yield StreamEvent::OpenAIChatCompletionChunk {
+							chunk: raw_chunk.clone(),
+						};
+					}
 					if let Some(error) = raw_chunk.get("error").filter(|error| crate::adapters::common::upstream::is_error_value(error)) {
 						let message = error.get("message").and_then(serde_json::Value::as_str).unwrap_or("upstream stream error").to_string();
 						let code = error.get("code").and_then(crate::types::providers::openai::error_code_text).unwrap_or_else(|| "upstream_error".to_string());
@@ -101,37 +99,7 @@ pub(super) fn events(
 					}
 					serde_path_to_error::deserialize::<_, OpenAIChatResponse>(raw_chunk)
 				} else {
-					if json_str.contains("\"error\"") {
-						if let Ok(probe) = serde_json::from_str::<StreamErrorProbe>(json_str) {
-							if let Some(error) = probe.error.filter(crate::adapters::common::upstream::is_error_value) {
-								let message = error.get("message").and_then(serde_json::Value::as_str).unwrap_or("upstream stream error").to_string();
-								let code = error.get("code").and_then(crate::types::providers::openai::error_code_text).unwrap_or_else(|| "upstream_error".to_string());
-								yield StreamEvent::Error { code, message };
-								return;
-							}
-						}
-					}
-					let maybe_reported_cost = !cost_seen
-						&& reported_cost
-							.as_ref()
-							.is_some_and(|config| config.may_read_from(json_str));
-					let maybe_dialect_cost = !cost_seen && dialect.has_usage_cost() && json_str.contains("\"usage\"");
-					if maybe_reported_cost || maybe_dialect_cost {
-						let Ok(raw_chunk) = serde_json::from_str::<serde_json::Value>(json_str) else {
-							continue;
-						};
-						let cost = reported_cost
-							.as_ref()
-							.and_then(|config| config.read_body(&raw_chunk))
-							.or_else(|| raw_chunk.get("usage").and_then(|usage| dialect.usage_cost(usage)));
-						if let Some(cost) = cost {
-							cost_seen = true;
-							yield StreamEvent::Cost { cost };
-						}
-						serde_path_to_error::deserialize::<_, OpenAIChatResponse>(raw_chunk)
-					} else {
-						serde_path_to_error::deserialize::<_, OpenAIChatResponse>(&mut serde_json::Deserializer::from_str(json_str))
-					}
+					serde_path_to_error::deserialize::<_, OpenAIChatResponse>(&mut serde_json::Deserializer::from_str(json_str))
 				};
 
 				match parsed {

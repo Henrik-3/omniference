@@ -4332,7 +4332,7 @@ mod perf_serialization_and_deserialization {
 	use futures_util::StreamExt;
 	use omniference::adapter::ChatAdapter;
 	use omniference::adapters::common::extra_body::{merge_extra_body, merge_extra_body_value};
-	use omniference::adapters::{AnthropicAdapter, OpenAIAdapter, OpenAIResponsesAdapter};
+	use omniference::adapters::{AnthropicAdapter, OpenAIAdapter, OpenAIResponsesAdapter, OpenRouterAdapter};
 	use omniference::stream::StreamEvent;
 	use omniference::types::{ChatRequestIR, ContentPart, Message, ModelRef, ProviderConfig, ProviderEndpoint, ProviderKind, Role};
 	use serde::Serialize;
@@ -4489,5 +4489,55 @@ mod perf_serialization_and_deserialization {
 		let stream = AnthropicAdapter.execute_chat(ir, CancellationToken::new()).await.unwrap();
 		let events: Vec<StreamEvent> = stream.collect().await;
 		assert!(events.iter().any(|e| matches!(e, StreamEvent::WebSearches { count: 3 })));
+	}
+
+	#[tokio::test]
+	async fn mistyped_side_fields_do_not_cost_the_reply() {
+		for annotations in [json!({}), json!("x")] {
+			let choice = |field: &str| json!({"choices": [{"index": 0, field: {"role": "assistant", "content": "hi", "annotations": annotations}, "finish_reason": "stop"}]});
+			let sse = Reply::sse(format!("data: {}\n\ndata: [DONE]\n\n", choice("delta")));
+			let upstream = FakeUpstream::sequence(vec![sse, Reply::json(choice("message"))]).await;
+			for stream in [true, false] {
+				let ir = ir_for(ProviderKind::OpenAICompat, upstream.base_url(), "m", stream);
+				let events: Vec<StreamEvent> = OpenAIAdapter.execute_chat(ir, CancellationToken::new()).await.unwrap().collect().await;
+				assert!(events.iter().any(|e| matches!(e, StreamEvent::TextDelta { content } if content == "hi")), "stream {stream}: {events:?}");
+			}
+		}
+
+		let upstream = FakeUpstream::sequence(vec![Reply::json(json!({
+			"id": "msg_1", "type": "message", "role": "assistant", "model": "m",
+			"content": [{"type": "text", "text": "hi"}],
+			"stop_reason": "end_turn",
+			"usage": {"input_tokens": 1, "output_tokens": 1, "server_tool_use": {"web_search_requests": 2.0}}
+		}))])
+		.await;
+		let ir = ir_for(ProviderKind::Anthropic, upstream.base_url(), "m", false);
+		let events: Vec<StreamEvent> = AnthropicAdapter.execute_chat(ir, CancellationToken::new()).await.unwrap().collect().await;
+		assert!(events.iter().any(|e| matches!(e, StreamEvent::TextDelta { content } if content == "hi")), "{events:?}");
+	}
+
+	#[tokio::test]
+	async fn a_broken_responses_completed_event_is_not_a_finished_reply() {
+		let sse = concat!(
+			"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"x\",\"output_index\":0,\"content_index\":0,\"delta\":\"par\"}\n\n",
+			"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\n\n",
+		);
+		let upstream = FakeUpstream::sequence(vec![Reply::sse(sse)]).await;
+		let ir = ir_for(ProviderKind::OpenAI, upstream.base_url(), "m", true);
+		let events: Vec<StreamEvent> = OpenAIResponsesAdapter.execute_chat(ir, CancellationToken::new()).await.unwrap().collect().await;
+		assert!(matches!(events.last(), Some(StreamEvent::Error { code, .. }) if code == "stream_error"), "{events:?}");
+	}
+
+	#[tokio::test]
+	async fn unreadable_responses_replies_fail_the_call_or_keep_their_cost() {
+		let mistyped = json!({"id": "r", "output": "not a list", "usage": {"input_tokens": 5, "output_tokens": 2, "cost": 0.25}});
+		let upstream = FakeUpstream::sequence(vec![Reply::sse("<html>oops</html>"), Reply::json(mistyped)]).await;
+
+		let ir = ir_for(ProviderKind::OpenAI, upstream.base_url(), "m", false);
+		assert!(OpenAIResponsesAdapter.execute_chat(ir, CancellationToken::new()).await.is_err());
+
+		let ir = ir_for(ProviderKind::OpenRouter, upstream.base_url(), "m", false);
+		let events: Vec<StreamEvent> = OpenRouterAdapter.execute_chat(ir, CancellationToken::new()).await.unwrap().collect().await;
+		assert!(matches!(&events[..], [StreamEvent::Cost { cost }, StreamEvent::Error { .. }] if cost.total == 0.25), "{events:?}");
 	}
 }

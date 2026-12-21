@@ -74,7 +74,9 @@ pub(super) fn events(
 					return;
 				}
 
-				let (parsed, completed, wire_cache_write_tokens, wire_service_tier) = if preserve_openai_wire {
+				let may_carry_cost = !cost_seen
+					&& (reported_cost.as_ref().is_some_and(|config| config.may_read_from(json_str)) || (dialect.has_usage_cost() && json_str.contains("\"usage\"")));
+				let (parsed, completed) = if preserve_openai_wire || may_carry_cost {
 					let raw_event = match serde_json::from_str::<serde_json::Value>(json_str) {
 						Ok(raw_event) => raw_event,
 						Err(error) => {
@@ -82,10 +84,12 @@ pub(super) fn events(
 							continue;
 						}
 					};
-					yield StreamEvent::OpenAIResponsesEvent {
-						event: sse_event.event_type.clone(),
-						data: raw_event.clone(),
-					};
+					if preserve_openai_wire {
+						yield StreamEvent::OpenAIResponsesEvent {
+							event: sse_event.event_type.clone(),
+							data: raw_event.clone(),
+						};
+					}
 					if !cost_seen {
 						let body = raw_event.get("response").unwrap_or(&raw_event);
 						let cost = reported_cost
@@ -97,43 +101,12 @@ pub(super) fn events(
 							yield StreamEvent::Cost { cost };
 						}
 					}
-					let cache_write_tokens = usage_cache_write_tokens(raw_event.get("response").unwrap_or(&raw_event));
-					let service_tier = raw_event.pointer("/response/service_tier").and_then(serde_json::Value::as_str).map(str::to_string);
 					let completed = raw_event.get("type").and_then(serde_json::Value::as_str) == Some("response.completed");
-					(serde_json::from_value::<ResponsesStreamEvent>(raw_event), completed, Some(cache_write_tokens), service_tier)
+					(serde_json::from_value::<ResponsesStreamEvent>(raw_event), completed)
 				} else {
-					let maybe_reported_cost = !cost_seen
-						&& reported_cost
-							.as_ref()
-							.is_some_and(|config| config.may_read_from(json_str));
-					let maybe_dialect_cost = !cost_seen && dialect.has_usage_cost() && json_str.contains("\"usage\"");
-					if maybe_reported_cost || maybe_dialect_cost {
-						let raw_event = match serde_json::from_str::<serde_json::Value>(json_str) {
-							Ok(raw_event) => raw_event,
-							Err(error) => {
-								tracing::warn!(%error, "failed to parse OpenAI Responses stream event");
-								continue;
-							}
-						};
-						let body = raw_event.get("response").unwrap_or(&raw_event);
-						let cost = reported_cost
-							.as_ref()
-							.and_then(|config| config.read_body(body))
-							.or_else(|| body.get("usage").and_then(|usage| dialect.usage_cost(usage)));
-						if let Some(cost) = cost {
-							cost_seen = true;
-							yield StreamEvent::Cost { cost };
-						}
-						let cache_write_tokens = usage_cache_write_tokens(body);
-						let service_tier = raw_event.pointer("/response/service_tier").and_then(serde_json::Value::as_str).map(str::to_string);
-						let completed = raw_event.get("type").and_then(serde_json::Value::as_str) == Some("response.completed");
-						(serde_json::from_value::<ResponsesStreamEvent>(raw_event), completed, Some(cache_write_tokens), service_tier)
-					} else {
-						let parsed = serde_json::from_str::<ResponsesStreamEvent>(json_str);
-						let completed = parsed.is_err()
-							&& (sse_event.event_type.as_deref() == Some("response.completed") || is_response_completed_json(json_str));
-						(parsed, completed, None, None)
-					}
+					let parsed = serde_json::from_str::<ResponsesStreamEvent>(json_str);
+					let completed = parsed.is_err() && is_response_completed_json(json_str);
+					(parsed, completed)
 				};
 				match parsed {
 					Ok(event) => {
@@ -262,14 +235,8 @@ pub(super) fn events(
 										.map(|details| details.cached_tokens as u32)
 										.unwrap_or(0);
 
-									let cache_write_tokens = wire_cache_write_tokens.unwrap_or_else(|| {
-										usage
-											.input_tokens_details
-											.as_ref()
-											.and_then(|details| details.cache_write_tokens)
-											.unwrap_or(0)
-									});
-									let service_tier = wire_service_tier.clone().or_else(|| response.service_tier.clone());
+									let cache_write_tokens = usage.input_tokens_details.as_ref().and_then(|details| details.cache_write_tokens).unwrap_or(0);
+									let service_tier = response.service_tier.clone();
 
 									yield StreamEvent::Tokens {
 										input: usage.input_tokens,
@@ -332,10 +299,8 @@ pub(super) fn events(
 								return;
 							}
 							ResponsesStreamEvent::ResponseIncomplete { response, .. } => {
-								let cache_write_tokens = wire_cache_write_tokens.unwrap_or_else(|| usage_cache_write_tokens(&response));
-								let service_tier = wire_service_tier
-									.clone()
-									.or_else(|| response.get("service_tier").and_then(serde_json::Value::as_str).map(str::to_string));
+								let cache_write_tokens = usage_cache_write_tokens(&response);
+								let service_tier = response.get("service_tier").and_then(serde_json::Value::as_str).map(str::to_string);
 								if let Some(usage) = response.get("usage").and_then(|usage| serde_json::from_value::<crate::types::ResponsesStreamUsage>(usage.clone()).ok()) {
 									let cached_tokens = usage.input_tokens_details.as_ref().map(|details| details.cached_tokens as u32).unwrap_or(0);
 									let reasoning_tokens = usage.output_tokens_details.as_ref().map(|details| details.reasoning_tokens as u32).unwrap_or(0);

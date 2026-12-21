@@ -110,7 +110,6 @@ pub(super) fn events(
 						},
 					};
 					let event_type = event_type.or_else(|| raw_event.get("type").and_then(serde_json::Value::as_str).map(str::to_string));
-					web_searches = web_search_requests(&raw_event).unwrap_or(web_searches);
 					let parsed = AnthropicStreamEvent::deserialize(&raw_event);
 					yield StreamEvent::AnthropicEvent {
 						event: event_type,

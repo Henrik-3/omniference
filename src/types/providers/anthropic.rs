@@ -275,7 +275,7 @@ pub struct AnthropicUsage {
 	pub cache_creation: Option<AnthropicCacheCreation>,
 	#[serde(default)]
 	pub output_tokens_details: Option<AnthropicOutputTokensDetails>,
-	#[serde(default)]
+	#[serde(default, deserialize_with = "super::tolerant::mistyped_as_default")]
 	pub server_tool_use: Option<AnthropicServerToolUse>,
 }
 
@@ -399,7 +399,7 @@ pub struct AnthropicDeltaUsage {
 	pub cache_creation: Option<AnthropicCacheCreation>,
 	#[serde(default)]
 	pub output_tokens_details: Option<AnthropicOutputTokensDetails>,
-	#[serde(default)]
+	#[serde(default, deserialize_with = "super::tolerant::mistyped_as_default")]
 	pub server_tool_use: Option<AnthropicServerToolUse>,
 }
 

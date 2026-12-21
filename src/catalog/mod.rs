@@ -171,10 +171,9 @@ impl Catalog {
 		let Some(source) = source_model else {
 			return own;
 		};
-		match (own, data.catalog_pricing_lookup(provider, source)) {
-			(PricingLookup::Found(pricing), _) | (_, PricingLookup::Found(pricing)) => PricingLookup::Found(pricing),
-			(PricingLookup::NoPricing, _) | (_, PricingLookup::NoPricing) => PricingLookup::NoPricing,
-			(PricingLookup::UnknownModel, PricingLookup::UnknownModel) => PricingLookup::UnknownModel,
+		match data.catalog_pricing_lookup(provider, source) {
+			PricingLookup::UnknownModel => own,
+			priced => priced,
 		}
 	}
 
@@ -365,41 +364,32 @@ impl CatalogData {
 		(!entry.is_empty()).then_some(entry)
 	}
 
-	fn catalog_entry(&self, provider: &ProviderConfig, model_id: &str, live_facts: Option<CatalogEntry>) -> Option<CatalogEntry> {
-		let provider_slug = modelsdev::provider_slug(&provider.endpoint.kind, provider.vendor_slug());
-		let normalized_model_id = normalize_model_id(model_id);
+	/// Every entry known for a model, highest priority first.
+	fn layers(&self, provider: &ProviderConfig, model_id: &str) -> [Option<&CatalogEntry>; 6] {
+		let model_id = normalize_model_id(model_id);
 		let key = CatalogKey {
-			provider_slug,
-			model_id: normalized_model_id.clone(),
+			provider_slug: modelsdev::provider_slug(&provider.endpoint.kind, provider.vendor_slug()),
+			model_id: model_id.clone(),
 		};
-		let canonical_key = CatalogKey {
-			provider_slug: None,
-			model_id: normalized_model_id,
-		};
-
+		let canonical_key = CatalogKey { provider_slug: None, model_id };
 		let provider_key = self.aliases.get(&key).unwrap_or(&key);
 		let canonical_key = self.aliases.get(&canonical_key).unwrap_or(&canonical_key);
 
-		let mut entry = live_facts.unwrap_or_default();
-
 		let modelsdev = |key: &CatalogKey| self.modelsdev_v2.get(key).or_else(|| self.modelsdev.get(key));
-		if let Some(base) = modelsdev(canonical_key) {
-			entry = entry.merge(base.clone());
-		}
-		if let Some(base) = modelsdev(provider_key) {
-			entry = entry.merge(base.clone());
-		}
-		if let Some(override_entry) = self.checked_in_overrides.get(canonical_key) {
-			entry = entry.merge(override_entry.clone());
-		}
-		if let Some(override_entry) = self.checked_in_overrides.get(provider_key) {
-			entry = entry.merge(override_entry.clone());
-		}
-		if let Some(override_entry) = self.runtime_overrides.get(canonical_key) {
-			entry = entry.merge(override_entry.clone());
-		}
-		if let Some(override_entry) = self.runtime_overrides.get(provider_key) {
-			entry = entry.merge(override_entry.clone());
+		[
+			self.runtime_overrides.get(provider_key),
+			self.runtime_overrides.get(canonical_key),
+			self.checked_in_overrides.get(provider_key),
+			self.checked_in_overrides.get(canonical_key),
+			modelsdev(provider_key),
+			modelsdev(canonical_key),
+		]
+	}
+
+	fn catalog_entry(&self, provider: &ProviderConfig, model_id: &str, live_facts: Option<CatalogEntry>) -> Option<CatalogEntry> {
+		let mut entry = live_facts.unwrap_or_default();
+		for layer in self.layers(provider, model_id).into_iter().rev().flatten() {
+			entry = entry.merge(layer.clone());
 		}
 
 		entry.pricing = entry.pricing.map(|pricing| pricing.in_region(provider.endpoint.options.region.as_deref()));
@@ -413,36 +403,10 @@ impl CatalogData {
 		self.catalog_pricing_lookup(provider, model_id)
 	}
 
-	/// Probes the six catalog layers in reverse priority order (`runtime_overrides` ->
-	/// `checked_in_overrides` -> `modelsdev_v2`/`modelsdev`, provider key before canonical key)
-	/// and clones only the winning `ModelPricing`.
+	/// The price of the highest [layer](Self::layers) that has one, without merging the rest of the entries.
 	fn catalog_pricing_lookup(&self, provider: &ProviderConfig, model_id: &str) -> PricingLookup {
-		let provider_slug = modelsdev::provider_slug(&provider.endpoint.kind, provider.vendor_slug());
-		let normalized_model_id = normalize_model_id(model_id);
-		let key = CatalogKey {
-			provider_slug,
-			model_id: normalized_model_id.clone(),
-		};
-		let canonical_key = CatalogKey {
-			provider_slug: None,
-			model_id: normalized_model_id,
-		};
-
-		let provider_key = self.aliases.get(&key).unwrap_or(&key);
-		let canonical_key = self.aliases.get(&canonical_key).unwrap_or(&canonical_key);
-
-		let modelsdev = |key: &CatalogKey| self.modelsdev_v2.get(key).or_else(|| self.modelsdev.get(key));
-		let layers = [
-			self.runtime_overrides.get(provider_key),
-			self.runtime_overrides.get(canonical_key),
-			self.checked_in_overrides.get(provider_key),
-			self.checked_in_overrides.get(canonical_key),
-			modelsdev(provider_key),
-			modelsdev(canonical_key),
-		];
-
 		let mut known_model = false;
-		for entry in layers.into_iter().flatten() {
+		for entry in self.layers(provider, model_id).into_iter().flatten() {
 			if let Some(pricing) = &entry.pricing {
 				return PricingLookup::Found(pricing.clone().in_region(provider.endpoint.options.region.as_deref()));
 			}

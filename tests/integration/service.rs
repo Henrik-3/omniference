@@ -1029,7 +1029,12 @@ mod model_index_and_concurrent_discovery {
 	async fn openrouter_discovery_returns_error_when_primary_fails() {
 		let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
 			"/v1/models" | "/v1/models/user" => Reply::json(json!({"error": {"message": "upstream down"}})).status(reqwest::StatusCode::INTERNAL_SERVER_ERROR),
-			"/v1/images/models" => Reply::json(json!({"data": [{"id": "openai/gpt-image-1"}]})),
+			// Never answers: the failure of the primary list must not wait for it.
+			"/v1/images/models" => {
+				let mut reply = Reply::json(json!({}));
+				reply.steps = vec![Step::Stall];
+				reply
+			}
 			other => panic!("unexpected OpenRouter discovery path: {other}"),
 		})
 		.await;
@@ -1040,7 +1045,7 @@ mod model_index_and_concurrent_discovery {
 			.await
 			.unwrap();
 
-		let report = service.discover_models_report().await.unwrap();
+		let report = tokio::time::timeout(Duration::from_secs(2), service.discover_models_report()).await.unwrap().unwrap();
 		assert!(report.models.is_empty());
 		assert_eq!(report.failures.len(), 1);
 	}

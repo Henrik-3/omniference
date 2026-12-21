@@ -23,16 +23,6 @@ const DEFAULT_MAX_TOKENS: u32 = 64_000;
 /// Beta that allows `tool_addition` blocks in mid-conversation system messages.
 const MID_CONVERSATION_TOOL_CHANGES_BETA: &str = "mid-conversation-tool-changes-2026-07-01";
 
-/// `usage.server_tool_use.web_search_requests` of a message or stream event (`message_start`
-/// nests it under `message`); the typed usage does not carry it.
-fn web_search_requests(value: &serde_json::Value) -> Option<u32> {
-	let usage = value.get("usage").or_else(|| value.pointer("/message/usage"))?;
-	usage
-		.pointer("/server_tool_use/web_search_requests")
-		.and_then(serde_json::Value::as_u64)
-		.map(|count| u32::try_from(count).unwrap_or(u32::MAX))
-}
-
 // ChatAdapter Implementation
 // ============================================================================
 
