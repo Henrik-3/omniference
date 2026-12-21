@@ -1,8 +1,79 @@
-use crate::{adapters::AdapterError, types::ProviderEndpoint};
+use crate::{
+	adapters::{
+		AdapterError,
+		common::http::{MAX_ERROR_BODY_BYTES, endpoint_timeout, read_body_prefix},
+	},
+	stream::StreamEvent,
+	types::ProviderEndpoint,
+};
 use serde_json::Value;
+use std::time::Duration;
 
 const MAX_MESSAGE_CHARS: usize = 1000;
 const MIN_TOKEN_CHARS: usize = 16;
+const DEFAULT_ERROR_READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Lightweight secret redactor cloned from a [`ProviderEndpoint`] (and optional Google bearer token)
+/// so long-lived streaming adapters can scrub credentials without retaining the full endpoint.
+#[derive(Clone, Default)]
+pub(crate) struct EndpointRedactor {
+	secrets: Vec<String>,
+}
+
+impl EndpointRedactor {
+	pub(crate) fn from_endpoint(endpoint: &ProviderEndpoint, response: &reqwest::Response) -> Self {
+		let mut secrets = Vec::new();
+		if let Some(api_key) = endpoint.api_key.as_deref().filter(|key| !key.is_empty()) {
+			secrets.push(api_key.to_string());
+		}
+		for value in endpoint.extra_headers.values() {
+			if !value.is_empty() {
+				secrets.push(value.clone());
+			}
+		}
+		if let Some(aws) = &endpoint.options.aws {
+			if !aws.access_key_id.is_empty() {
+				secrets.push(aws.access_key_id.clone());
+			}
+			if !aws.secret_access_key.is_empty() {
+				secrets.push(aws.secret_access_key.clone());
+			}
+			if let Some(token) = aws.session_token.as_deref().filter(|token| !token.is_empty()) {
+				secrets.push(token.to_string());
+			}
+		}
+		#[cfg(feature = "google-auth")]
+		if let Some(bearer) = response.extensions().get::<crate::google_auth::Bearer>() {
+			if let Some(token) = bearer.token() {
+				if !token.is_empty() {
+					secrets.push(token.to_string());
+				}
+			}
+		}
+		#[cfg(not(feature = "google-auth"))]
+		let _ = response;
+		Self { secrets }
+	}
+
+	pub(crate) fn redact(&self, text: &str) -> String {
+		let mut text = text.to_string();
+		for secret in &self.secrets {
+			text = text.replace(secret, "[REDACTED]");
+		}
+		let text = scrub_tokens(&text);
+		text.chars().take(MAX_MESSAGE_CHARS).collect()
+	}
+
+	pub(crate) fn redact_stream_event(&self, event: StreamEvent) -> StreamEvent {
+		match event {
+			StreamEvent::Error { code, message } => StreamEvent::Error {
+				code: self.redact(&code),
+				message: self.redact(&message),
+			},
+			other => other,
+		}
+	}
+}
 
 /// Converts a non-success provider response into a redacted `AdapterError::Provider`, with a fixed provider-scoped message for 401/402/403.
 #[doc(hidden)]
@@ -11,7 +82,11 @@ pub async fn http_error(response: reqwest::Response, endpoint: &ProviderEndpoint
 	let hints = crate::adapters::UpstreamHints::from_headers(response.headers());
 	#[cfg(feature = "google-auth")]
 	let bearer = response.extensions().get::<crate::google_auth::Bearer>().cloned();
-	let body = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
+	let read_timeout = endpoint_timeout(endpoint).unwrap_or(DEFAULT_ERROR_READ_TIMEOUT);
+	let body = match read_body_prefix(response, MAX_ERROR_BODY_BYTES, read_timeout).await {
+		Ok(body) => body,
+		Err(error) => return error,
+	};
 	#[cfg(feature = "google-auth")]
 	let body = match bearer {
 		Some(value) => value.redact(&body),
@@ -42,7 +117,7 @@ pub async fn http_error(response: reqwest::Response, endpoint: &ProviderEndpoint
 	let error_type = error.get("type").and_then(Value::as_str).map(|value| redact_message(value, endpoint));
 	let param = error.get("param").and_then(Value::as_str).map(|value| redact_message(value, endpoint));
 	let code = match error.get("code") {
-		Some(Value::String(code)) if !code.is_empty() => code.clone(),
+		Some(Value::String(code)) if !code.is_empty() => redact_message(code, endpoint),
 		Some(Value::Number(code)) => code.to_string(),
 		_ => status.to_string(),
 	};
@@ -65,8 +140,8 @@ pub async fn http_error(response: reqwest::Response, endpoint: &ProviderEndpoint
 
 fn sse_data_json(body: &str) -> Option<Value> {
 	let mut parser = crate::adapters::common::sse::SseParser::new();
-	let mut events = parser.feed(body.as_bytes());
-	events.extend(parser.feed(b"\n\n"));
+	let mut events = parser.try_feed(body.as_bytes()).ok()?;
+	events.extend(parser.try_feed(b"\n\n").ok()?);
 	events.into_iter().find_map(|event| serde_json::from_str::<Value>(&event.data).ok())
 }
 
@@ -90,6 +165,17 @@ pub(crate) fn redact_message(text: &str, endpoint: &ProviderEndpoint) -> String 
 			text = text.replace(value, "[REDACTED]");
 		}
 	}
+	if let Some(aws) = &endpoint.options.aws {
+		if !aws.access_key_id.is_empty() {
+			text = text.replace(&aws.access_key_id, "[REDACTED]");
+		}
+		if !aws.secret_access_key.is_empty() {
+			text = text.replace(&aws.secret_access_key, "[REDACTED]");
+		}
+		if let Some(token) = aws.session_token.as_deref().filter(|token| !token.is_empty()) {
+			text = text.replace(token, "[REDACTED]");
+		}
+	}
 	let text = scrub_tokens(&text);
 	text.chars().take(MAX_MESSAGE_CHARS).collect()
 }
@@ -111,6 +197,38 @@ fn scrub_tokens(text: &str) -> String {
 				let end = token_end(text, token_start, |c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
 				if end - token_start >= MIN_TOKEN_CHARS {
 					out.push_str("sk-[REDACTED]");
+					prev = Some(']');
+					index = end;
+					continue;
+				}
+			}
+			if text[index..].starts_with("AIza") {
+				let token_start = index + 4;
+				let end = token_end(text, token_start, |c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+				if end - token_start >= MIN_TOKEN_CHARS {
+					out.push_str("AIza[REDACTED]");
+					prev = Some(']');
+					index = end;
+					continue;
+				}
+			}
+			if text[index..].starts_with("ya29.") {
+				let token_start = index + 5;
+				let end = token_end(text, token_start, |c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.');
+				if end - token_start >= MIN_TOKEN_CHARS {
+					out.push_str("ya29.[REDACTED]");
+					prev = Some(']');
+					index = end;
+					continue;
+				}
+			}
+			if text[index..].starts_with("AKIA") || text[index..].starts_with("ASIA") {
+				let prefix = &text[index..index + 4];
+				let token_start = index + 4;
+				let end = token_end(text, token_start, |c| c.is_ascii_alphanumeric());
+				if end - token_start >= MIN_TOKEN_CHARS {
+					out.push_str(prefix);
+					out.push_str("[REDACTED]");
 					prev = Some(']');
 					index = end;
 					continue;

@@ -10,7 +10,12 @@ use axum::{
 	response::{IntoResponse, Response},
 	routing::{get, post},
 };
-use std::{sync::Arc, time::Duration};
+use std::{
+	pin::Pin,
+	sync::Arc,
+	task::{Context, Poll},
+	time::Duration,
+};
 use tokio::net::TcpListener;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tower::ServiceBuilder;
@@ -159,10 +164,10 @@ impl OmniferenceServer {
 		}
 		let app = routes
 			.with_state(ctx)
+			.fallback(axum::routing::any(skin_aware_error_handler))
 			.layer(DefaultBodyLimit::max(self.security.max_body_bytes))
 			.layer(axum::middleware::from_fn_with_state(security_state, enforce_security))
-			.layer(ServiceBuilder::new().layer(TraceLayer::new_for_http()))
-			.fallback(axum::routing::any(skin_aware_error_handler));
+			.layer(ServiceBuilder::new().layer(TraceLayer::new_for_http()));
 		if self.security.permissive_cors { app.layer(CorsLayer::permissive()) } else { app }
 	}
 
@@ -298,16 +303,47 @@ async fn enforce_security(State(state): State<SecurityState>, request: Request<a
 	};
 
 	match tokio::time::timeout(state.config.request_start_timeout, next.run(request)).await {
-		Ok(mut response) => {
-			response.extensions_mut().insert(Arc::new(PermitGuard(permit)));
-			response
+		Ok(response) => {
+			let (parts, body) = response.into_parts();
+			Response::from_parts(parts, axum::body::Body::new(PermitBody::new(body, permit)))
 		}
 		Err(_) if anthropic => reject(StatusCode::GATEWAY_TIMEOUT, "Request timed out", "timeout_error", "timeout"),
 		Err(_) => (StatusCode::GATEWAY_TIMEOUT, "Request timed out").into_response(),
 	}
 }
 
-struct PermitGuard(#[allow(dead_code)] OwnedSemaphorePermit);
+struct PermitBody {
+	inner: axum::body::Body,
+	permit: Option<OwnedSemaphorePermit>,
+}
+
+impl PermitBody {
+	fn new(inner: axum::body::Body, permit: OwnedSemaphorePermit) -> Self {
+		Self { inner, permit: Some(permit) }
+	}
+}
+
+impl axum::body::HttpBody for PermitBody {
+	type Data = Bytes;
+	type Error = axum::Error;
+
+	fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+		let this = self.get_mut();
+		let poll = Pin::new(&mut this.inner).poll_frame(cx);
+		if matches!(poll, Poll::Ready(None | Some(Err(_)))) {
+			this.permit.take();
+		}
+		poll
+	}
+
+	fn is_end_stream(&self) -> bool {
+		self.inner.is_end_stream()
+	}
+
+	fn size_hint(&self) -> hyper::body::SizeHint {
+		self.inner.size_hint()
+	}
+}
 
 impl Default for OmniferenceServerBuilder {
 	fn default() -> Self {

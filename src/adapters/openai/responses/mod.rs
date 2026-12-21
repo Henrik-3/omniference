@@ -57,7 +57,12 @@ impl ChatAdapter for OpenAIResponsesAdapter {
 			return Err(crate::adapters::common::upstream::http_error(resp, endpoint, provider_name).await);
 		}
 
-		let models_response: OpenAIModelsResponse = resp.json().await.map_err(|e| AdapterError::Http(format!("Failed to parse models response: {}", e)))?;
+		let models_response: OpenAIModelsResponse = crate::adapters::common::http::read_json_limited(
+			resp,
+			crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES,
+			"Failed to parse models response",
+		)
+		.await?;
 
 		let discovered_models: Vec<DiscoveredModel> = models_response
 			.data
@@ -206,17 +211,24 @@ impl OpenAIResponsesAdapter {
 		let header_cost = reported_cost.as_ref().and_then(|config| config.read_headers(resp.headers()));
 
 		if streaming {
+			let redactor = crate::adapters::common::upstream::EndpointRedactor::from_endpoint(&model.provider.endpoint, &resp);
 			let s = stream::events(resp, timeout, cancel, dialect, preserve_openai_wire, reported_cost);
 
 			Ok(Box::new(Box::pin(s.map(move |r: Result<StreamEvent, AdapterError>| match r {
-				Ok(ev) => crate::adapters::common::tools::restore_tool_name(ev, &shortened_names),
-				Err(e) => StreamEvent::Error {
+				Ok(ev) => redactor.redact_stream_event(crate::adapters::common::tools::restore_tool_name(ev, &shortened_names)),
+				Err(e) => redactor.redact_stream_event(StreamEvent::Error {
 					code: "stream_error".to_string(),
 					message: e.to_string(),
-				},
+				}),
 			}))))
 		} else {
-			let raw_response: serde_json::Value = resp.json().await.map_err(|e| AdapterError::Http(format!("Failed to parse response: {}", e)))?;
+			let redactor = crate::adapters::common::upstream::EndpointRedactor::from_endpoint(&model.provider.endpoint, &resp);
+			let raw_response: serde_json::Value = crate::adapters::common::http::read_json_limited(
+				resp,
+				crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES,
+				"Failed to parse response",
+			)
+			.await?;
 			let response = serde_json::from_value::<OpenAIResponsesResponse>(raw_response.clone());
 			let cache_write_tokens = usage_cache_write_tokens(&raw_response);
 			let service_tier = raw_response.get("service_tier").and_then(serde_json::Value::as_str).map(str::to_string);
@@ -243,10 +255,10 @@ impl OpenAIResponsesAdapter {
 					Err(error) => Err(AdapterError::Http(format!("Failed to parse response: {}", error)))?,
 				};
 				if let Some(error) = response.error.filter(crate::types::providers::openai::ResponseError::is_failure) {
-					yield StreamEvent::Error {
+					yield redactor.redact_stream_event(StreamEvent::Error {
 						code: error.code,
 						message: error.message,
-					};
+					});
 					return;
 				}
 

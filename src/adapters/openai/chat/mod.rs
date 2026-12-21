@@ -66,7 +66,12 @@ impl ChatAdapter for OpenAIAdapter {
 			return Err(crate::adapters::common::upstream::http_error(resp, endpoint, provider_name).await);
 		}
 
-		let list: serde_json::Value = resp.json().await.map_err(|e| AdapterError::Http(format!("Failed to parse models response: {}", e)))?;
+		let list: serde_json::Value = crate::adapters::common::http::read_json_limited(
+			resp,
+			crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES,
+			"Failed to parse models response",
+		)
+		.await?;
 		// System One servers list `{name, ...}` entries, as a bare array or under `models`; those models answer System One
 		// decisions only. An OpenAI `data` list keeps its `id`s.
 		let (entries, key, fallback) = match list.get("data") {
@@ -150,17 +155,18 @@ impl ChatAdapter for OpenAIAdapter {
 		let header_cost = reported_cost.as_ref().and_then(|config| config.read_headers(resp.headers()));
 
 		if streaming {
+			let redactor = crate::adapters::common::upstream::EndpointRedactor::from_endpoint(&model.provider.endpoint, &resp);
 			let s = stream::events(resp, timeout, cancel, dialect, preserve_openai_wire, reported_cost, declared_tools);
 
 			Ok(Box::new(Box::pin(s.map(move |r: Result<StreamEvent, AdapterError>| match r {
-				Ok(ev) => crate::adapters::common::tools::restore_tool_name(ev, &shortened_names),
-				Err(e) => StreamEvent::Error {
+				Ok(ev) => redactor.redact_stream_event(crate::adapters::common::tools::restore_tool_name(ev, &shortened_names)),
+				Err(e) => redactor.redact_stream_event(StreamEvent::Error {
 					code: "stream_error".to_string(),
 					message: e.to_string(),
-				},
+				}),
 			}))))
 		} else {
-			let body = resp.bytes().await.map_err(|e| AdapterError::Http(format!("Failed to read response: {}", e)))?;
+			let body = crate::adapters::common::http::read_body_limited(resp, crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES).await?;
 			let raw_response: serde_json::Value =
 				serde_json::from_slice(&body).map_err(|e| AdapterError::Http(format!("Failed to parse response: {}", e)))?;
 			let mut response: OpenAIChatResponse = match final_turn_as_message(&raw_response) {

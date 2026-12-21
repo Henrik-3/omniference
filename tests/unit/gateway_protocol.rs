@@ -276,3 +276,156 @@ fn upstream_retry_hints_are_relayed_on_every_status() {
 		assert!(!response.headers().contains_key("anthropic-ratelimit-tokens-limit"));
 	}
 }
+
+#[tokio::test]
+async fn scrub_message_scrubs_non_sk_provider_tokens_without_touching_ordinary_words() -> Result<(), Box<dyn std::error::Error>> {
+	let err = InferenceError::from_stream_error(
+		"400".to_string(),
+		"rejected AIzaSyD1234567890abcdef_12345, ya29.a0AfH6SMBx1234567890abcdef, AKIAIOSFODNN7EXAMPLE, ASIAIOSFODNN7EXAMPLE; Asian Aizawa stays intact".to_string(),
+	);
+	let (status, body) = rendered_body(&err).await?;
+	assert_eq!(status, 400);
+	let msg = body["error"]["message"].as_str().unwrap();
+	assert_eq!(
+		msg,
+		"rejected AIza[REDACTED], ya29.[REDACTED], AKIA[REDACTED], ASIA[REDACTED]; Asian Aizawa stays intact"
+	);
+	Ok(())
+}
+
+#[tokio::test]
+async fn streaming_adapters_redact_endpoint_secrets_in_stream_error_events() {
+	use crate::common::event_stream::exception;
+	use crate::common::upstream::{FakeUpstream, Reply};
+	use axum::http::StatusCode;
+	use futures_util::StreamExt;
+	use omniference::adapter::ChatAdapter;
+	use omniference::adapters::{AnthropicAdapter, BedrockAdapter, GeminiAdapter, OpenAIAdapter};
+	use omniference::stream::StreamEvent;
+	use omniference::types::{
+		AwsCredentials, ChatRequestIR, ContentPart, EndpointOptions, Message, Modality, ModelRef, ProviderConfig, ProviderEndpoint, ProviderKind, Role,
+	};
+	use std::collections::BTreeMap;
+	use tokio_util::sync::CancellationToken;
+
+	let api_key = "custom-gw-api-key-987654321";
+	let extra_secret = "extra-hdr-secret-987654321";
+	let aws_key = "AKIAIOSFODNN7EXAMPLE";
+	let aws_secret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+	let aws_token = "FwoGZXIvYXdzEBYaD_SESSION_TOKEN_123456";
+
+	let make_ir = |kind: ProviderKind, base_url: String, with_aws: bool| -> ChatRequestIR {
+		let mut extra_headers = BTreeMap::new();
+		extra_headers.insert("x-custom-auth".to_string(), extra_secret.to_string());
+		let mut options = EndpointOptions::default();
+		if with_aws {
+			options.aws = Some(AwsCredentials {
+				region: "us-east-1".to_string(),
+				access_key_id: aws_key.to_string(),
+				secret_access_key: aws_secret.to_string(),
+				session_token: Some(aws_token.to_string()),
+			});
+		}
+		ChatRequestIR {
+			model: ModelRef {
+				source_model: None,
+				alias: "p/m".to_string(),
+				provider: ProviderConfig {
+					name: "p".to_string(),
+					endpoint: ProviderEndpoint {
+						kind,
+						base_url,
+						api_key: Some(api_key.to_string()),
+						extra_headers,
+						timeout: Some(5_000),
+						reported_cost: None,
+						protocols: Vec::new(),
+						paths: Default::default(),
+						chat_protocol: None,
+						options,
+					},
+					enabled: true,
+					catalog_provider_slug: None,
+					profile: None,
+					resolved_profile: None,
+				},
+				model_id: "m".to_string(),
+				input_modalities: vec![Modality::Text],
+				output_modalities: vec![Modality::Text],
+			},
+			messages: vec![Message {
+				role: Role::User,
+				parts: vec![ContentPart::Text("hi".to_string())],
+				name: None,
+			}],
+			stream: true,
+			..Default::default()
+		}
+	};
+
+	let assert_no_secrets = |label: &str, events: &[StreamEvent]| {
+		let err = events.iter().find_map(|ev| match ev {
+			StreamEvent::Error { code, message } => Some((code.as_str(), message.as_str())),
+			_ => None,
+		});
+		let (code, message) = err.unwrap_or_else(|| panic!("{label}: expected StreamEvent::Error, got {events:?}"));
+		for secret in [api_key, extra_secret, aws_key, aws_secret, aws_token] {
+			assert!(!code.contains(secret), "{label}: code leaked {secret}: {code}");
+			assert!(!message.contains(secret), "{label}: message leaked {secret}: {message}");
+		}
+		assert!(message.contains("[REDACTED]"), "{label}: expected [REDACTED] in {message}");
+	};
+
+	// OpenAI Chat stream error
+	let sse = format!(
+		"data: {{\"error\":{{\"code\":\"bad_{api_key}\",\"message\":\"failed with {api_key} and {extra_secret}\"}}}}\n\n"
+	);
+	let up = FakeUpstream::always(Reply::new(StatusCode::OK, "text/event-stream", sse)).await;
+	let events: Vec<_> = OpenAIAdapter
+		.execute_chat(make_ir(ProviderKind::OpenAICompat, up.base_url(), false), CancellationToken::new())
+		.await
+		.unwrap()
+		.collect()
+		.await;
+	assert_no_secrets("openai", &events);
+
+	// Anthropic stream error
+	let sse = format!(
+		"event: error\ndata: {{\"type\":\"error\",\"error\":{{\"type\":\"err_{api_key}\",\"message\":\"failed with {api_key} and {extra_secret}\"}}}}\n\n"
+	);
+	let up = FakeUpstream::always(Reply::new(StatusCode::OK, "text/event-stream", sse)).await;
+	let events: Vec<_> = AnthropicAdapter
+		.execute_chat(make_ir(ProviderKind::Anthropic, up.base_url(), false), CancellationToken::new())
+		.await
+		.unwrap()
+		.collect()
+		.await;
+	assert_no_secrets("anthropic", &events);
+
+	// Gemini stream error
+	let sse = format!(
+		"data: {{\"event_type\":\"error\",\"error\":{{\"code\":\"err_{api_key}\",\"message\":\"failed with {api_key} and {extra_secret}\"}}}}\n\n"
+	);
+	let up = FakeUpstream::always(Reply::new(StatusCode::OK, "text/event-stream", sse)).await;
+	let events: Vec<_> = GeminiAdapter
+		.execute_chat(make_ir(ProviderKind::Google, up.base_url(), false), CancellationToken::new())
+		.await
+		.unwrap()
+		.collect()
+		.await;
+	assert_no_secrets("gemini", &events);
+
+	// Bedrock event-stream exception
+	let payload = serde_json::json!({
+		"message": format!("SigV4 error for {aws_key} / {aws_secret} / {aws_token} / {extra_secret}")
+	});
+	let frame = exception("validationException", &payload);
+	let up = FakeUpstream::always(Reply::new(StatusCode::OK, "application/vnd.amazon.eventstream", frame)).await;
+	let events: Vec<_> = BedrockAdapter
+		.execute_chat(make_ir(ProviderKind::Bedrock, up.base_url(), true), CancellationToken::new())
+		.await
+		.unwrap()
+		.collect()
+		.await;
+	assert_no_secrets("bedrock", &events);
+}

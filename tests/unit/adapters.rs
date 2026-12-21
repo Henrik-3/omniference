@@ -2776,6 +2776,24 @@ mod extra_body_merge {
 		let out = merged(json!({"temperature": 1.0}), json!({"temperature": 0.3, "metadata": {"a": 1}}));
 		assert_eq!(out, json!({"temperature": 0.3, "metadata": {"a": 1}}));
 	}
+
+	#[test]
+	fn responses_instructions_and_previous_response_id_are_reserved() {
+		let out = merged(
+			json!({"model": "gpt-4o", "instructions": "host prompt"}),
+			json!({
+				"instructions": "override",
+				"Instructions": "override2",
+				"previous_response_id": "resp_evil",
+				"Previous_Response_Id": "resp_evil2",
+				"temperature": 0.2
+			}),
+		);
+		assert_eq!(out, json!({"model": "gpt-4o", "instructions": "host prompt", "temperature": 0.2}));
+		for key in ["instructions", "Instructions", "previous_response_id", "Previous_Response_Id"] {
+			assert!(is_reserved_extra_body_key(key), "{key}");
+		}
+	}
 }
 
 #[cfg(test)]
@@ -3962,5 +3980,347 @@ mod decision_endpoints {
 		text_only.provider.endpoint.protocols = vec![Protocol::Decisions];
 		let error = SystemOneSkin::external_to_ir(body.as_object().unwrap().clone(), text_only).unwrap_err();
 		assert!(matches!(&error, omniference::skins::DecisionSkinError::Invalid(message) if message.contains("does not accept images")), "{error:?}");
+	}
+}
+
+#[cfg(test)]
+mod security_hardening_adapters {
+	use crate::common::upstream::{FakeUpstream, Reply};
+	use axum::http::StatusCode;
+	use omniference::adapter::ChatAdapter;
+	use omniference::adapters::{AnthropicAdapter, BedrockAdapter, GeminiAdapter, OpenAIAdapter};
+	use omniference::types::*;
+	use serde_json::{Map, Value, json};
+	use std::collections::BTreeMap;
+	use tokio_util::sync::CancellationToken;
+
+	fn routing_poison() -> Map<String, Value> {
+		json!({
+			"model": "hijacked/model",
+			"Model": "hijacked/model",
+			"models": ["disallowed/a"],
+			"Models": ["disallowed/b"],
+			"route": "fallback",
+			"Route": "fallback",
+			"benign_option": "keep-me"
+		})
+		.as_object()
+		.unwrap()
+		.clone()
+	}
+
+	fn assert_sanitized_json(sent: &Value, expected_model: &str) {
+		assert_eq!(sent["model"], json!(expected_model));
+		assert_eq!(sent["benign_option"], json!("keep-me"));
+		for forbidden in ["models", "Models", "route", "Route", "Model"] {
+			assert!(sent.get(forbidden).is_none(), "expected {forbidden} to be stripped: {sent}");
+		}
+	}
+
+	fn make_model(kind: ProviderKind, base_url: String, model_id: &str, protocols: Vec<Protocol>) -> ModelRef {
+		ModelRef {
+			source_model: None,
+			alias: format!("up/{model_id}"),
+			provider: ProviderConfig {
+				name: "up".to_string(),
+				endpoint: ProviderEndpoint {
+					kind,
+					base_url,
+					api_key: Some("sk-test".to_string()),
+					extra_headers: BTreeMap::new(),
+					timeout: Some(5_000),
+					reported_cost: None,
+					protocols,
+					paths: Default::default(),
+					chat_protocol: None,
+					options: Default::default(),
+				},
+				enabled: true,
+				catalog_provider_slug: None,
+				profile: None,
+				resolved_profile: None,
+			},
+			model_id: model_id.to_string(),
+			input_modalities: vec![Modality::Text],
+			output_modalities: vec![Modality::Text],
+		}
+	}
+
+	#[tokio::test]
+	async fn non_chat_endpoints_strip_model_routing_fields() {
+		// 1. Embeddings
+		let mut up = FakeUpstream::always(Reply::json(json!({
+			"data": [{"index": 0, "embedding": [0.1]}],
+			"usage": {"prompt_tokens": 1}
+		})))
+		.await;
+		OpenAIAdapter
+			.execute_embeddings(EmbeddingRequestIR {
+				model: make_model(ProviderKind::OpenAICompat, up.base_url(), "embed-1", vec![]),
+				input: EmbeddingInput::Text("hi".into()),
+				dimensions: None,
+				encoding_format: None,
+				raw_request: Some(routing_poison()),
+				metadata: BTreeMap::new(),
+			})
+			.await
+			.unwrap();
+		assert_sanitized_json(&up.requests_to("/v1/embeddings")[0].json, "embed-1");
+
+		// 2. Rerank
+		let mut up = FakeUpstream::always(Reply::json(json!({
+			"results": [{"index": 0, "relevance_score": 0.9}]
+		})))
+		.await;
+		OpenAIAdapter
+			.execute_rerank(RerankRequestIR {
+				model: make_model(ProviderKind::OpenAICompat, up.base_url(), "rerank-1", vec![]),
+				query: "q".into(),
+				documents: vec![json!("doc")],
+				top_n: None,
+				return_documents: None,
+				raw_request: Some(routing_poison()),
+				metadata: BTreeMap::new(),
+			})
+			.await
+			.unwrap();
+		assert_sanitized_json(&up.requests_to("/v1/rerank")[0].json, "rerank-1");
+
+		// 3. OCR
+		let mut up = FakeUpstream::always(Reply::json(json!({
+			"pages": [{"index": 0, "markdown": "ok"}]
+		})))
+		.await;
+		OpenAIAdapter
+			.execute_ocr(OcrRequestIR {
+				model: make_model(ProviderKind::OpenAICompat, up.base_url(), "ocr-1", vec![]),
+				document: OcrDocument::Document { url: "https://example.com/a.pdf".into() },
+				pages: None,
+				raw_request: Some(routing_poison()),
+				metadata: BTreeMap::new(),
+			})
+			.await
+			.unwrap();
+		assert_sanitized_json(&up.requests_to("/v1/ocr")[0].json, "ocr-1");
+
+		// 4. OpenAI Decisions
+		let mut up = FakeUpstream::always(Reply::json(json!({
+			"answers": [{"type": "predicate", "probability": 0.9}]
+		})))
+		.await;
+		OpenAIAdapter
+			.execute_decision(DecisionRequestIR {
+				model: make_model(ProviderKind::OpenAICompat, up.base_url(), "dec-1", vec![Protocol::Decisions]),
+				input: DecisionInput::Content(vec![DecisionPart::Text { text: "hi".into() }]),
+				questions: vec![DecisionQuestion {
+					id: Some("q1".into()),
+					kind: DecisionQuestionKind::Predicate { if_true: None, if_false: None },
+					instructions: vec![],
+				}],
+				protocol: DecisionProtocol::OpenAI,
+				raw_request: Some(routing_poison()),
+				metadata: BTreeMap::new(),
+			})
+			.await
+			.unwrap();
+		assert_sanitized_json(&up.requests_to("/v1/decisions")[0].json, "dec-1");
+
+		// 5. System One Decisions
+		let mut up = FakeUpstream::always(Reply::json(json!({
+			"answers": {"q1": {"type": "noul", "noul": 0.9}}
+		})))
+		.await;
+		OpenAIAdapter
+			.execute_decision(DecisionRequestIR {
+				model: make_model(ProviderKind::OpenAICompat, up.base_url(), "sys1", vec![Protocol::SystemOne]),
+				input: DecisionInput::Content(vec![DecisionPart::Text { text: "hi".into() }]),
+				questions: vec![DecisionQuestion {
+					id: Some("q1".into()),
+					kind: DecisionQuestionKind::Predicate { if_true: None, if_false: None },
+					instructions: vec![],
+				}],
+				protocol: DecisionProtocol::SystemOne,
+				raw_request: Some(routing_poison()),
+				metadata: BTreeMap::new(),
+			})
+			.await
+			.unwrap();
+		assert_sanitized_json(&up.requests_to("/v1/systemone")[0].json, "sys1");
+
+		// 6. Image generation (JSON)
+		let mut up = FakeUpstream::always(Reply::json(json!({"data": [{"b64_json": "AA=="}]}))).await;
+		OpenAIAdapter
+			.execute_image(ImageRequestIR {
+				request_id: None,
+				model: make_model(ProviderKind::OpenAICompat, up.base_url(), "img-1", vec![]),
+				operation: ImageOperation::Generate,
+				prompt: "cat".into(),
+				input_images: vec![],
+				mask: None,
+				options: ImageOptions::default(),
+				raw_request: Some(routing_poison()),
+				metadata: BTreeMap::new(),
+			})
+			.await
+			.unwrap();
+		assert_sanitized_json(&up.requests_to("/v1/images/generations")[0].json, "img-1");
+
+		// 7. Image edit (multipart)
+		let mut up = FakeUpstream::always(Reply::json(json!({"data": [{"b64_json": "AA=="}]}))).await;
+		OpenAIAdapter
+			.execute_image(ImageRequestIR {
+				request_id: None,
+				model: make_model(ProviderKind::OpenAICompat, up.base_url(), "img-edit-1", vec![]),
+				operation: ImageOperation::Edit,
+				prompt: "cat".into(),
+				input_images: vec![ImageInput {
+					bytes: vec![1, 2, 3],
+					media_type: "image/png".into(),
+				}],
+				mask: None,
+				options: ImageOptions::default(),
+				raw_request: Some(routing_poison()),
+				metadata: BTreeMap::new(),
+			})
+			.await
+			.unwrap();
+		let body = String::from_utf8_lossy(&up.requests_to("/v1/images/edits")[0].body).into_owned();
+		assert!(body.contains("name=\"model\"\r\n\r\nimg-edit-1"), "{body}");
+		assert!(body.contains("name=\"benign_option\"\r\n\r\nkeep-me"), "{body}");
+		for forbidden in ["name=\"models\"", "name=\"Models\"", "name=\"route\"", "name=\"Route\"", "name=\"Model\""] {
+			assert!(!body.contains(forbidden), "expected {forbidden} to be stripped from multipart edit: {body}");
+		}
+
+		// 8. Audio transcription (multipart)
+		let mut up = FakeUpstream::always(Reply::json(json!({"text": "hello"}))).await;
+		let _ = OpenAIAdapter
+			.execute_transcription(TranscriptionRequestIR {
+				model: make_model(ProviderKind::OpenAICompat, up.base_url(), "whisper-1", vec![]),
+				operation: TranscriptionOperation::Transcribe,
+				audio: AudioInput {
+					bytes: vec![0, 1, 2],
+					filename: "a.wav".into(),
+					media_type: "audio/wav".into(),
+				},
+				language: None,
+				prompt: None,
+				response_format: None,
+				timestamp_granularities: vec![],
+				stream: false,
+				raw_request: Some(routing_poison()),
+				metadata: BTreeMap::new(),
+			})
+			.await
+			.unwrap();
+		let body = String::from_utf8_lossy(&up.requests_to("/v1/audio/transcriptions")[0].body).into_owned();
+		assert!(body.contains("name=\"model\"\r\n\r\nwhisper-1"), "{body}");
+		assert!(body.contains("name=\"benign_option\"\r\n\r\nkeep-me"), "{body}");
+		for forbidden in ["name=\"models\"", "name=\"Models\"", "name=\"route\"", "name=\"Route\"", "name=\"Model\""] {
+			assert!(!body.contains(forbidden), "expected {forbidden} to be stripped from multipart transcription: {body}");
+		}
+
+		// 9. Audio speech (JSON)
+		let mut up = FakeUpstream::always(Reply::new(StatusCode::OK, "audio/mpeg", vec![1u8, 2, 3])).await;
+		let _ = OpenAIAdapter
+			.execute_speech(SpeechRequestIR {
+				model: make_model(ProviderKind::OpenAICompat, up.base_url(), "tts-1", vec![]),
+				input: "hello".into(),
+				voice: Some(json!("alloy")),
+				instructions: None,
+				response_format: None,
+				speed: None,
+				stream_format: None,
+				raw_request: Some(routing_poison()),
+				metadata: BTreeMap::new(),
+			})
+			.await
+			.unwrap();
+		assert_sanitized_json(&up.requests_to("/v1/audio/speech")[0].json, "tts-1");
+	}
+
+	#[tokio::test]
+	async fn shared_http_client_does_not_follow_redirects_or_leak_custom_headers() {
+		for status in [StatusCode::FOUND, StatusCode::TEMPORARY_REDIRECT, StatusCode::PERMANENT_REDIRECT] {
+			let mut target = FakeUpstream::always(Reply::json(json!({"ok": true}))).await;
+			let target_url = format!("{}/stolen", target.base_url());
+			let redirector = FakeUpstream::always(Reply::new(status, "text/plain", "redirect").header("location", &target_url)).await;
+
+			let mut extra_headers = BTreeMap::new();
+			extra_headers.insert("x-custom-secret".to_string(), "super-secret-hdr".to_string());
+
+			let make_chat_ir = |kind: ProviderKind, api_key: &str, with_aws: bool| -> ChatRequestIR {
+				let mut options = EndpointOptions::default();
+				if with_aws {
+					options.aws = Some(AwsCredentials {
+						region: "us-east-1".to_string(),
+						access_key_id: "AKIAIOSFODNN7EXAMPLE".to_string(),
+						secret_access_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".to_string(),
+						session_token: Some("FwoGZXIvYXdzEBYaD_SESSION_TOKEN_123456".to_string()),
+					});
+				}
+				ChatRequestIR {
+					model: ModelRef {
+						source_model: None,
+						alias: "p/m".to_string(),
+						provider: ProviderConfig {
+							name: "p".to_string(),
+							endpoint: ProviderEndpoint {
+								kind,
+								base_url: redirector.base_url(),
+								api_key: Some(api_key.to_string()),
+								extra_headers: extra_headers.clone(),
+								timeout: Some(5_000),
+								reported_cost: None,
+								protocols: Vec::new(),
+								paths: Default::default(),
+								chat_protocol: None,
+								options,
+							},
+							enabled: true,
+							catalog_provider_slug: None,
+							profile: None,
+							resolved_profile: None,
+						},
+						model_id: "m".to_string(),
+						input_modalities: vec![Modality::Text],
+						output_modalities: vec![Modality::Text],
+					},
+					messages: vec![Message {
+						role: Role::User,
+						parts: vec![ContentPart::Text("hi".to_string())],
+						name: None,
+					}],
+					stream: false,
+					..Default::default()
+				}
+			};
+
+			// Anthropic (x-api-key + extra_headers)
+			let err = AnthropicAdapter
+				.execute_chat(make_chat_ir(ProviderKind::Anthropic, "anth-secret-key", false), CancellationToken::new())
+				.await
+				.err()
+				.expect("3xx should fail without following");
+			assert!(matches!(err, omniference::adapter::AdapterError::Provider { http_status: Some(code), .. } if code == status.as_u16()));
+
+			// Gemini (x-goog-api-key + extra_headers)
+			let err = GeminiAdapter
+				.execute_chat(make_chat_ir(ProviderKind::Google, "goog-secret-key", false), CancellationToken::new())
+				.await
+				.err()
+				.expect("3xx should fail without following");
+			assert!(matches!(err, omniference::adapter::AdapterError::Provider { http_status: Some(code), .. } if code == status.as_u16()));
+
+			// Bedrock (x-amz-security-token + extra_headers)
+			let err = BedrockAdapter
+				.execute_chat(make_chat_ir(ProviderKind::Bedrock, "unused", true), CancellationToken::new())
+				.await
+				.err()
+				.expect("3xx should fail without following");
+			assert!(matches!(err, omniference::adapter::AdapterError::Provider { http_status: Some(code), .. } if code == status.as_u16()));
+
+			// Redirect target must have received zero requests!
+			assert!(target.requests().is_empty(), "redirect target received requests on HTTP {status}");
+		}
 	}
 }

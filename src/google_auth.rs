@@ -68,8 +68,12 @@ impl GoogleAuth {
 pub(crate) struct Bearer(HeaderValue);
 
 impl Bearer {
+	pub(crate) fn token(&self) -> Option<&str> {
+		self.0.to_str().ok().and_then(|v| v.strip_prefix("Bearer "))
+	}
+
 	pub(crate) fn redact(&self, body: &str) -> String {
-		match self.0.to_str().ok().and_then(|v| v.strip_prefix("Bearer ")) {
+		match self.token() {
 			Some(token) => body.replace(token, "[REDACTED]"),
 			None => body.to_owned(),
 		}

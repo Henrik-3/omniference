@@ -499,8 +499,8 @@ pub(super) fn sse_stream(
 					break;
 				}
 				StreamEvent::Error { code, message } => {
-					tracing::error!(%code, %message, "Stream error");
 					let error = crate::adapters::InferenceError::from_stream_error(code, message);
+					tracing::error!(error = %error, "Stream error");
 					yield Ok::<_, std::convert::Infallible>(crate::skins::openai::errors::responses_stream_error_event(&error, sequence_number));
 					terminated = true;
 					break;

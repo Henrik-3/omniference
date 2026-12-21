@@ -10,8 +10,15 @@ use serde_json::{Map, Value, json};
 /// take requests forwarded natively ([`crate::types::ProviderEndpoint::protocols`]).
 pub struct OpenRouterDialect;
 
-/// The client's `provider` object with the request's routing written over its `only`, `order` and
-/// `allow_fallbacks`, so a client body cannot route past the host's restriction; other options stay.
+fn has_active_routing(ir: &ChatRequestIR) -> bool {
+	ir.provider_routing
+		.as_ref()
+		.is_some_and(|routing| routing.order.is_some() || routing.only.is_some() || routing.allow_fallbacks.is_some())
+}
+
+/// The client's `provider` object with the request's routing written over its `only`, `order`,
+/// `ignore`, and `allow_fallbacks`, so a client body cannot route past the host's restriction;
+/// other options stay.
 fn routed_provider(existing: Option<Value>, ir: &ChatRequestIR) -> Option<Value> {
 	let Some(routing) = &ir.provider_routing else {
 		return existing;
@@ -28,6 +35,7 @@ fn routed_provider(existing: Option<Value>, ir: &ChatRequestIR) -> Option<Value>
 		Some(Value::Object(provider)) => provider,
 		_ => Map::new(),
 	};
+	provider.retain(|key, _| !key.eq_ignore_ascii_case("ignore"));
 	for (name, value) in fields {
 		provider.retain(|key, _| !key.eq_ignore_ascii_case(name));
 		if let Some(value) = value {
@@ -37,8 +45,75 @@ fn routed_provider(existing: Option<Value>, ir: &ChatRequestIR) -> Option<Value>
 	Some(Value::Object(provider))
 }
 
+fn take_provider_from_map(object: &mut Map<String, Value>) -> Option<Value> {
+	let keys: Vec<String> = object.keys().filter(|key| key.eq_ignore_ascii_case("provider")).cloned().collect();
+	if keys.is_empty() {
+		return None;
+	}
+	let mut merged = Map::new();
+	let mut any_object = false;
+	let mut fallback = None;
+	let mut canonical = None;
+	for key in keys {
+		if let Some(value) = object.remove(&key) {
+			if key == "provider" {
+				canonical = Some(value);
+			} else if let Value::Object(map) = value {
+				any_object = true;
+				merged.extend(map);
+			} else {
+				fallback = Some(value);
+			}
+		}
+	}
+	if let Some(value) = canonical {
+		if let Value::Object(map) = value {
+			any_object = true;
+			merged.extend(map);
+		} else if !any_object {
+			return Some(value);
+		}
+	}
+	if any_object { Some(Value::Object(merged)) } else { fallback }
+}
+
+fn take_provider_from_btree(extra: &mut std::collections::BTreeMap<String, Value>) -> Option<Value> {
+	let keys: Vec<String> = extra.keys().filter(|key| key.eq_ignore_ascii_case("provider")).cloned().collect();
+	if keys.is_empty() {
+		return None;
+	}
+	let mut merged = Map::new();
+	let mut any_object = false;
+	let mut fallback = None;
+	let mut canonical = None;
+	for key in keys {
+		if let Some(value) = extra.remove(&key) {
+			if key == "provider" {
+				canonical = Some(value);
+			} else if let Value::Object(map) = value {
+				any_object = true;
+				merged.extend(map);
+			} else {
+				fallback = Some(value);
+			}
+		}
+	}
+	if let Some(value) = canonical {
+		if let Value::Object(map) = value {
+			any_object = true;
+			merged.extend(map);
+		} else if !any_object {
+			return Some(value);
+		}
+	}
+	if any_object { Some(Value::Object(merged)) } else { fallback }
+}
+
 fn route_object(object: &mut Map<String, Value>, ir: &ChatRequestIR) {
-	if let Some(provider) = routed_provider(object.remove("provider"), ir) {
+	if !has_active_routing(ir) {
+		return;
+	}
+	if let Some(provider) = routed_provider(take_provider_from_map(object), ir) {
 		object.insert("provider".to_string(), provider);
 	}
 }
@@ -69,8 +144,10 @@ fn usage_cost(usage: &Value) -> Option<CostDetails> {
 
 impl ChatDialect for OpenRouterDialect {
 	fn patch_request(&self, request: &mut OpenAIChatRequest, ir: &ChatRequestIR) -> Result<(), AdapterError> {
-		if let Some(provider) = routed_provider(request.extra.remove("provider"), ir) {
-			request.extra.insert("provider".to_string(), provider);
+		if has_active_routing(ir) {
+			if let Some(provider) = routed_provider(take_provider_from_btree(&mut request.extra), ir) {
+				request.extra.insert("provider".to_string(), provider);
+			}
 		}
 		Ok(())
 	}

@@ -1,5 +1,6 @@
 use crate::{
-	adapters::common::http::provider_request,
+	adapters::common::extra_body::strip_other_models,
+	adapters::common::http::{MAX_RESPONSE_BODY_BYTES, provider_request, read_json_limited},
 	adapters::common::image::{input_reference, response_from_openai},
 	adapters::vendors::dialects::{OpenRouterDialect, ResponsesDialect},
 	adapters::{AdapterError, ChatAdapter},
@@ -71,7 +72,7 @@ impl ChatAdapter for OpenRouterAdapter {
 			return Err(crate::adapters::common::upstream::http_error(resp, endpoint, provider_name).await);
 		}
 
-		let models_response: OpenRouterModelsResponse = resp.json().await.map_err(|e| AdapterError::Http(format!("Failed to parse models response: {}", e)))?;
+		let models_response: OpenRouterModelsResponse = read_json_limited(resp, MAX_RESPONSE_BODY_BYTES, "Failed to parse models response").await?;
 
 		let discovered_models: Vec<DiscoveredModel> = models_response
 			.data
@@ -132,7 +133,9 @@ impl ChatAdapter for OpenRouterAdapter {
 			.as_deref()
 			.ok_or_else(|| AdapterError::invalid("provider API key is missing"))?;
 		// shortcut: multipart edit fields arrive as strings, so numeric extras (seed, output_compression) stay strings; parse them if OpenRouter refuses that
-		let mut body = Value::Object(request.raw_request.clone().unwrap_or_default());
+		let mut raw = request.raw_request.clone().unwrap_or_default();
+		strip_other_models(&mut raw);
+		let mut body = Value::Object(raw);
 		let options = &request.options;
 		for (name, value) in [
 			("size", &options.size),
@@ -171,7 +174,7 @@ impl ChatAdapter for OpenRouterAdapter {
 		if !response.status().is_success() {
 			return Err(crate::adapters::common::upstream::http_error(response, endpoint_config, &request.model.provider.name).await);
 		}
-		let value: Value = response.json().await.map_err(|error| AdapterError::http(error.to_string()))?;
+		let value: Value = read_json_limited(response, MAX_RESPONSE_BODY_BYTES, "Failed to parse image response").await?;
 		let provider_cost = value
 			.get("cost")
 			.and_then(Value::as_f64)
@@ -194,7 +197,7 @@ impl ChatAdapter for OpenRouterAdapter {
 		if !response.status().is_success() {
 			return Err(crate::adapters::common::upstream::http_error(response, endpoint_config, provider_name).await);
 		}
-		let value: Value = response.json().await.map_err(|error| AdapterError::http(error.to_string()))?;
+		let value: Value = read_json_limited(response, MAX_RESPONSE_BODY_BYTES, "Failed to parse image models response").await?;
 		let models = value
 			.get("data")
 			.or_else(|| value.get("models"))

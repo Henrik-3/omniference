@@ -148,18 +148,19 @@ impl ChatAdapter for AnthropicAdapter {
 		let request_id = resp.headers().get(request_id_header).and_then(|value| value.to_str().ok()).map(str::to_string);
 
 		if streaming {
+			let redactor = crate::adapters::common::upstream::EndpointRedactor::from_endpoint(&model.provider.endpoint, &resp);
 			let wire = if bedrock { stream::Wire::EventStream } else { stream::Wire::Sse };
 			let s = stream::events(wire, resp, timeout, cancel, request_id, preserve_anthropic_wire);
 
-			Ok(Box::new(Box::pin(s.map(|r: Result<StreamEvent, AdapterError>| match r {
-				Ok(ev) => ev,
-				Err(e) => StreamEvent::Error {
+			Ok(Box::new(Box::pin(s.map(move |r: Result<StreamEvent, AdapterError>| match r {
+				Ok(ev) => redactor.redact_stream_event(ev),
+				Err(e) => redactor.redact_stream_event(StreamEvent::Error {
 					code: "stream_error".to_string(),
 					message: e.to_string(),
-				},
+				}),
 			}))))
 		} else {
-			let body = resp.bytes().await.map_err(|e| AdapterError::Http(format!("Failed to read response: {}", e)))?;
+			let body = crate::adapters::common::http::read_body_limited(resp, crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES).await?;
 			let parse_error = |e: serde_json::Error| AdapterError::Http(format!("Failed to parse response: {}", e));
 			let raw: serde_json::Value = serde_json::from_slice(&body).map_err(parse_error)?;
 			let response = AnthropicMessagesResponse::deserialize(&raw).map_err(parse_error)?;
@@ -278,7 +279,12 @@ impl ChatAdapter for AnthropicAdapter {
 				return Err(crate::adapters::common::upstream::http_error(resp, endpoint, provider_name).await);
 			}
 
-			let page: AnthropicModelsResponse = resp.json().await.map_err(|e| AdapterError::Http(format!("Failed to parse models response: {}", e)))?;
+			let page: AnthropicModelsResponse = crate::adapters::common::http::read_json_limited(
+				resp,
+				crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES,
+				"Failed to parse models response",
+			)
+			.await?;
 			models.extend(page.data);
 			match page.last_id {
 				Some(last_id) if page.has_more && after_id.as_ref() != Some(&last_id) => after_id = Some(last_id),

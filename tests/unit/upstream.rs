@@ -83,3 +83,87 @@ async fn non_json_non_sse_body_falls_back_to_raw_text() {
 	assert_eq!(message, "bad things happened");
 	assert_eq!(status, Some(400));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn http_error_redacts_aws_credentials_and_error_code() {
+	use omniference::types::AwsCredentials;
+
+	let body = r#"{"error":{"message":"failed for AKIAIOSFODNN7EXAMPLE with secret wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY and token FwoGZXIvYXdzEBYaD_SESSION_TOKEN_123456","type":"err_wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY","param":"FwoGZXIvYXdzEBYaD_SESSION_TOKEN_123456","code":"bad_key_AKIAIOSFODNN7EXAMPLE_test-gemini-key"}}"#;
+	let upstream = FakeUpstream::always(Reply::new(StatusCode::BAD_REQUEST, "application/json", body)).await;
+	let response = reqwest::Client::builder()
+		.no_proxy()
+		.build()
+		.unwrap()
+		.post(upstream.base_url())
+		.send()
+		.await
+		.unwrap();
+	let mut ep = endpoint(upstream.base_url());
+	ep.options.aws = Some(AwsCredentials {
+		region: "us-east-1".to_string(),
+		access_key_id: "AKIAIOSFODNN7EXAMPLE".to_string(),
+		secret_access_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".to_string(),
+		session_token: Some("FwoGZXIvYXdzEBYaD_SESSION_TOKEN_123456".to_string()),
+	});
+	let error = omniference::upstream::http_error(response, &ep, "bedrock").await;
+	match error {
+		AdapterError::Provider {
+			code,
+			message,
+			error_type,
+			param,
+			http_status,
+			..
+		} => {
+			assert_eq!(http_status, Some(400));
+			for field in [
+				code.as_str(),
+				message.as_str(),
+				error_type.as_deref().unwrap_or(""),
+				param.as_deref().unwrap_or(""),
+			] {
+				assert!(!field.contains("AKIAIOSFODNN7EXAMPLE"), "leaked access_key_id in {field}");
+				assert!(!field.contains("wJalrXUtnFEMI"), "leaked secret_access_key in {field}");
+				assert!(!field.contains("FwoGZXIvYXdzEBYaD_SESSION_TOKEN_123456"), "leaked session_token in {field}");
+				assert!(!field.contains("test-gemini-key"), "leaked api_key in {field}");
+			}
+			assert!(code.contains("[REDACTED]"), "expected redacted code, got {code}");
+		}
+		other => panic!("expected Provider error, got {other:?}"),
+	}
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn http_error_caps_oversized_error_body_reads() {
+	let huge = format!("leading error with test-gemini-key {}", "x".repeat(256 * 1024));
+	let (code, message, status) = provider(error_for(StatusCode::BAD_REQUEST, "text/plain", &huge).await);
+	assert_eq!(code, "400");
+	assert_eq!(status, Some(400));
+	assert!(message.starts_with("leading error with [REDACTED] "), "{message}");
+	assert!(message.chars().count() <= 1000);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn read_body_limited_rejects_content_length_and_chunked_overflows() {
+	use crate::common::upstream::Step;
+
+	// Content-Length overflow
+	let upstream = FakeUpstream::always(Reply::new(StatusCode::OK, "application/json", "x".repeat(256))).await;
+	let resp = reqwest::Client::builder().no_proxy().build().unwrap().get(upstream.base_url()).send().await.unwrap();
+	let err = omniference::adapter::read_body_limited(resp, 64).await.unwrap_err();
+	assert!(matches!(err, AdapterError::Http(msg) if msg.contains("exceeded maximum size")));
+
+	// Chunked response without Content-Length overflow
+	let chunked = FakeUpstream::always(
+		Reply::new(StatusCode::OK, "application/json", vec![b'a'; 40]).then(Step::Bytes(vec![b'b'; 40].into())),
+	)
+	.await;
+	let resp = reqwest::Client::builder().no_proxy().build().unwrap().get(chunked.base_url()).send().await.unwrap();
+	let err = omniference::adapter::read_body_limited(resp, 64).await.unwrap_err();
+	assert!(matches!(err, AdapterError::Http(msg) if msg.contains("exceeded maximum size")));
+
+	// Within limit succeeds
+	let resp = reqwest::Client::builder().no_proxy().build().unwrap().get(chunked.base_url()).send().await.unwrap();
+	let bytes = omniference::adapter::read_body_limited(resp, 80).await.unwrap();
+	assert_eq!(bytes.len(), 80);
+}

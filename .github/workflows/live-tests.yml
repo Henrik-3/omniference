@@ -23,11 +23,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-  OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-  OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-  MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
   LIVE_MODEL_ANTHROPIC: ${{ vars.LIVE_MODEL_ANTHROPIC }}
   LIVE_MODEL_GEMINI: ${{ vars.LIVE_MODEL_GEMINI }}
   LIVE_MODEL_OPENAI: ${{ vars.LIVE_MODEL_OPENAI }}
@@ -44,14 +39,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Live case matrix
         env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
           CASE_LIVE: "1"
           CASE_FILTER: ${{ inputs.case_filter }}
           CASE_RECORD: ${{ inputs.record && '1' || '' }}
@@ -60,6 +62,11 @@ jobs:
       - name: Live reasoning round trips
         if: ${{ !cancelled() }}
         env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
           LIVE_REASONING: "1"
         run: cargo test --test omniference_tests live_reasoning -- --ignored --nocapture
 
@@ -75,7 +82,7 @@ jobs:
 
       - name: Upload recorded fixtures
         if: ${{ !cancelled() && inputs.record }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: recorded-fixtures
           path: recorded-fixtures

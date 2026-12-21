@@ -220,6 +220,187 @@ mod http_endpoints {
 		let response = server.app().oneshot(Request::builder().uri("/health").body(Body::empty()).unwrap()).await.unwrap();
 		assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 	}
+
+	#[tokio::test]
+	async fn fallback_routes_require_authentication_and_preserve_skin_errors() {
+		let mut server = OmniferenceServer::new().with_security_config(ServerSecurityConfig {
+			bearer_token: Some("test-secret".to_string()),
+			..ServerSecurityConfig::default()
+		});
+		let app = server.app();
+
+		// Unauthenticated OpenAI unknown path -> 401 with OpenAI error JSON
+		let res = app
+			.clone()
+			.oneshot(Request::builder().uri("/api/openai/v1/does-not-exist").body(Body::empty()).unwrap())
+			.await
+			.unwrap();
+		assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+		let body = axum::body::to_bytes(res.into_body(), 10_000).await.unwrap();
+		let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+		assert_eq!(json["error"]["code"], "unauthorized");
+
+		// Unauthenticated Anthropic unknown path -> 401 with Anthropic error JSON
+		let res = app
+			.clone()
+			.oneshot(Request::builder().uri("/api/anthropic/v1/does-not-exist").body(Body::empty()).unwrap())
+			.await
+			.unwrap();
+		assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+		let body = axum::body::to_bytes(res.into_body(), 10_000).await.unwrap();
+		let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+		assert_eq!(json["type"], "error");
+		assert_eq!(json["error"]["type"], "authentication_error");
+
+		// Authenticated OpenAI unknown path -> 404 with OpenAI error JSON
+		let res = app
+			.clone()
+			.oneshot(
+				Request::builder()
+					.uri("/api/openai/v1/does-not-exist")
+					.header("authorization", "Bearer test-secret")
+					.body(Body::empty())
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(res.status(), StatusCode::NOT_FOUND);
+		let body = axum::body::to_bytes(res.into_body(), 10_000).await.unwrap();
+		let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+		assert_eq!(json["error"]["code"], "not_found");
+
+		// Authenticated Anthropic unknown path (via x-api-key) -> 404 with Anthropic error JSON
+		let res = app
+			.clone()
+			.oneshot(
+				Request::builder()
+					.uri("/api/anthropic/v1/does-not-exist")
+					.header("x-api-key", "test-secret")
+					.body(Body::empty())
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(res.status(), StatusCode::NOT_FOUND);
+		let body = axum::body::to_bytes(res.into_body(), 10_000).await.unwrap();
+		let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+		assert_eq!(json["type"], "error");
+		assert_eq!(json["error"]["type"], "not_found_error");
+	}
+
+	#[tokio::test]
+	async fn streaming_response_holds_concurrency_permit_until_completion_or_disconnect() {
+		use crate::common::upstream::{FakeUpstream, Reply, Step};
+		use omniference::types::{ProviderConfig, ProviderEndpoint, ProviderKind};
+		use std::collections::BTreeMap;
+		use std::time::Duration;
+
+		let first_chunk = "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4o-mini\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hi\"},\"finish_reason\":null}]}\n\n";
+		let final_chunk = "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4o-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+
+		let upstream = FakeUpstream::start(move |request| {
+			if request.method == axum::http::Method::GET {
+				return Reply::json(serde_json::json!({
+					"object": "list",
+					"data": [{"id": "gpt-4o-mini", "object": "model", "created": 1, "owned_by": "acme"}]
+				}));
+			}
+			Reply::sse(first_chunk.as_bytes().to_vec())
+				.then(Step::Delay(Duration::from_millis(350)))
+				.then(Step::Bytes(final_chunk.as_bytes().to_vec().into()))
+		})
+		.await;
+
+		let mut server = OmniferenceServer::new().with_security_config(ServerSecurityConfig {
+			max_concurrent_requests: 1,
+			..ServerSecurityConfig::default()
+		});
+		server
+			.add_provider(ProviderConfig {
+				name: "acme".to_string(),
+				endpoint: ProviderEndpoint {
+					kind: ProviderKind::OpenAICompat,
+					base_url: upstream.base_url(),
+					api_key: Some("test-key".to_string()),
+					extra_headers: BTreeMap::new(),
+					timeout: Some(5_000),
+					reported_cost: None,
+					protocols: Vec::new(),
+					paths: Default::default(),
+					chat_protocol: None,
+					options: Default::default(),
+				},
+				enabled: true,
+				catalog_provider_slug: None,
+				profile: None,
+				resolved_profile: None,
+			})
+			.await
+			.unwrap();
+		server.service().discover_models_for_provider("acme").await.unwrap();
+
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let addr = listener.local_addr().unwrap();
+		let server_task = tokio::spawn(async move {
+			let _ = server.serve_with_listener(listener).await;
+		});
+
+		let client = reqwest::Client::builder().no_proxy().build().unwrap();
+		let chat_url = format!("http://{addr}/api/openai-compatible/v1/chat/completions");
+		let fallback_url = format!("http://{addr}/api/openai/v1/does-not-exist");
+		let payload = serde_json::json!({
+			"model": "acme/gpt-4o-mini",
+			"messages": [{"role": "user", "content": "hi"}],
+			"stream": true
+		});
+
+		// 1. Open first stream and wait for headers + first SSE chunk to arrive.
+		let mut first = client.post(&chat_url).json(&payload).send().await.unwrap();
+		assert_eq!(first.status(), reqwest::StatusCode::OK);
+		let chunk = first.chunk().await.unwrap().expect("first SSE chunk");
+		assert!(!chunk.is_empty());
+
+		// 2. While first stream is open after headers flushed, second streaming request AND fallback route both get 429.
+		let second = client.post(&chat_url).json(&payload).send().await.unwrap();
+		assert_eq!(second.status(), reqwest::StatusCode::TOO_MANY_REQUESTS);
+		let second_body: serde_json::Value = second.json().await.unwrap();
+		assert_eq!(second_body["error"]["code"], "concurrency_limit");
+
+		let fallback = client.get(&fallback_url).send().await.unwrap();
+		assert_eq!(fallback.status(), reqwest::StatusCode::TOO_MANY_REQUESTS);
+
+		// 3. Drain first stream to completion; permit is released and a subsequent request succeeds.
+		while first.chunk().await.unwrap().is_some() {}
+		let mut after_complete = None;
+		for _ in 0..20 {
+			let resp = client.get(format!("http://{addr}/health")).send().await.unwrap();
+			if resp.status() == reqwest::StatusCode::OK {
+				after_complete = Some(resp.status());
+				break;
+			}
+			tokio::time::sleep(Duration::from_millis(25)).await;
+		}
+		assert_eq!(after_complete, Some(reqwest::StatusCode::OK));
+
+		// 4. Open another stream, read first chunk, then drop the client response mid-stream; permit frees promptly.
+		let mut disconnected = client.post(&chat_url).json(&payload).send().await.unwrap();
+		assert_eq!(disconnected.status(), reqwest::StatusCode::OK);
+		let _ = disconnected.chunk().await.unwrap().expect("first chunk");
+		drop(disconnected);
+
+		let mut after_disconnect = None;
+		for _ in 0..30 {
+			let resp = client.get(format!("http://{addr}/health")).send().await.unwrap();
+			if resp.status() == reqwest::StatusCode::OK {
+				after_disconnect = Some(resp.status());
+				break;
+			}
+			tokio::time::sleep(Duration::from_millis(25)).await;
+		}
+		assert_eq!(after_disconnect, Some(reqwest::StatusCode::OK));
+
+		server_task.abort();
+	}
 }
 
 #[cfg(test)]

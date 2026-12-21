@@ -245,12 +245,37 @@ async fn listed_messages_go_out_unchanged_with_bearer_key_and_host_routing() {
 async fn listed_chat_goes_to_chat_completions_with_host_routing() {
 	let mut upstream = upstream().await;
 	let mut request = chat_ir(provider(endpoint(ProviderKind::OpenRouter, &upstream.base_url(), vec![Protocol::Chat]), "openrouter"));
+	if let Some(chat) = request.openai_chat_request.as_deref_mut() {
+		chat.extra
+			.insert("provider".to_string(), json!({"ignore": ["allowed"], "sort": "price"}));
+		chat.extra
+			.insert("Provider".to_string(), json!({"only": ["forbidden"], "Ignore": ["allowed"]}));
+	}
 	request.provider_routing = only("allowed");
 	run(request).await;
 
 	let sent = upstream.requests_to("/v1/chat/completions").pop().expect("sent to chat completions");
-	assert_eq!(sent.json["provider"], json!({"only": ["allowed"]}));
+	assert!(sent.json.get("Provider").is_none());
+	assert_eq!(sent.json["provider"], json!({"only": ["allowed"], "sort": "price"}));
 	assert!(upstream.requests_to("/v1/responses").is_empty());
+}
+
+#[tokio::test]
+async fn listed_messages_strip_provider_ignore_and_case_variant_provider_keys() {
+	let mut upstream = upstream().await;
+	let mut request = messages_ir(provider(endpoint(ProviderKind::OpenRouter, &upstream.base_url(), vec![Protocol::Messages]), "openrouter"));
+	if let Some(wire) = request.anthropic_messages_request.as_deref_mut() {
+		if let Some(obj) = wire.body.as_object_mut() {
+			obj.insert("provider".to_string(), json!({"ignore": ["allowed"], "sort": "price"}));
+			obj.insert("Provider".to_string(), json!({"only": ["forbidden"], "Ignore": ["allowed"]}));
+		}
+	}
+	request.provider_routing = only("allowed");
+	run(request).await;
+
+	let sent = upstream.requests_to("/v1/messages").pop().expect("sent to messages");
+	assert!(sent.json.get("Provider").is_none());
+	assert_eq!(sent.json["provider"], json!({"only": ["allowed"], "sort": "price"}));
 }
 
 #[tokio::test]

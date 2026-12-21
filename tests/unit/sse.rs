@@ -135,6 +135,34 @@ fn reports_incomplete_trailing_event() {
 	assert!(!parser.has_remaining());
 }
 
+#[test]
+fn rejects_line_exceeding_max_event_bytes_and_caps_buffer() {
+	use omniference::sse::SseError;
+
+	let mut parser = SseParser::with_max_event_bytes(16);
+	assert!(parser.try_feed(b"data: 123456").unwrap().is_empty());
+	let err = parser.try_feed(b"78901234567890").unwrap_err();
+	assert_eq!(err, SseError::LineTooLong { limit: 16 });
+	assert!(parser.remaining().len() <= 16);
+
+	// A single oversized chunk without newlines is rejected before buffering past the cap.
+	let mut parser = SseParser::with_max_event_bytes(16);
+	let err = parser.try_feed(vec![b'a'; 1024]).unwrap_err();
+	assert_eq!(err, SseError::LineTooLong { limit: 16 });
+	assert!(parser.remaining().len() <= 16);
+}
+
+#[test]
+fn rejects_event_data_exceeding_max_event_bytes() {
+	use omniference::sse::SseError;
+
+	let mut parser = SseParser::with_max_event_bytes(20);
+	assert!(parser.try_feed(b"data: 1234567890\n").unwrap().is_empty());
+	assert!(parser.try_feed(b"data: 123456789\n").unwrap().is_empty());
+	let err = parser.try_feed(b"data: overflow\n").unwrap_err();
+	assert_eq!(err, SseError::EventTooLarge { limit: 20 });
+}
+
 mod properties {
 	use omniference::sse::{SseEvent, SseParser};
 	use proptest::prelude::*;

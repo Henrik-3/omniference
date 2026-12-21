@@ -47,7 +47,7 @@ pub(super) fn events(
 				crate::adapters::common::http::StreamRead::Fail(error) => Err(error)?,
 			};
 
-			let events = sse_parser.feed(&chunk);
+			let events = sse_parser.try_feed(&chunk).map_err(|error| AdapterError::http(error.to_string()))?;
 			if events.is_empty() {
 				continue;
 			}
