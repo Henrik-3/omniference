@@ -16,7 +16,7 @@ pub use openrouter_meta::{
 	EndpointPercentiles, OpenRouterCatalogModel, OpenRouterCatalogPricing, OpenRouterEndpoint, OpenRouterModelEndpoints, OpenRouterProvider, fetch_model_endpoints,
 	OpenRouterPricingOverride, endpoint_pricing, fetch_providers, fetch_public_models, fetch_user_models, pricing_from_catalog,
 };
-pub use schema::{CatalogEntry, ContextTier, Limits, ModelPricing, PRICING_REGIONS, PricingRates, RegionMultiplier, ServiceTierPricing, TimeWindow, Weekday};
+pub use schema::{CatalogEntry, ContextTier, Limits, ModelPricing, OptionalRates, PRICING_REGIONS, PricingRates, RegionMultiplier, ServiceTierPricing, TimeWindow, Weekday};
 
 use crate::types::{DiscoveredModel, Modality, ModelCapabilitiesWithModalities, ProviderConfig};
 use schema::CatalogKey;
@@ -238,13 +238,13 @@ impl Catalog {
 	pub async fn is_free(&self, provider: &ProviderConfig, model_id: &str) -> bool {
 		match self.effective_pricing(provider, model_id).await {
 			Some(pricing) => [
-				pricing.input_audio,
-				pricing.output_audio,
-				pricing.per_audio_second,
-				pricing.per_character,
-				pricing.per_request,
-				pricing.per_search,
-				pricing.per_page,
+				pricing.optional.input_audio,
+				pricing.optional.output_audio,
+				pricing.optional.per_audio_second,
+				pricing.optional.per_character,
+				pricing.optional.per_request,
+				pricing.optional.per_search,
+				pricing.optional.per_page,
 			]
 				.into_iter()
 				.flatten()

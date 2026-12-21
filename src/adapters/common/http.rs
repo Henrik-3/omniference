@@ -43,6 +43,20 @@ pub(crate) async fn send_with_timeout(
 	send(request, timeout, streaming).await
 }
 
+pub(crate) async fn send_json<T: serde::de::DeserializeOwned>(
+	request: reqwest::RequestBuilder,
+	endpoint: &crate::types::ProviderEndpoint,
+	provider_name: &str,
+	context: &str,
+) -> Result<T, AdapterError> {
+	let request = provider_headers(request, endpoint)?;
+	let response = send_with_timeout(request, endpoint, false).await?;
+	if !response.status().is_success() {
+		return Err(crate::adapters::common::upstream::http_error(response, endpoint, provider_name).await);
+	}
+	read_json_limited(response, &format!("Failed to parse {context}")).await
+}
+
 async fn send(request: reqwest::RequestBuilder, timeout: Option<std::time::Duration>, streaming: bool) -> Result<reqwest::Response, AdapterError> {
 	if streaming {
 		let result = match timeout {

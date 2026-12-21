@@ -14,7 +14,7 @@ use crate::types::{
 	DecisionQuestionKind, DecisionRequestIR, DecisionResponse, Embedding, EmbeddingRequestIR, EmbeddingResponse, EmbeddingVector, ImageInput, ImageOperation,
 	ImageRequestIR, ImageResponse, ModelRef, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, TranscriptionOperation, TranscriptionRequestIR,
 };
-use futures::stream::BoxStream;
+use futures_util::stream::BoxStream;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -544,7 +544,7 @@ pub(crate) async fn transcription(request: TranscriptionRequestIR) -> Result<Byt
 	Ok(ByteStreamResponse {
 		content_type,
 		provider_cost,
-		body: Box::pin(futures::stream::iter(events)),
+		body: Box::pin(futures_util::stream::iter(events)),
 	})
 }
 

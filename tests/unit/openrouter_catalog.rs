@@ -27,7 +27,7 @@ mod openrouter_catalog_meta {
 
 		assert!((pricing.input - 2.5).abs() < 1e-9, "input rate per million");
 		assert!((pricing.output - 10.0).abs() < 1e-9, "output rate per million");
-		assert!((pricing.cache_read.unwrap() - 1.25).abs() < 1e-9, "cache read rate per million");
+		assert!((pricing.optional.cache_read.unwrap() - 1.25).abs() < 1e-9, "cache read rate per million");
 	}
 
 	#[test]

@@ -3,7 +3,7 @@
 use crate::common::upstream::{FakeUpstream, Reply};
 use axum::http::StatusCode;
 use omniference::{
-	adapter::AdapterError,
+	adapters::AdapterError,
 	types::{ProviderEndpoint, ProviderKind},
 };
 use std::collections::BTreeMap;

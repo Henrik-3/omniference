@@ -118,18 +118,23 @@ fn v2_cost(cost: &Value) -> RawCost {
 	let text_input = side("/text/input");
 	let text_output = side("/text/output");
 	let mut raw = RawCost {
-		input: price(text_input),
-		// Only image models price image output by the token, and their output tokens are image tokens.
-		output: price(side("/image/output")).or(price(text_output)),
-		cache_read: text_input.and_then(cache_read),
-		cache_write: text_input.and_then(cache_write),
-		cache_write_1h: text_input.and_then(cache_write_1h),
-		reasoning: text_output.and_then(|output| output.get("reasoning")).and_then(Value::as_f64),
-		input_audio: price(side("/audio/input")),
-		output_audio: price(side("/audio/output")),
-		per_audio_second: unit_price("/audio/input", "second").or_else(|| unit_price("/audio/input", "minute").map(|per_minute| per_minute / 60.0)),
-		per_character: unit_price("/text/input", "character").map(|per_million| per_million / 1_000_000.0),
-		per_search: cost.pointer("/web_search/price").and_then(Value::as_f64).map(|per_thousand| per_thousand / 1000.0),
+		rates: PricingRates {
+			input: price(text_input),
+			// Only image models price image output by the token, and their output tokens are image tokens.
+			output: price(side("/image/output")).or(price(text_output)),
+			optional: super::schema::OptionalRates {
+				cache_read: text_input.and_then(cache_read),
+				cache_write: text_input.and_then(cache_write),
+				cache_write_1h: text_input.and_then(cache_write_1h),
+				reasoning: text_output.and_then(|output| output.get("reasoning")).and_then(Value::as_f64),
+				input_audio: price(side("/audio/input")),
+				output_audio: price(side("/audio/output")),
+				per_audio_second: unit_price("/audio/input", "second").or_else(|| unit_price("/audio/input", "minute").map(|per_minute| per_minute / 60.0)),
+				per_character: unit_price("/text/input", "character").map(|per_million| per_million / 1_000_000.0),
+				per_search: cost.pointer("/web_search/price").and_then(Value::as_f64).map(|per_thousand| per_thousand / 1000.0),
+				..super::schema::OptionalRates::default()
+			},
+		},
 		tiers: context_tiers(cost),
 		windows: time_windows(cost),
 		service_tiers: service_tier_prices(cost),
@@ -138,10 +143,15 @@ fn v2_cost(cost: &Value) -> RawCost {
 		..RawCost::default()
 	};
 	// v2 leaves out the token prices of models billed by another unit, where v1 wrote 0.
-	let other_rates = [raw.output_audio, raw.input_audio, raw.per_audio_second, raw.per_character];
-	if raw.input.is_some() || raw.output.is_some() || other_rates.iter().any(Option::is_some) {
-		raw.input.get_or_insert(0.0);
-		raw.output.get_or_insert(0.0);
+	let other_rates = [
+		raw.rates.optional.output_audio,
+		raw.rates.optional.input_audio,
+		raw.rates.optional.per_audio_second,
+		raw.rates.optional.per_character,
+	];
+	if raw.rates.input.is_some() || raw.rates.output.is_some() || other_rates.iter().any(Option::is_some) {
+		raw.rates.input.get_or_insert(0.0);
+		raw.rates.output.get_or_insert(0.0);
 	}
 	raw
 }
@@ -169,41 +179,51 @@ fn cache_write_1h(prices: &Value) -> Option<f64> {
 	cache_price(prices, "write")?.get("1h")?.as_f64()
 }
 
-/// Overrides that apply above a context size become context tiers (`gt N` is v1's `size: N`).
-fn context_tiers(cost: &Value) -> Vec<RawCostTier> {
-	let mut tiers: BTreeMap<u32, RawCostTier> = BTreeMap::new();
+fn apply_override_price(pointer: &str, over: &Value, rates: &mut PricingRates) {
+	let price = over.get("price").and_then(Value::as_f64);
+	match pointer {
+		"/text/input" => {
+			rates.input = price;
+			rates.optional.cache_read = cache_read(over);
+			rates.optional.cache_write = cache_write(over);
+			rates.optional.cache_write_1h = cache_write_1h(over);
+		}
+		"/text/output" => {
+			rates.output = price;
+			rates.optional.reasoning = over.get("reasoning").and_then(Value::as_f64);
+		}
+		"/audio/input" => rates.optional.input_audio = price,
+		_ => rates.optional.output_audio = price,
+	}
+}
+
+fn for_each_price_override(cost: &Value, mut on_override: impl FnMut(&Value, &dyn Fn(&mut PricingRates))) {
 	for pointer in ["/text/input", "/text/output", "/audio/input", "/audio/output"] {
 		let Some(side) = cost.pointer(pointer).filter(|side| side.get("unit").is_none()) else {
 			continue;
 		};
 		for over in side.get("overrides").and_then(Value::as_array).into_iter().flatten() {
-			let Some(size) = over.get("when").and_then(context_size) else {
-				continue;
-			};
-			let tier = tiers.entry(size).or_insert_with(|| RawCostTier {
-				tier: Some(RawTierSelector {
-					tier_type: Some("context".to_string()),
-					size: Some(size),
-				}),
-				..RawCostTier::default()
-			});
-			let price = over.get("price").and_then(Value::as_f64);
-			match pointer {
-				"/text/input" => {
-					tier.input = price;
-					tier.cache_read = cache_read(over);
-					tier.cache_write = cache_write(over);
-					tier.cache_write_1h = cache_write_1h(over);
-				}
-				"/text/output" => {
-					tier.output = price;
-					tier.reasoning = over.get("reasoning").and_then(Value::as_f64);
-				}
-				"/audio/input" => tier.input_audio = price,
-				_ => tier.output_audio = price,
-			}
+			on_override(over, &|rates| apply_override_price(pointer, over, rates));
 		}
 	}
+}
+
+/// Overrides that apply above a context size become context tiers (`gt N` is v1's `size: N`).
+fn context_tiers(cost: &Value) -> Vec<RawCostTier> {
+	let mut tiers: BTreeMap<u32, RawCostTier> = BTreeMap::new();
+	for_each_price_override(cost, |over, apply| {
+		let Some(size) = over.get("when").and_then(context_size) else {
+			return;
+		};
+		let tier = tiers.entry(size).or_insert_with(|| RawCostTier {
+			tier: Some(RawTierSelector {
+				tier_type: Some("context".to_string()),
+				size: Some(size),
+			}),
+			..RawCostTier::default()
+		});
+		apply(&mut tier.rates);
+	});
 	tiers.into_values().collect()
 }
 
@@ -287,67 +307,33 @@ fn region_condition(when: &Value) -> Option<(Vec<String>, bool)> {
 /// tier's own context tiers, each keeping the rates of the tiers below that it does not set).
 fn service_tier_prices(cost: &Value) -> BTreeMap<String, ServiceTierPricing> {
 	let mut tiers: BTreeMap<String, ServiceTierPricing> = BTreeMap::new();
-	for pointer in ["/text/input", "/text/output", "/audio/input", "/audio/output"] {
-		let Some(side) = cost.pointer(pointer).filter(|side| side.get("unit").is_none()) else {
-			continue;
+	for_each_price_override(cost, |over, apply| {
+		let Some((name, context)) = over.get("when").and_then(service_tier_of) else {
+			return;
 		};
-		for over in side.get("overrides").and_then(Value::as_array).into_iter().flatten() {
-			let Some((name, context)) = over.get("when").and_then(service_tier_of) else {
-				continue;
-			};
-			let tier = tiers.entry(name.to_string()).or_default();
-			let mut rates = match context {
-				None => tier.rates.clone(),
-				Some(size) => tier.tiers.iter().find(|tier| tier.min_context_tokens == size).map(ContextTier::rates).unwrap_or_default(),
-			};
-			let price = over.get("price").and_then(Value::as_f64);
-			match pointer {
-				"/text/input" => {
-					rates.input = price;
-					rates.cache_read = cache_read(over);
-					rates.cache_write = cache_write(over);
-					rates.cache_write_1h = cache_write_1h(over);
-				}
-				"/text/output" => {
-					rates.output = price;
-					rates.reasoning = over.get("reasoning").and_then(Value::as_f64);
-				}
-				"/audio/input" => rates.input_audio = price,
-				_ => rates.output_audio = price,
-			}
-			match context {
-				None => tier.rates = rates,
-				Some(size) => {
-					tier.tiers.retain(|tier| tier.min_context_tokens != size);
+		let tier = tiers.entry(name.to_string()).or_default();
+		match context {
+			None => apply(&mut tier.rates),
+			Some(size) => {
+				if let Some(existing) = tier.tiers.iter_mut().find(|tier| tier.min_context_tokens == size) {
+					apply(&mut existing.rates);
+				} else {
+					let mut rates = PricingRates::default();
+					apply(&mut rates);
 					tier.tiers.push(ContextTier {
 						min_context_tokens: size,
-						input: rates.input,
-						output: rates.output,
-						cache_read: rates.cache_read,
-						cache_write: rates.cache_write,
-						cache_write_1h: rates.cache_write_1h,
-						reasoning: rates.reasoning,
-						input_audio: rates.input_audio,
-						output_audio: rates.output_audio,
-						..ContextTier::default()
+						rates,
 					});
 					tier.tiers.sort_by_key(|tier| tier.min_context_tokens);
 				}
 			}
 		}
-	}
+	});
 	for service in tiers.values_mut() {
 		let mut below = PricingRates::default();
 		for tier in &mut service.tiers {
-			tier.input = tier.input.or(below.input);
-			tier.output = tier.output.or(below.output);
-			tier.cache_read = tier.cache_read.or(below.cache_read);
-			tier.cache_write = tier.cache_write.or(below.cache_write);
-			tier.cache_write_1h = tier.cache_write_1h.or(below.cache_write_1h);
-			tier.reasoning = tier.reasoning.or(below.reasoning);
-			tier.input_audio = tier.input_audio.or(below.input_audio);
-			tier.output_audio = tier.output_audio.or(below.output_audio);
-			below = tier.rates();
+			tier.rates = tier.rates.or(&below);
+			below = tier.rates.clone();
 		}
 	}
 	tiers
@@ -405,31 +391,12 @@ fn time_windows(cost: &Value) -> Vec<TimeWindow> {
 			windows.extend(windows_for(&time, None, Some(factor), &modalities));
 		}
 	}
-	for pointer in ["/text/input", "/text/output", "/audio/input", "/audio/output"] {
-		let Some(side) = cost.pointer(pointer).filter(|side| side.get("unit").is_none()) else {
-			continue;
-		};
-		for over in side.get("overrides").and_then(Value::as_array).into_iter().flatten() {
-			let Some(time) = over.get("when").and_then(time_set) else { continue };
-			let mut rates = PricingRates::default();
-			let price = over.get("price").and_then(Value::as_f64);
-			match pointer {
-				"/text/input" => {
-					rates.input = price;
-					rates.cache_read = cache_read(over);
-					rates.cache_write = cache_write(over);
-					rates.cache_write_1h = cache_write_1h(over);
-				}
-				"/text/output" => {
-					rates.output = price;
-					rates.reasoning = over.get("reasoning").and_then(Value::as_f64);
-				}
-				"/audio/input" => rates.input_audio = price,
-				_ => rates.output_audio = price,
-			}
-			windows.extend(windows_for(&time, Some(rates), None, &[]));
-		}
-	}
+	for_each_price_override(cost, |over, apply| {
+		let Some(time) = over.get("when").and_then(time_set) else { return };
+		let mut rates = PricingRates::default();
+		apply(&mut rates);
+		windows.extend(windows_for(&time, Some(rates), None, &[]));
+	});
 	windows
 }
 

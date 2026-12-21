@@ -2,6 +2,24 @@
 
 use axum::response::Response;
 
+/// Shared input validation error for non-chat skin endpoints.
+#[derive(Debug, thiserror::Error)]
+pub enum SkinInputError {
+	#[error(transparent)]
+	Json(#[from] serde_json::Error),
+	#[error("{0}")]
+	Invalid(String),
+}
+
+impl SkinInputError {
+	pub(crate) fn into_response(self, ctx: &crate::skins::common::context::SkinContext) -> Response {
+		match self {
+			Self::Json(error) => ctx.handle_json_error(error),
+			Self::Invalid(message) => crate::skins::openai::errors::invalid_body(axum::http::StatusCode::BAD_REQUEST, message),
+		}
+	}
+}
+
 /// Adds `error`'s upstream retry hints (`retry-after`, `x-should-retry`, the upstream request ID
 /// under the protocol's `request_id_header`) to an error response.
 pub(crate) fn with_upstream_hints(mut response: Response, error: &crate::adapters::InferenceError, request_id_header: &'static str) -> Response {

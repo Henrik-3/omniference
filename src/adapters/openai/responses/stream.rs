@@ -1,6 +1,7 @@
 //! The provider's stream → IR stream events.
 
 use super::*;
+use crate::adapters::openai::shared::{SseBatch, SseEventReader};
 
 #[derive(serde::Deserialize)]
 struct EventTypeProbe {
@@ -19,17 +20,16 @@ fn is_response_completed_json(json_str: &str) -> bool {
 
 /// Reads a Responses SSE stream into IR events; with `preserve_openai_wire` the raw events are relayed too.
 pub(super) fn events(
-	mut resp: reqwest::Response,
+	resp: reqwest::Response,
 	timeout: Option<std::time::Duration>,
 	cancel: CancellationToken,
 	dialect: &'static dyn ResponsesDialect,
 	preserve_openai_wire: bool,
 	reported_cost: Option<crate::reported_cost::ReportedCost>,
+	header_cost: Option<CostDetails>,
 ) -> impl futures_util::Stream<Item = Result<StreamEvent, AdapterError>> {
-	let header_cost = reported_cost.as_ref().and_then(|config| config.read_headers(resp.headers()));
 	async_stream::try_stream! {
 		use crate::types::providers::openai::ResponsesStreamEvent;
-		use crate::adapters::common::sse::SseParser;
 
 		let mut tool_calls_buffer: HashMap<String, (String, String)> = HashMap::new();
 		let mut tool_names: HashMap<String, String> = HashMap::new();
@@ -37,32 +37,21 @@ pub(super) fn events(
 		let mut tool_started: HashSet<String> = HashSet::new();
 		let mut streamed_text_items: HashSet<String> = HashSet::new();
 		let mut reasoning_seen = false;
-		let mut sse_parser = SseParser::new();
+		let mut reader = SseEventReader::new(resp, timeout, cancel);
 		let mut cost_seen = header_cost.is_some();
 		if let Some(cost) = header_cost {
 			yield StreamEvent::Cost { cost };
 		}
 
-		let mut body_ended = false;
 		loop {
-			if body_ended {
-				break;
-			}
-			let chunk = match crate::adapters::common::http::read_stream_chunk(&mut resp, timeout, &cancel).await {
-				crate::adapters::common::http::StreamRead::Chunk(chunk) => chunk,
-				// A last event without its closing blank line still counts.
-				crate::adapters::common::http::StreamRead::End => {
-					body_ended = true;
-					bytes::Bytes::from_static(b"\n\n")
-				}
-				crate::adapters::common::http::StreamRead::Stop(event) => {
+			let events = match reader.next_batch().await? {
+				SseBatch::Events(events) => events,
+				SseBatch::Stop(event) => {
 					yield event;
 					return;
 				}
-				crate::adapters::common::http::StreamRead::Fail(error) => Err(error)?,
+				SseBatch::End => break,
 			};
-
-			let events = sse_parser.try_feed(&chunk).map_err(|error| AdapterError::http(error.to_string()))?;
 			if events.is_empty() {
 				continue;
 			}
@@ -225,7 +214,8 @@ pub(super) fn events(
 							}
 							ResponsesStreamEvent::ResponseCompleted { response, .. } => {
 								if let Some(usage) = response.usage {
-									let reasoning_tokens = usage.output_tokens_details
+									let reasoning_tokens = usage
+										.output_tokens_details
 										.as_ref()
 										.map(|details| details.reasoning_tokens as u32)
 										.unwrap_or(0);
@@ -234,32 +224,17 @@ pub(super) fn events(
 										.as_ref()
 										.map(|details| details.cached_tokens as u32)
 										.unwrap_or(0);
-
 									let cache_write_tokens = usage.input_tokens_details.as_ref().and_then(|details| details.cache_write_tokens).unwrap_or(0);
 									let service_tier = response.service_tier.clone();
-
-									yield StreamEvent::Tokens {
-										input: usage.input_tokens,
-										output: usage.output_tokens,
-									};
-
-									if reasoning_tokens > 0 || cached_tokens > 0 || cache_write_tokens > 0 || service_tier.is_some() {
-										yield StreamEvent::OpenAIMetadata {
-											system_fingerprint: None,
-											service_tier,
-											prompt_tokens_details: (cached_tokens > 0 || cache_write_tokens > 0).then_some(crate::types::PromptTokensDetails {
-												cached_tokens,
-												audio_tokens: 0,
-												cache_write_tokens,
-												cache_write_1h_tokens: 0,
-											}),
-											completion_tokens_details: (reasoning_tokens > 0).then_some(crate::types::CompletionTokensDetails {
-												reasoning_tokens,
-												accepted_prediction_tokens: 0,
-												audio_tokens: 0,
-												rejected_prediction_tokens: 0,
-											}),
-										};
+									for event in usage_events(
+										usage.input_tokens,
+										usage.output_tokens,
+										cached_tokens,
+										cache_write_tokens,
+										reasoning_tokens,
+										service_tier,
+									) {
+										yield event;
 									}
 								}
 								for item in &response.output {

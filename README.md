@@ -10,7 +10,7 @@ A flexible, multi-protocol inference engine that provides a unified interface fo
 - **Streaming support**: Real-time streaming responses from AI models  
 - Long generations should use streaming, since non-streaming responses send no bytes until done and intermediate proxies (nginx/ALB/Cloudflare idle timeouts ~60-100s) or client SDK timeouts may cut them.
 - **OpenAI-compatible API**: Drop-in replacement for OpenAI's API
-- **Multiple interfaces**: HTTP server, Discord bot, CLI, library usage
+- **Multiple interfaces**: HTTP server, CLI, library usage
 - **Embeddable**: Can be integrated into existing Axum applications
 - **Async/await**: Built on Tokio for high-performance async operations
 - **Type-safe**: Strong typing throughout the library
@@ -21,7 +21,7 @@ The library is organized in layers:
 
 - **Core Layer**: Router, adapters, and types (pure inference logic)
 - **Service Layer**: Provider management and model resolution  
-- **Interface Layer**: HTTP APIs, Discord bot, CLI, etc.
+- **Interface Layer**: HTTP APIs, CLI, etc.
 - **Application Layer**: Full server or embeddable components
 
 ## Quick Start
@@ -156,29 +156,6 @@ async fn main() -> anyhow::Result<()> {
 }
 ```
 
-#### 4. Discord Bot Integration
-
-Create a Discord bot with AI capabilities
-
-```toml
-[dependencies]
-omniference = { version = "0.1.0" }
-```
-
-```rust
-use omniference::{OmniferenceEngine, types::{ProviderConfig, ProviderKind, ProviderEndpoint}};
-use std::sync::Arc;
-
-// Set up engine in your Discord bot handler
-let mut engine = OmniferenceEngine::new();
-engine.register_provider(ProviderConfig {
-    // ... provider configuration
-}).await?;
-
-// Use in message handlers
-let response = engine.chat_complete(request).await?;
-```
-
 ## Examples
 
 The crate includes several examples:
@@ -186,7 +163,6 @@ The crate includes several examples:
 - `cargo run --example library_usage` - Basic library usage
 - `cargo run --example embedded_axum` - Embed in existing Axum app
 - `cargo run --example standalone_server` - Run as standalone server
-- `cargo run --example discord_bot` - Discord bot integration
 
 ## API Endpoints
 
@@ -216,7 +192,6 @@ Key variables:
 - `OLLAMA_BASE_URL` (default `http://localhost:11434`)
 - `OPENAI_BASE_URL` (default `https://api.openai.com`)
 - `OPENAI_API_KEY` (required for OpenAI-compatible examples)
-- `DISCORD_TOKEN` (required for the Discord example)
 - `SERVER_ADDR` and `EMBEDDED_SERVER_ADDR` to change example ports
 
 ### Provider Configuration
@@ -267,15 +242,12 @@ cargo test
 # Run examples
 cargo run --example library_usage
 cargo run --example standalone_server
-
-# Run with Discord support
-cargo run --example discord_bot --features discord
 ```
 
 ## Features
 
 - `default`: Core functionality without optional dependencies
-- `discord`: Enables Discord bot integration with Serenity
+- `google-auth`: Enables Google Application Default Credentials support
 
 ## License
 

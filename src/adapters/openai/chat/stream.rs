@@ -1,24 +1,51 @@
 //! The provider's stream → IR stream events.
 
 use super::*;
+use crate::adapters::openai::shared::{SseBatch, SseEventReader};
+
+fn flush_pending_events(
+	reasoning_blocks: &mut crate::types::ReasoningAccumulator,
+	unsigned_reasoning: &mut String,
+	tool_calls_buffer: &BTreeMap<u32, OpenAIToolCall>,
+	started_tool_calls: &mut std::collections::BTreeSet<u32>,
+) -> Vec<StreamEvent> {
+	let mut out = Vec::new();
+	for block in reasoning_blocks.flush_with_unsigned(unsigned_reasoning) {
+		out.push(StreamEvent::ReasoningBlock { block });
+	}
+	for (index, tool_call) in tool_calls_buffer {
+		if started_tool_calls.insert(*index) {
+			out.push(StreamEvent::ToolCallStart {
+				id: tool_call.id.clone(),
+				name: tool_call.function.name.clone(),
+				args_json: serde_json::Value::Object(serde_json::Map::new()),
+			});
+		}
+		let args_json = crate::adapters::common::tools::tool_arguments(&tool_call.function.arguments);
+		out.push(StreamEvent::ToolCallEnd {
+			id: tool_call.id.clone(),
+			args_json,
+		});
+	}
+	out
+}
 
 /// Reads a Chat Completions SSE stream into IR events; with `preserve_openai_wire` the raw chunks are relayed too.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn events(
-	mut resp: reqwest::Response,
+	resp: reqwest::Response,
 	timeout: Option<std::time::Duration>,
 	cancel: CancellationToken,
 	dialect: &'static dyn ChatDialect,
 	preserve_openai_wire: bool,
 	reported_cost: Option<crate::reported_cost::ReportedCost>,
+	header_cost: Option<CostDetails>,
 	declared_tools: std::collections::HashSet<String>,
 ) -> impl futures_util::Stream<Item = Result<StreamEvent, AdapterError>> {
-	let header_cost = reported_cost.as_ref().and_then(|config| config.read_headers(resp.headers()));
 	async_stream::try_stream! {
-		use crate::adapters::common::sse::SseParser;
-
 		let mut tool_calls_buffer: BTreeMap<u32, OpenAIToolCall> = BTreeMap::new();
 		let mut started_tool_calls = std::collections::BTreeSet::<u32>::new();
-		let mut sse_parser = SseParser::new();
+		let mut reader = SseEventReader::new(resp, timeout, cancel);
 		let mut unsigned_reasoning = String::new();
 		let mut reasoning_blocks = crate::types::ReasoningAccumulator::default();
 		let mut cost_seen = header_cost.is_some();
@@ -28,43 +55,22 @@ pub(super) fn events(
 			yield StreamEvent::Cost { cost };
 		}
 
-		let mut body_ended = false;
 		loop {
-			if body_ended {
-				break;
-			}
-			let chunk = match crate::adapters::common::http::read_stream_chunk(&mut resp, timeout, &cancel).await {
-				crate::adapters::common::http::StreamRead::Chunk(chunk) => chunk,
-				// A last event without its closing blank line still counts.
-				crate::adapters::common::http::StreamRead::End => {
-					body_ended = true;
-					bytes::Bytes::from_static(b"\n\n")
-				}
-				crate::adapters::common::http::StreamRead::Stop(event) => {
+			let events = match reader.next_batch().await? {
+				SseBatch::Events(events) => events,
+				SseBatch::Stop(event) => {
 					yield event;
 					return;
 				}
-				crate::adapters::common::http::StreamRead::Fail(error) => Err(error)?,
+				SseBatch::End => break,
 			};
-
-			let events = sse_parser.try_feed(&chunk).map_err(|error| AdapterError::http(error.to_string()))?;
 
 			for sse_event in events {
 				let json_str = &sse_event.data;
 
 				if json_str == "[DONE]" {
-					for block in reasoning_blocks.flush_with_unsigned(&mut unsigned_reasoning) {
-						yield StreamEvent::ReasoningBlock { block };
-					}
-					for (index, tool_call) in &tool_calls_buffer {
-						if started_tool_calls.insert(*index) {
-							yield StreamEvent::ToolCallStart { id: tool_call.id.clone(), name: tool_call.function.name.clone(), args_json: serde_json::Value::Object(serde_json::Map::new()) };
-						}
-						let args_json = crate::adapters::common::tools::tool_arguments(&tool_call.function.arguments);
-						yield StreamEvent::ToolCallEnd {
-							id: tool_call.id.clone(),
-							args_json,
-						};
+					for event in flush_pending_events(&mut reasoning_blocks, &mut unsigned_reasoning, &tool_calls_buffer, &mut started_tool_calls) {
+						yield event;
 					}
 					yield StreamEvent::Done;
 					return;
@@ -263,19 +269,8 @@ pub(super) fn events(
 			return;
 		}
 
-		for block in reasoning_blocks.flush_with_unsigned(&mut unsigned_reasoning) {
-			yield StreamEvent::ReasoningBlock { block };
-		}
-
-		for (index, tool_call) in &tool_calls_buffer {
-			if started_tool_calls.insert(*index) {
-				yield StreamEvent::ToolCallStart { id: tool_call.id.clone(), name: tool_call.function.name.clone(), args_json: serde_json::Value::Object(serde_json::Map::new()) };
-			}
-			let args_json = crate::adapters::common::tools::tool_arguments(&tool_call.function.arguments);
-			yield StreamEvent::ToolCallEnd {
-				id: tool_call.id.clone(),
-				args_json,
-			};
+		for event in flush_pending_events(&mut reasoning_blocks, &mut unsigned_reasoning, &tool_calls_buffer, &mut started_tool_calls) {
+			yield event;
 		}
 
 		yield StreamEvent::Done;

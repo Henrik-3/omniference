@@ -52,48 +52,30 @@ impl ChatAdapter for OpenRouterAdapter {
 
 	async fn discover_models(&self, provider_name: &str, endpoint: &ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
 		let endpoint = &attributed(endpoint);
-		let client = crate::adapters::common::http::shared_http_client().clone();
+		let client = crate::adapters::common::http::shared_http_client();
 		// Use /api/v1/models/user to respect user settings
-		let url = endpoint.url("/v1/models/user");
-
-		let mut request = client.get(&url).query(&[("output_modalities", DISCOVERED_MODALITIES)]);
-
+		let mut request = client
+			.get(endpoint.url("/v1/models/user"))
+			.query(&[("output_modalities", DISCOVERED_MODALITIES)]);
 		if let Some(api_key) = &endpoint.api_key {
 			request = request.header("Authorization", format!("Bearer {}", api_key));
 		}
 
-		for (key, value) in &endpoint.extra_headers {
-			request = request.header(key, value);
-		}
-
-		let resp = crate::adapters::common::http::send_with_timeout(request, endpoint, false).await?;
-
-		if !resp.status().is_success() {
-			return Err(crate::adapters::common::upstream::http_error(resp, endpoint, provider_name).await);
-		}
-
-		let models_response: OpenRouterModelsResponse = read_json_limited(resp, "Failed to parse models response").await?;
+		let models_response: OpenRouterModelsResponse = crate::adapters::common::http::send_json(request, endpoint, provider_name, "models response").await?;
 
 		let discovered_models: Vec<DiscoveredModel> = models_response
 			.data
 			.into_iter()
 			.map(|model| {
 				let capabilities = self.live_model_facts(&model);
-				DiscoveredModel {
-					source_model: None,
-					id: format!("{}/{}", provider_name.to_lowercase(), model.id),
-					name: model.name,
-					provider_name: provider_name.to_string(),
-					provider_kind: ProviderKind::OpenRouter,
-					input_modalities: capabilities.input_modalities,
-					output_modalities: capabilities.output_modalities,
-					capabilities: capabilities.capabilities,
-					context_length: capabilities.context_length,
-					max_tokens: capabilities.max_tokens,
-					pricing: self.live_pricing(&model.pricing),
-					reasoning_budget: None,
-					chat_protocol: None,
-				}
+				let mut discovered = DiscoveredModel::text(provider_name, ProviderKind::OpenRouter, &model.id, model.name);
+				discovered.input_modalities = capabilities.input_modalities;
+				discovered.output_modalities = capabilities.output_modalities;
+				discovered.capabilities = capabilities.capabilities;
+				discovered.context_length = capabilities.context_length;
+				discovered.max_tokens = capabilities.max_tokens;
+				discovered.pricing = self.live_pricing(&model.pricing);
+				discovered
 			})
 			.collect();
 
@@ -186,18 +168,11 @@ impl ChatAdapter for OpenRouterAdapter {
 
 	async fn discover_image_models(&self, provider_name: &str, endpoint_config: &ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
 		let endpoint_config = &attributed(endpoint_config);
-		let mut call = provider_request(
-			crate::adapters::common::http::shared_http_client().get(endpoint_config.url("v1/images/models")),
-			endpoint_config,
-		)?;
+		let mut call = crate::adapters::common::http::shared_http_client().get(endpoint_config.url("v1/images/models"));
 		if let Some(api_key) = &endpoint_config.api_key {
 			call = call.bearer_auth(api_key);
 		}
-		let response = call.send().await.map_err(|error| AdapterError::http(error.to_string()))?;
-		if !response.status().is_success() {
-			return Err(crate::adapters::common::upstream::http_error(response, endpoint_config, provider_name).await);
-		}
-		let value: Value = read_json_limited(response, "Failed to parse image models response").await?;
+		let value: Value = crate::adapters::common::http::send_json(call, endpoint_config, provider_name, "image models response").await?;
 		let models = value
 			.get("data")
 			.or_else(|| value.get("models"))
@@ -218,25 +193,15 @@ impl ChatAdapter for OpenRouterAdapter {
 						.iter()
 						.any(|modality| modality.as_str().is_some_and(|value| value.eq_ignore_ascii_case("image")))
 				});
-				Some(DiscoveredModel {
-					source_model: None,
-					id: format!("{}/{}", provider_name.to_ascii_lowercase(), id),
-					name: name.to_string(),
-					provider_name: provider_name.to_string(),
-					provider_kind: ProviderKind::OpenRouter,
-					input_modalities: if can_edit { vec![Modality::Text, Modality::Image] } else { vec![Modality::Text] },
-					output_modalities: vec![Modality::Image],
-					capabilities: if can_edit {
-						vec![ModelCapabilities::ImageGeneration, ModelCapabilities::ImageEditing]
-					} else {
-						vec![ModelCapabilities::ImageGeneration]
-					},
-					context_length: None,
-					max_tokens: None,
-					pricing: None,
-					reasoning_budget: None,
-					chat_protocol: None,
-				})
+				let mut discovered = DiscoveredModel::text(provider_name, ProviderKind::OpenRouter, id, name);
+				discovered.input_modalities = if can_edit { vec![Modality::Text, Modality::Image] } else { vec![Modality::Text] };
+				discovered.output_modalities = vec![Modality::Image];
+				discovered.capabilities = if can_edit {
+					vec![ModelCapabilities::ImageGeneration, ModelCapabilities::ImageEditing]
+				} else {
+					vec![ModelCapabilities::ImageGeneration]
+				};
+				Some(discovered)
 			})
 			.collect())
 	}

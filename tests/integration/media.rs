@@ -165,7 +165,10 @@ async fn rerank_route_relays_upstream_json_and_records_catalog_cost() {
 			"gpt-4o-mini",
 			ModelPricing {
 				input: 2.0,
-				per_request: Some(0.001),
+				optional: omniference::catalog::OptionalRates {
+					per_request: Some(0.001),
+					..Default::default()
+				},
 				..Default::default()
 			},
 		)
@@ -210,7 +213,13 @@ async fn ocr_prices_a_discovered_model_id_by_its_native_id() {
 	.await;
 	let (server, sink) = server(ProviderKind::OpenAICompat, upstream.base_url(), ServerSecurityConfig::default()).await;
 	let service = server.service();
-	let pricing = ModelPricing { per_page: Some(0.002), ..Default::default() };
+	let pricing = ModelPricing {
+		optional: omniference::catalog::OptionalRates {
+			per_page: Some(0.002),
+			..Default::default()
+		},
+		..Default::default()
+	};
 	service.catalog().set_pricing_override("up", "mistral-ocr-2512", pricing).await;
 	let provider = provider(ProviderKind::OpenAICompat, upstream.base_url());
 	let request = OcrRequestIR {
@@ -336,15 +345,21 @@ async fn rerank_route_prices_search_units_and_skips_cost_without_a_search_rate()
 	let request = || post_json("/api/openai/v1/rerank", json!({"model": "up/rerank-v3.5", "query": "q", "documents": ["a"]}));
 
 	let priced = ModelPricing {
-		per_search: Some(0.002),
-		per_request: Some(0.001),
+		optional: omniference::catalog::OptionalRates {
+			per_search: Some(0.002),
+			per_request: Some(0.001),
+			..Default::default()
+		},
 		..Default::default()
 	};
 	catalog.set_pricing_override("up", "rerank-v3.5", priced).await;
 	assert_eq!(send(&app, request()).await.0, StatusCode::OK);
 
 	let unpriced = ModelPricing {
-		per_request: Some(0.001),
+		optional: omniference::catalog::OptionalRates {
+			per_request: Some(0.001),
+			..Default::default()
+		},
 		..Default::default()
 	};
 	catalog.set_pricing_override("up", "rerank-v3.5", unpriced).await;

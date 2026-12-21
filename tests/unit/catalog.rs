@@ -2,7 +2,7 @@ use omniference::catalog::convert::raw_to_entry;
 use omniference::catalog::cost::{CostSkip, UsageBreakdown, compute};
 use omniference::catalog::modelsdev;
 use omniference::catalog::raw::{RawCatalogEntry, RawCost, RawLimit, RawModalities, RawReasoningOption};
-use omniference::catalog::{Catalog, CatalogEntry, ContextTier, ModelPricing, normalize_model_id};
+use omniference::catalog::{Catalog, CatalogEntry, ContextTier, ModelPricing, OptionalRates, PricingRates, normalize_model_id};
 use omniference::types::{Modality, ModelCapabilities, ProviderConfig, ProviderEndpoint, ProviderKind, ReasoningBudget};
 use std::time::SystemTime;
 
@@ -57,19 +57,26 @@ fn raw_entry_converts_pricing_modalities_limits_and_capabilities() {
 		name: Some("Example".to_string()),
 		tool_call: Some(true),
 		cost: Some(RawCost {
-			input: Some(1.0),
-			output: Some(2.0),
-			cache_read: Some(0.2),
-			cache_write: Some(1.2),
-			reasoning: Some(3.0),
+			rates: PricingRates {
+				input: Some(1.0),
+				output: Some(2.0),
+				optional: OptionalRates {
+					cache_read: Some(0.2),
+					cache_write: Some(1.2),
+					reasoning: Some(3.0),
+					..Default::default()
+				},
+			},
 			tiers: vec![omniference::catalog::raw::RawCostTier {
-				input: Some(4.0),
-				output: Some(5.0),
+				rates: PricingRates {
+					input: Some(4.0),
+					output: Some(5.0),
+					..Default::default()
+				},
 				tier: Some(omniference::catalog::raw::RawTierSelector {
 					tier_type: Some("context".to_string()),
 					size: Some(200_000),
 				}),
-				..Default::default()
 			}],
 			..Default::default()
 		}),
@@ -94,14 +101,20 @@ fn raw_entry_converts_pricing_modalities_limits_and_capabilities() {
 	});
 
 	assert_eq!(entry.limits.context, Some(128_000));
-	assert_eq!(entry.pricing.as_ref().unwrap().cache_read, Some(0.2));
+	assert_eq!(entry.pricing.as_ref().unwrap().optional.cache_read, Some(0.2));
 	assert_eq!(entry.pricing.as_ref().unwrap().tiers[0].min_context_tokens, 200_001);
 	assert_eq!(entry.input_modalities.len(), 5);
 	assert!(entry.input_modalities.iter().any(|modality| modality.as_str() == "FILE"));
 	assert!(entry.capabilities.iter().any(|cap| cap.as_str() == "TOOLS"));
 	assert!(entry.capabilities.iter().any(|cap| cap.as_str() == "REASONING"));
 	assert!(entry.capabilities.iter().any(|cap| cap.as_str() == "REASONING_EFFORT_LOW"));
-	assert!(entry.capabilities.iter().any(|cap| cap.as_str() == "REASONING_BUDGET_TOKENS_1024_64000"));
+	assert_eq!(
+		entry.reasoning_budget,
+		Some(ReasoningBudget {
+			min_tokens: Some(1024),
+			max_tokens: Some(64_000),
+		})
+	);
 }
 
 #[test]
@@ -137,7 +150,6 @@ fn raw_entry_converts_modelsdev_reasoning_options() {
 	assert!(entry.capabilities.iter().any(|cap| cap.as_str() == "REASONING_EFFORT_LOW"));
 	assert!(entry.capabilities.iter().any(|cap| cap.as_str() == "REASONING_EFFORT_MEDIUM"));
 	assert!(entry.capabilities.iter().any(|cap| cap.as_str() == "REASONING_EFFORT_HIGH"));
-	assert!(entry.capabilities.iter().any(|cap| cap.as_str() == "REASONING_BUDGET_TOKENS_1024_32000"));
 	assert_eq!(entry.reasoning_budget.as_ref().unwrap().min_tokens, Some(1024));
 	assert_eq!(entry.reasoning_budget.as_ref().unwrap().max_tokens, Some(32_000));
 }
@@ -154,7 +166,6 @@ fn raw_entry_preserves_non_enum_reasoning_budget_range() {
 		..Default::default()
 	});
 
-	assert!(!entry.capabilities.iter().any(|cap| cap.as_str().starts_with("REASONING_BUDGET_TOKENS_")));
 	assert_eq!(entry.reasoning_budget.as_ref().unwrap().min_tokens, Some(0));
 	assert_eq!(entry.reasoning_budget.as_ref().unwrap().max_tokens, Some(24_576));
 }
@@ -173,12 +184,6 @@ fn raw_entry_rejects_invalid_reasoning_budget_ranges() {
 		});
 
 		assert!(entry.reasoning_budget.is_none());
-		assert!(
-			!entry
-				.capabilities
-				.iter()
-				.any(|capability| capability.as_str().starts_with("REASONING_BUDGET_TOKENS_"))
-		);
 	}
 }
 
@@ -202,20 +207,9 @@ fn raw_entry_preserves_valid_one_sided_reasoning_budget_ranges() {
 }
 
 #[test]
-fn raw_entry_derives_reasoning_range_from_legacy_capability() {
-	let entry = raw_to_entry(RawCatalogEntry {
-		capabilities: vec!["REASONING_BUDGET_TOKENS_128_24576".to_string()],
-		..Default::default()
-	});
-
-	assert_eq!(entry.reasoning_budget.as_ref().unwrap().min_tokens, Some(128));
-	assert_eq!(entry.reasoning_budget.as_ref().unwrap().max_tokens, Some(24_576));
-}
-
-#[test]
-fn catalog_merge_keeps_reasoning_budget_representations_consistent() {
+fn catalog_merge_overrides_reasoning_budget_from_higher_layer() {
 	let lower = CatalogEntry {
-		capabilities: vec![ModelCapabilities::ReasoningBudgetTokens_1024_32000],
+		capabilities: vec![ModelCapabilities::Reasoning],
 		reasoning_budget: Some(ReasoningBudget {
 			min_tokens: Some(1024),
 			max_tokens: Some(32_000),
@@ -232,13 +226,14 @@ fn catalog_merge_keeps_reasoning_budget_representations_consistent() {
 
 	let merged = lower.merge(higher);
 
-	assert_eq!(merged.reasoning_budget.unwrap().max_tokens, Some(24_576));
-	assert!(
-		!merged
-			.capabilities
-			.iter()
-			.any(|capability| capability.as_str().starts_with("REASONING_BUDGET_TOKENS_"))
+	assert_eq!(
+		merged.reasoning_budget,
+		Some(ReasoningBudget {
+			min_tokens: Some(0),
+			max_tokens: Some(24_576),
+		})
 	);
+	assert_eq!(merged.capabilities, vec![ModelCapabilities::Reasoning]);
 }
 
 #[test]
@@ -302,12 +297,6 @@ fn cost_compute_does_not_double_count_reasoning_without_distinct_rate() {
 	let pricing = ModelPricing {
 		input: 1.0,
 		output: 10.0,
-		cache_read: None,
-		cache_write: None,
-		reasoning: None,
-		input_audio: None,
-		output_audio: None,
-		tiers: Vec::new(),
 		..Default::default()
 	};
 	let cost = compute(
@@ -338,13 +327,16 @@ fn one_hour_cache_writes_use_their_own_rate() {
 	let mut pricing = ModelPricing {
 		input: 1.0,
 		output: 5.0,
-		cache_write: Some(1.25),
-		cache_write_1h: Some(2.0),
+		optional: OptionalRates {
+			cache_write: Some(1.25),
+			cache_write_1h: Some(2.0),
+			..Default::default()
+		},
 		..Default::default()
 	};
 	let prompt = |pricing: &ModelPricing| compute(Some(pricing), &usage, SystemTime::UNIX_EPOCH, None).unwrap().prompt.unwrap();
 	assert!((prompt(&pricing) - (1.0 + 1.25 + 4.0)).abs() < 1e-9, "1M uncached, 1M 5m writes, 2M 1h writes");
-	pricing.cache_write_1h = None;
+	pricing.optional.cache_write_1h = None;
 	assert!(
 		(prompt(&pricing) - (1.0 + 3.0 * 1.25)).abs() < 1e-9,
 		"without a 1h rate every write uses the default rate"
@@ -362,7 +354,7 @@ async fn claude_one_hour_cache_writes_are_priced_from_models_dev() {
 		..openai_provider()
 	};
 	let pricing = Catalog::from_env().unwrap().catalog_pricing(&anthropic, "claude-haiku-5-5").await.unwrap();
-	assert_eq!((pricing.cache_write, pricing.cache_write_1h), (Some(0.125), Some(0.2)));
+	assert_eq!((pricing.optional.cache_write, pricing.optional.cache_write_1h), (Some(0.125), Some(0.2)));
 }
 
 #[test]
@@ -370,21 +362,22 @@ fn cost_compute_splits_distinct_reasoning_rate_and_uses_cache() {
 	let pricing = ModelPricing {
 		input: 2.0,
 		output: 10.0,
-		cache_read: Some(0.5),
-		cache_write: None,
-		reasoning: Some(20.0),
-		input_audio: None,
-		output_audio: None,
+		optional: OptionalRates {
+			cache_read: Some(0.5),
+			reasoning: Some(20.0),
+			..Default::default()
+		},
 		tiers: vec![ContextTier {
 			min_context_tokens: 1_000,
-			input: Some(4.0),
-			output: Some(12.0),
-			cache_read: Some(1.0),
-			cache_write: None,
-			reasoning: Some(24.0),
-			input_audio: None,
-			output_audio: None,
-			..Default::default()
+			rates: PricingRates {
+				input: Some(4.0),
+				output: Some(12.0),
+				optional: OptionalRates {
+					cache_read: Some(1.0),
+					reasoning: Some(24.0),
+					..Default::default()
+				},
+			},
 		}],
 		..Default::default()
 	};
@@ -412,12 +405,11 @@ fn cost_compute_does_not_double_bill_cache_writes() {
 	let pricing = ModelPricing {
 		input: 2.0,
 		output: 1.0,
-		cache_read: Some(0.5),
-		cache_write: Some(3.0),
-		reasoning: None,
-		input_audio: None,
-		output_audio: None,
-		tiers: Vec::new(),
+		optional: OptionalRates {
+			cache_read: Some(0.5),
+			cache_write: Some(3.0),
+			..Default::default()
+		},
 		..Default::default()
 	};
 	let cost = compute(
@@ -442,12 +434,6 @@ fn cost_compute_skips_missing_cache_write_rate() {
 	let pricing = ModelPricing {
 		input: 1.0,
 		output: 1.0,
-		cache_read: None,
-		cache_write: None,
-		reasoning: None,
-		input_audio: None,
-		output_audio: None,
-		tiers: Vec::new(),
 		..Default::default()
 	};
 	let skip = compute(
@@ -505,24 +491,28 @@ fn models_dev_v2_entries_read_into_the_catalog_shape() {
 	}
 	assert_eq!(chat.reasoning_budget.as_ref().and_then(|budget| budget.min_tokens), Some(1024));
 	let pricing = chat.pricing.as_ref().unwrap();
-	assert_eq!((pricing.input, pricing.output, pricing.reasoning), (1.0, 5.0, Some(6.0)));
-	assert_eq!((pricing.cache_read, pricing.cache_write), (Some(0.1), Some(1.25)), "the 5m write is the default");
-	assert_eq!(pricing.cache_write_1h, Some(2.0));
-	assert_eq!(pricing.per_search, Some(0.01));
-	let tiers: Vec<_> = pricing.tiers.iter().map(|tier| (tier.min_context_tokens, tier.input, tier.cache_read, tier.output)).collect();
+	assert_eq!((pricing.input, pricing.output, pricing.optional.reasoning), (1.0, 5.0, Some(6.0)));
+	assert_eq!((pricing.optional.cache_read, pricing.optional.cache_write), (Some(0.1), Some(1.25)), "the 5m write is the default");
+	assert_eq!(pricing.optional.cache_write_1h, Some(2.0));
+	assert_eq!(pricing.optional.per_search, Some(0.01));
+	let tiers: Vec<_> = pricing
+		.tiers
+		.iter()
+		.map(|tier| (tier.min_context_tokens, tier.rates.input, tier.rates.optional.cache_read, tier.rates.output))
+		.collect();
 	assert_eq!(tiers, vec![(200001, Some(2.0), Some(0.2), None), (300000, None, None, Some(9.0))], "service tier overrides are not context tiers");
 	assert!(pricing.windows.is_empty(), "service tier overrides are not time windows");
 	assert_eq!(pricing.service_tier("flex").and_then(|flex| flex.rates.input), Some(0.5));
 
 	let explicit = entries["explicit"].pricing.as_ref().unwrap();
-	assert_eq!((explicit.cache_read, explicit.cache_write), (Some(0.05), Some(1.5)));
+	assert_eq!((explicit.optional.cache_read, explicit.optional.cache_write), (Some(0.05), Some(1.5)));
 
 	let whisper = &entries["whisper"];
 	assert!(whisper.capabilities.contains(&ModelCapabilities::SpeechToText));
 	let whisper = whisper.pricing.as_ref().unwrap();
 	assert_eq!((whisper.input, whisper.output), (0.0, 0.0));
-	assert!((whisper.per_audio_second.unwrap() - 0.0001).abs() < 1e-12);
-	assert_eq!(entries["tts"].pricing.as_ref().unwrap().per_character, Some(0.000015));
+	assert!((whisper.optional.per_audio_second.unwrap() - 0.0001).abs() < 1e-12);
+	assert_eq!(entries["tts"].pricing.as_ref().unwrap().optional.per_character, Some(0.000015));
 	assert_eq!(entries["painter"].pricing.as_ref().unwrap().output, 32.0, "image models bill image output tokens");
 }
 
@@ -565,7 +555,7 @@ fn models_dev_v2_time_conditions_become_time_windows() {
 	assert_eq!(input("off_peak", utc(2026, 12, 12, 2, 0)), 0.5);
 
 	let hourly = entries["hourly"].resolve(1, utc(2026, 12, 7, 17, 0), None);
-	assert_eq!((hourly.input, hourly.output, hourly.cache_read), (1.0, 4.0, Some(0.1)));
+	assert_eq!((hourly.input, hourly.output, hourly.optional.cache_read), (1.0, 4.0, Some(0.1)));
 	assert_eq!(entries["hourly"].windows.len(), 2, "every override is a window of its own");
 	assert_eq!(entries["ordered"].resolve(1, utc(2026, 12, 7, 17, 0), None).output, 8.0, "overlapping output overrides resolve in their listed order");
 	assert_eq!(input("hourly", utc(2026, 12, 7, 15, 59)), 2.0);
@@ -579,9 +569,13 @@ fn models_dev_v2_time_conditions_become_time_windows() {
 	assert_eq!(input("dated", utc(2026, 11, 30, 12, 0)), 0.5);
 	assert_eq!(input("dated", utc(2026, 12, 15, 12, 0)), 1.0);
 	let doubled = entries["dated"].resolve(1, utc(2027, 1, 1, 0, 0), None);
-	assert_eq!((doubled.input, doubled.input_audio, doubled.per_search), (2.0, Some(6.0), Some(0.01)), "a factor naming modalities leaves search prices alone");
+	assert_eq!(
+		(doubled.input, doubled.optional.input_audio, doubled.optional.per_search),
+		(2.0, Some(6.0), Some(0.01)),
+		"a factor naming modalities leaves search prices alone"
+	);
 	let text_only = entries["dated"].resolve(1, utc(2028, 1, 1, 0, 0), None);
-	assert_eq!((text_only.input, text_only.input_audio), (4.0, Some(6.0)), "a text factor leaves audio prices alone");
+	assert_eq!((text_only.input, text_only.optional.input_audio), (4.0, Some(6.0)), "a text factor leaves audio prices alone");
 }
 
 #[test]
@@ -617,7 +611,7 @@ fn models_dev_v2_service_tiers_come_from_overrides_and_multipliers() {
 		modelsdev::parse_v2_json(json).unwrap().into_iter().filter_map(|(_, model, entry)| Some((model, entry.pricing?))).collect();
 	let rates = |model: &str, tokens: u32, tier: Option<&str>| {
 		let rates = entries[model].resolve(tokens, SystemTime::now(), tier);
-		(rates.input, rates.output, rates.cache_read, rates.per_search)
+		(rates.input, rates.output, rates.optional.cache_read, rates.optional.per_search)
 	};
 
 	assert_eq!(rates("factored", 1, Some("priority")), (5.0, 20.0, Some(0.5), Some(0.01)), "per-unit rates keep the base price");
@@ -635,7 +629,7 @@ fn models_dev_v2_service_tiers_come_from_overrides_and_multipliers() {
 	assert_eq!(rates("split", 201, Some("priority")).1, 20.0);
 
 	assert_eq!(rates("priced", 1, Some("priority")), (0.4, 2.4, Some(0.04), None));
-	assert_eq!(entries["priced"].resolve(1, SystemTime::now(), Some("priority")).cache_write_1h, Some(0.8));
+	assert_eq!(entries["priced"].resolve(1, SystemTime::now(), Some("priority")).optional.cache_write_1h, Some(0.8));
 	assert_eq!(rates("priced", 300_000, Some("priority")).0, 0.8);
 	assert_eq!(rates("priced", 300_000, Some("priority")).1, 3.6);
 	assert_eq!(rates("priced", 300_000, None).0, 0.4);
@@ -669,7 +663,7 @@ async fn web_search_prices_come_from_the_models_dev_v2_feed() -> anyhow::Result<
 		.catalog_pricing(&anthropic, "claude-haiku-5-5")
 		.await
 		.ok_or_else(|| anyhow::anyhow!("claude-haiku-5-5 has a price"))?;
-	assert_eq!(pricing.per_search, Some(0.01), "models.dev lists $10 per 1,000 searches");
+	assert_eq!(pricing.optional.per_search, Some(0.01), "models.dev lists $10 per 1,000 searches");
 
 	catalog
 		.replace_modelsdev_v2_json(r#"{"anthropic": {"models": {"claude-haiku-5-5": {"cost": {"text": {"input": {"price": 1}, "output": {"price": 5}}, "web_search": {"price": 25}}}}}}"#)
@@ -678,7 +672,7 @@ async fn web_search_prices_come_from_the_models_dev_v2_feed() -> anyhow::Result<
 		.catalog_pricing(&anthropic, "claude-haiku-5-5")
 		.await
 		.ok_or_else(|| anyhow::anyhow!("claude-haiku-5-5 has a price"))?;
-	assert_eq!(pricing.per_search, Some(0.025));
+	assert_eq!(pricing.optional.per_search, Some(0.025));
 	Ok(())
 }
 
@@ -704,7 +698,7 @@ async fn region_multipliers_follow_the_provider_region() -> anyhow::Result<()> {
 		let pricing = catalog.catalog_pricing(&in_region(region), model).await.ok_or_else(|| anyhow::anyhow!("{model} has a price"))?;
 		assert!(pricing.regions.is_empty(), "lookups apply region multipliers");
 		let rates = pricing.resolve(1, SystemTime::now(), None);
-		Ok((rates.input, rates.output, rates.per_search))
+		Ok((rates.input, rates.output, rates.optional.per_search))
 	};
 
 	assert_eq!(rates(None, "residency").await?, (2.0, 8.0, Some(0.01)), "no region is global");
@@ -747,12 +741,6 @@ mod pricing_overrides {
 		ModelPricing {
 			input,
 			output: input * 2.0,
-			cache_read: None,
-			cache_write: None,
-			reasoning: None,
-			input_audio: None,
-			output_audio: None,
-			tiers: Vec::new(),
 			..Default::default()
 		}
 	}
@@ -858,16 +846,16 @@ async fn catalog_marks_mistral_ocr_models_with_a_page_rate() {
 	let latest = catalog.lookup(&mistral, "mistral-ocr-latest", None).await.unwrap();
 	assert_eq!(latest.capabilities, vec![ModelCapabilities::Ocr]);
 	assert_eq!(latest.output_modalities, vec![Modality::Text]);
-	assert_eq!(latest.pricing.unwrap().per_page, Some(0.004));
+	assert_eq!(latest.pricing.unwrap().optional.per_page, Some(0.004));
 	let ocr3 = catalog.lookup(&mistral, "mistral-ocr-2512", None).await.unwrap();
 	assert_eq!(ocr3.capabilities, vec![ModelCapabilities::Ocr]);
 	assert_eq!(ocr3.name.as_deref(), Some("Mistral OCR 3"), "the name still comes from models.dev");
 	assert!(ocr3.input_modalities.contains(&Modality::File), "input types still come from models.dev");
-	assert_eq!(ocr3.pricing.unwrap().per_page, Some(0.002));
+	assert_eq!(ocr3.pricing.unwrap().optional.per_page, Some(0.002));
 	assert!(!catalog.is_free(&mistral, "mistral-ocr-2512").await, "a page rate is a charge");
 	let page_only = raw_to_entry(serde_json::from_value(serde_json::json!({"id": "ocr", "cost": {"per_page": 0.004}})).unwrap());
 	let page_only = page_only.pricing.expect("a page-only price is kept");
-	assert_eq!((page_only.input, page_only.output, page_only.per_page), (0.0, 0.0, Some(0.004)));
+	assert_eq!((page_only.input, page_only.output, page_only.optional.per_page), (0.0, 0.0, Some(0.004)));
 	let entry = raw_to_entry(serde_json::from_value(serde_json::json!({"id": "ocr", "type": "ocr"})).unwrap());
 	assert_eq!(entry.capabilities, vec![ModelCapabilities::Ocr]);
 }

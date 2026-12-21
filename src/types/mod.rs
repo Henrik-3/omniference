@@ -326,6 +326,28 @@ pub struct DiscoveredModel {
 	pub source_model: Option<String>,
 }
 
+impl DiscoveredModel {
+	/// Build a minimal text-in/text-out discovered model entry with default optional metadata.
+	#[must_use]
+	pub fn text(provider_name: &str, provider_kind: ProviderKind, model_id: &str, name: impl Into<String>) -> Self {
+		Self {
+			id: format!("{}/{}", provider_name.to_lowercase(), model_id),
+			name: name.into(),
+			provider_name: provider_name.to_string(),
+			provider_kind,
+			input_modalities: vec![Modality::Text],
+			output_modalities: vec![Modality::Text],
+			context_length: None,
+			max_tokens: None,
+			capabilities: Vec::new(),
+			pricing: None,
+			reasoning_budget: None,
+			chat_protocol: None,
+			source_model: None,
+		}
+	}
+}
+
 /// An endpoint family a model can be routed to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -434,35 +456,8 @@ pub struct ReasoningBudget {
 	pub max_tokens: Option<u32>,
 }
 
-impl ReasoningBudget {
-	pub fn from_legacy_capability(capability: &ModelCapabilities) -> Option<Self> {
-		let (min_tokens, max_tokens) = match capability {
-			ModelCapabilities::ReasoningBudgetTokens_1024_32000 => (1024, 32_000),
-			ModelCapabilities::ReasoningBudgetTokens_1024_64000 => (1024, 64_000),
-			ModelCapabilities::ReasoningBudgetTokens_128_32768 => (128, 32_768),
-			ModelCapabilities::ReasoningBudgetTokens_128_24576 => (128, 24_576),
-			_ => return None,
-		};
-		Some(Self {
-			min_tokens: Some(min_tokens),
-			max_tokens: Some(max_tokens),
-		})
-	}
-
-	pub fn legacy_capability(&self) -> Option<ModelCapabilities> {
-		match (self.min_tokens, self.max_tokens) {
-			(Some(1024), Some(32_000)) => Some(ModelCapabilities::ReasoningBudgetTokens_1024_32000),
-			(Some(1024), Some(64_000)) => Some(ModelCapabilities::ReasoningBudgetTokens_1024_64000),
-			(Some(128), Some(32_768)) => Some(ModelCapabilities::ReasoningBudgetTokens_128_32768),
-			(Some(128), Some(24_576)) => Some(ModelCapabilities::ReasoningBudgetTokens_128_24576),
-			_ => None,
-		}
-	}
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-#[allow(non_camel_case_types)]
 pub enum ModelCapabilities {
 	ImageGeneration,
 	ImageEditing,
@@ -474,10 +469,6 @@ pub enum ModelCapabilities {
 	ReasoningEffortHigh,
 	#[serde(rename = "REASONING_EFFORT_XHIGH")]
 	ReasoningEffortXHigh,
-	ReasoningBudgetTokens_1024_32000,
-	ReasoningBudgetTokens_1024_64000,
-	ReasoningBudgetTokens_128_32768,
-	ReasoningBudgetTokens_128_24576,
 	Tools,
 	Embeddings,
 	SpeechToText,
@@ -500,10 +491,6 @@ impl ModelCapabilities {
 			Self::ReasoningEffortMedium => "REASONING_EFFORT_MEDIUM",
 			Self::ReasoningEffortHigh => "REASONING_EFFORT_HIGH",
 			Self::ReasoningEffortXHigh => "REASONING_EFFORT_XHIGH",
-			Self::ReasoningBudgetTokens_1024_32000 => "REASONING_BUDGET_TOKENS_1024_32000",
-			Self::ReasoningBudgetTokens_1024_64000 => "REASONING_BUDGET_TOKENS_1024_64000",
-			Self::ReasoningBudgetTokens_128_32768 => "REASONING_BUDGET_TOKENS_128_32768",
-			Self::ReasoningBudgetTokens_128_24576 => "REASONING_BUDGET_TOKENS_128_24576",
 			Self::Tools => "TOOLS",
 			Self::Embeddings => "EMBEDDINGS",
 			Self::SpeechToText => "SPEECH_TO_TEXT",
@@ -525,10 +512,6 @@ impl ModelCapabilities {
 			"REASONING_EFFORT_MEDIUM" => Some(Self::ReasoningEffortMedium),
 			"REASONING_EFFORT_HIGH" => Some(Self::ReasoningEffortHigh),
 			"REASONING_EFFORT_XHIGH" => Some(Self::ReasoningEffortXHigh),
-			"REASONING_BUDGET_TOKENS_1024_32000" => Some(Self::ReasoningBudgetTokens_1024_32000),
-			"REASONING_BUDGET_TOKENS_1024_64000" => Some(Self::ReasoningBudgetTokens_1024_64000),
-			"REASONING_BUDGET_TOKENS_128_32768" => Some(Self::ReasoningBudgetTokens_128_32768),
-			"REASONING_BUDGET_TOKENS_128_24576" => Some(Self::ReasoningBudgetTokens_128_24576),
 			"TOOLS" => Some(Self::Tools),
 			"EMBEDDINGS" => Some(Self::Embeddings),
 			"SPEECH_TO_TEXT" => Some(Self::SpeechToText),
@@ -539,12 +522,6 @@ impl ModelCapabilities {
 			"OCR" => Some(Self::Ocr),
 			_ => None,
 		}
-	}
-
-	#[deprecated(since = "0.3.1", note = "use ModelCapabilities::from_code instead")]
-	#[allow(clippy::should_implement_trait)]
-	pub fn from_str(s: &str) -> Option<Self> {
-		Self::from_code(s)
 	}
 }
 
@@ -658,12 +635,6 @@ impl Modality {
 			"EMBEDDINGS" => Some(Self::Embeddings),
 			_ => None,
 		}
-	}
-
-	#[deprecated(since = "0.3.1", note = "use Modality::from_code instead")]
-	#[allow(clippy::should_implement_trait)]
-	pub fn from_str(s: &str) -> Option<Self> {
-		Self::from_code(s)
 	}
 }
 

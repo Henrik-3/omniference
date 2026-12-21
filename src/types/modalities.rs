@@ -373,7 +373,7 @@ pub struct ByteStreamResponse {
 	pub content_type: String,
 	/// Cost the provider reported in its response headers.
 	pub provider_cost: Option<f64>,
-	pub body: futures::stream::BoxStream<'static, ByteStreamEvent>,
+	pub body: futures_util::stream::BoxStream<'static, ByteStreamEvent>,
 }
 
 impl std::fmt::Debug for ByteStreamResponse {
@@ -389,7 +389,7 @@ impl std::fmt::Debug for ByteStreamResponse {
 impl ByteStreamResponse {
 	/// Reads the whole body, for callers that do not stream it on.
 	pub async fn into_bytes(self) -> Result<bytes::Bytes, crate::adapters::InferenceError> {
-		use futures::StreamExt;
+		use futures_util::StreamExt;
 		let mut body = self.body;
 		let mut bytes = bytes::BytesMut::new();
 		while let Some(event) = body.next().await {

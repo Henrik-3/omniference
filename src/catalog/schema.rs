@@ -16,45 +16,106 @@ pub struct ContextTier {
 	/// Sources that publish an exclusive threshold (models.dev `size`, OpenRouter
 	/// `min_prompt_tokens`) are converted to `threshold + 1`.
 	pub min_context_tokens: u32,
-	pub input: Option<f64>,
-	pub output: Option<f64>,
-	pub cache_read: Option<f64>,
-	pub cache_write: Option<f64>,
-	/// One-hour cache writes (Anthropic `ttl: "1h"`); `cache_write` is the default (5-minute) rate.
-	#[serde(default)]
-	pub cache_write_1h: Option<f64>,
-	pub reasoning: Option<f64>,
-	pub input_audio: Option<f64>,
-	pub output_audio: Option<f64>,
-	#[serde(default)]
-	pub per_audio_second: Option<f64>,
-	#[serde(default)]
-	pub per_character: Option<f64>,
-	#[serde(default)]
-	pub per_request: Option<f64>,
-	#[serde(default)]
-	pub per_search: Option<f64>,
-	#[serde(default)]
-	pub per_page: Option<f64>,
+	#[serde(flatten)]
+	pub rates: PricingRates,
 }
 
 impl ContextTier {
 	pub fn rates(&self) -> PricingRates {
-		PricingRates {
-			input: self.input,
-			output: self.output,
-			cache_read: self.cache_read,
-			cache_write: self.cache_write,
-			cache_write_1h: self.cache_write_1h,
-			reasoning: self.reasoning,
-			input_audio: self.input_audio,
-			output_audio: self.output_audio,
-			per_audio_second: self.per_audio_second,
-			per_character: self.per_character,
-			per_request: self.per_request,
-			per_search: self.per_search,
-			per_page: self.per_page,
+		self.rates.clone()
+	}
+}
+
+/// Optional pricing rates shared across partial and resolved pricing types: token rates in USD per
+/// million tokens, `per_*` unit rates in USD per unit (audio second, character, request, search, page).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct OptionalRates {
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub cache_read: Option<f64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub cache_write: Option<f64>,
+	/// One-hour cache writes (Anthropic `ttl: "1h"`); `cache_write` is the default (5-minute) rate.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub cache_write_1h: Option<f64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub reasoning: Option<f64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub input_audio: Option<f64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub output_audio: Option<f64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub per_audio_second: Option<f64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub per_character: Option<f64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub per_request: Option<f64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub per_search: Option<f64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub per_page: Option<f64>,
+}
+
+impl OptionalRates {
+	/// Overwrites any rate in `target` that is `Some` in `self`.
+	pub fn apply_onto(&self, target: &mut Self) {
+		target.cache_read = self.cache_read.or(target.cache_read);
+		target.cache_write = self.cache_write.or(target.cache_write);
+		target.cache_write_1h = self.cache_write_1h.or(target.cache_write_1h);
+		target.reasoning = self.reasoning.or(target.reasoning);
+		target.input_audio = self.input_audio.or(target.input_audio);
+		target.output_audio = self.output_audio.or(target.output_audio);
+		target.per_audio_second = self.per_audio_second.or(target.per_audio_second);
+		target.per_character = self.per_character.or(target.per_character);
+		target.per_request = self.per_request.or(target.per_request);
+		target.per_search = self.per_search.or(target.per_search);
+		target.per_page = self.per_page.or(target.per_page);
+	}
+
+	/// Returns rates taking `self` where set and falling back to `fallback` otherwise.
+	#[must_use]
+	pub fn or(&self, fallback: &Self) -> Self {
+		let mut out = fallback.clone();
+		self.apply_onto(&mut out);
+		out
+	}
+
+	/// Scales token-based optional rates by `factor`, leaving per-unit rates unset.
+	#[must_use]
+	pub fn scale_tokens(&self, factor: f64) -> Self {
+		let scale = |rate: Option<f64>| rate.map(|rate| rate * factor);
+		Self {
+			cache_read: scale(self.cache_read),
+			cache_write: scale(self.cache_write),
+			cache_write_1h: scale(self.cache_write_1h),
+			reasoning: scale(self.reasoning),
+			input_audio: scale(self.input_audio),
+			output_audio: scale(self.output_audio),
+			..Self::default()
 		}
+	}
+
+	/// Whether any per-unit (`per_*`) rate is set.
+	pub fn has_unit_rate(&self) -> bool {
+		[self.per_audio_second, self.per_character, self.per_request, self.per_search, self.per_page]
+			.iter()
+			.any(Option::is_some)
+	}
+
+	/// Named rate fields for validation.
+	pub fn named_fields(&self) -> [(&'static str, Option<f64>); 11] {
+		[
+			("cache_read", self.cache_read),
+			("cache_write", self.cache_write),
+			("cache_write_1h", self.cache_write_1h),
+			("reasoning", self.reasoning),
+			("input_audio", self.input_audio),
+			("output_audio", self.output_audio),
+			("per_audio_second", self.per_audio_second),
+			("per_character", self.per_character),
+			("per_request", self.per_request),
+			("per_search", self.per_search),
+			("per_page", self.per_page),
+		]
 	}
 }
 
@@ -66,28 +127,35 @@ pub struct PricingRates {
 	pub input: Option<f64>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub output: Option<f64>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub cache_read: Option<f64>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub cache_write: Option<f64>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub cache_write_1h: Option<f64>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub reasoning: Option<f64>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub input_audio: Option<f64>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub output_audio: Option<f64>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub per_audio_second: Option<f64>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub per_character: Option<f64>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub per_request: Option<f64>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub per_search: Option<f64>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub per_page: Option<f64>,
+	#[serde(flatten)]
+	pub optional: OptionalRates,
+}
+
+impl PricingRates {
+	/// Overwrites any rate in `target` that is `Some` in `self`.
+	pub fn apply_onto(&self, target: &mut Self) {
+		target.input = self.input.or(target.input);
+		target.output = self.output.or(target.output);
+		self.optional.apply_onto(&mut target.optional);
+	}
+
+	/// Returns rates taking `self` where set and falling back to `fallback` otherwise.
+	#[must_use]
+	pub fn or(&self, fallback: &Self) -> Self {
+		let mut out = fallback.clone();
+		self.apply_onto(&mut out);
+		out
+	}
+
+	/// Scales token rates by `factor`, leaving per-unit rates unset.
+	#[must_use]
+	pub fn scale_tokens(&self, factor: f64) -> Self {
+		Self {
+			input: self.input.map(|rate| rate * factor),
+			output: self.output.map(|rate| rate * factor),
+			optional: self.optional.scale_tokens(factor),
+		}
+	}
 }
 
 /// Rates for one service tier (`flex`, `priority`, `batch`, ...). `tiers` are context tiers
@@ -166,24 +234,8 @@ fn utc_timezone() -> String {
 pub struct ModelPricing {
 	pub input: f64,
 	pub output: f64,
-	pub cache_read: Option<f64>,
-	pub cache_write: Option<f64>,
-	/// One-hour cache writes (Anthropic `ttl: "1h"`); `cache_write` is the default (5-minute) rate.
-	#[serde(default)]
-	pub cache_write_1h: Option<f64>,
-	pub reasoning: Option<f64>,
-	pub input_audio: Option<f64>,
-	pub output_audio: Option<f64>,
-	#[serde(default)]
-	pub per_audio_second: Option<f64>,
-	#[serde(default)]
-	pub per_character: Option<f64>,
-	#[serde(default)]
-	pub per_request: Option<f64>,
-	#[serde(default)]
-	pub per_search: Option<f64>,
-	#[serde(default)]
-	pub per_page: Option<f64>,
+	#[serde(flatten)]
+	pub optional: OptionalRates,
 	#[serde(default)]
 	pub tiers: Vec<ContextTier>,
 	/// Keyed by the provider's service tier name; matched case-insensitively.
@@ -195,6 +247,17 @@ pub struct ModelPricing {
 	/// match the provider's [`crate::types::EndpointOptions::region`] and leave this list empty.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub regions: Vec<RegionMultiplier>,
+}
+
+impl ModelPricing {
+	/// Base rates as a [`PricingRates`] value.
+	pub fn base_rates(&self) -> PricingRates {
+		PricingRates {
+			input: Some(self.input),
+			output: Some(self.output),
+			optional: self.optional.clone(),
+		}
+	}
 }
 
 /// The regions models.dev prices by; a provider without a region is `global`.
@@ -249,13 +312,7 @@ impl CatalogEntry {
 	}
 
 	pub fn merge(self, higher: CatalogEntry) -> CatalogEntry {
-		let lower_reasoning_budget = (!self.reasoning_disabled)
-			.then(|| {
-				self.reasoning_budget
-					.clone()
-					.or_else(|| self.capabilities.iter().find_map(ReasoningBudget::from_legacy_capability))
-			})
-			.flatten();
+		let lower_reasoning_budget = (!self.reasoning_disabled).then_some(self.reasoning_budget).flatten();
 		let higher_has_reasoning = higher.reasoning_budget.is_some() || higher.capabilities.iter().any(is_reasoning_capability);
 		let reasoning_disabled = if higher.reasoning_disabled {
 			true
@@ -286,15 +343,8 @@ impl CatalogEntry {
 			capabilities.retain(|capability| !is_reasoning_capability(capability));
 			None
 		} else {
-			higher
-				.reasoning_budget
-				.or_else(|| capabilities.iter().find_map(ReasoningBudget::from_legacy_capability))
-				.or(lower_reasoning_budget)
+			higher.reasoning_budget.or(lower_reasoning_budget)
 		};
-		capabilities.retain(|capability| ReasoningBudget::from_legacy_capability(capability).is_none());
-		if let Some(capability) = reasoning_budget.as_ref().and_then(ReasoningBudget::legacy_capability) {
-			capabilities.push(capability);
-		}
 		capabilities.sort_by_key(ModelCapabilities::as_str);
 		capabilities.dedup();
 
@@ -334,10 +384,6 @@ fn is_reasoning_capability(capability: &ModelCapabilities) -> bool {
 			| ModelCapabilities::ReasoningEffortMedium
 			| ModelCapabilities::ReasoningEffortHigh
 			| ModelCapabilities::ReasoningEffortXHigh
-			| ModelCapabilities::ReasoningBudgetTokens_1024_32000
-			| ModelCapabilities::ReasoningBudgetTokens_1024_64000
-			| ModelCapabilities::ReasoningBudgetTokens_128_32768
-			| ModelCapabilities::ReasoningBudgetTokens_128_24576
 	)
 }
 

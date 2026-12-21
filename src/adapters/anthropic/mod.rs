@@ -254,7 +254,7 @@ impl ChatAdapter for AnthropicAdapter {
 	}
 
 	async fn discover_models(&self, provider_name: &str, endpoint: &ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
-		let client = crate::adapters::common::http::shared_http_client().clone();
+		let client = crate::adapters::common::http::shared_http_client();
 		let url = endpoint.url("/v1/models");
 
 		let mut models = Vec::new();
@@ -264,22 +264,11 @@ impl ChatAdapter for AnthropicAdapter {
 			if let Some(after_id) = &after_id {
 				request = request.query(&[("after_id", after_id)]);
 			}
-
 			if let Some(api_key) = &endpoint.api_key {
 				request = request.header("x-api-key", api_key);
 			}
 
-			for (key, value) in &endpoint.extra_headers {
-				request = request.header(key, value);
-			}
-
-			let resp = crate::adapters::common::http::send_with_timeout(request, endpoint, false).await?;
-
-			if !resp.status().is_success() {
-				return Err(crate::adapters::common::upstream::http_error(resp, endpoint, provider_name).await);
-			}
-
-			let page: AnthropicModelsResponse = crate::adapters::common::http::read_json_limited(resp, "Failed to parse models response").await?;
+			let page: AnthropicModelsResponse = crate::adapters::common::http::send_json(request, endpoint, provider_name, "models response").await?;
 			models.extend(page.data);
 			match page.last_id {
 				Some(last_id) if page.has_more && after_id.as_ref() != Some(&last_id) => after_id = Some(last_id),
@@ -289,21 +278,7 @@ impl ChatAdapter for AnthropicAdapter {
 
 		let discovered_models: Vec<DiscoveredModel> = models
 			.into_iter()
-			.map(|model| DiscoveredModel {
-				source_model: None,
-				id: format!("{}/{}", provider_name.to_lowercase(), model.id),
-				name: model.display_name,
-				provider_name: provider_name.to_string(),
-				provider_kind: ProviderKind::Anthropic,
-				input_modalities: vec![Modality::Text],
-				output_modalities: vec![Modality::Text],
-				capabilities: Vec::new(),
-				context_length: None,
-				max_tokens: None,
-				pricing: None,
-				reasoning_budget: None,
-				chat_protocol: None,
-			})
+			.map(|model| DiscoveredModel::text(provider_name, ProviderKind::Anthropic, &model.id, model.display_name))
 			.collect();
 
 		Ok(discovered_models)

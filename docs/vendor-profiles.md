@@ -183,7 +183,7 @@ A dialect implements one trait per protocol it differs in:
 ```rust
 // src/adapters/vendors/dialects/example.rs
 use super::ChatDialect;
-use crate::{adapter::AdapterError, types::{ChatRequestIR, OpenAIChatRequest}};
+use crate::{adapters::AdapterError, types::{ChatRequestIR, OpenAIChatRequest}};
 
 /// Example AI (`api.example.com`).
 pub struct ExampleDialect;

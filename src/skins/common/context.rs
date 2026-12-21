@@ -192,6 +192,19 @@ impl SkinContext {
 		}
 	}
 
+	/// Extracts the required string `model` field from `body` and resolves it for `operation`.
+	#[allow(clippy::result_large_err, reason = "the error is the HTTP response handlers return as is")]
+	pub(crate) async fn resolve_model_from_body(
+		&self,
+		body: &serde_json::Map<String, serde_json::Value>,
+		operation: crate::types::ModelOperation,
+	) -> Result<crate::types::ModelRef, axum::response::Response> {
+		match body.get("model") {
+			Some(serde_json::Value::String(model)) => self.resolve_model_for(model, operation).await,
+			_ => Err(self.handle_json_error(serde::de::Error::missing_field("model"))),
+		}
+	}
+
 	async fn resolve_discovered(&self, model: &str) -> Option<(crate::types::DiscoveredModel, crate::types::ModelRef)> {
 		self.provider_manager.read().await.resolve_model(model)
 	}

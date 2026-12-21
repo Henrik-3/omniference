@@ -1,4 +1,4 @@
-use omniference::adapter::InferenceError;
+use omniference::adapters::InferenceError;
 use omniference::skins::{OpenAIErrorHandler, RateLimitHeaders, RateLimitMetric, SkinErrorHandler, openai_rate_limit_headers, openai_request_id_header};
 use omniference::types::{ProviderEndpoint, ProviderKind};
 use omniference::upstream::http_error;
@@ -122,7 +122,7 @@ async fn upstream_4xx_statuses_pass_through_with_redacted_messages() -> Result<(
 #[tokio::test]
 async fn local_policy_denials_render_as_403_with_their_code() -> Result<(), Box<dyn std::error::Error>> {
 	let error = InferenceError::from_handler_error(
-		omniference::adapter::AdapterError::Forbidden {
+		omniference::adapters::AdapterError::Forbidden {
 			code: "provider_not_allowed".into(),
 			message: "not allowed".into(),
 		}
@@ -263,7 +263,7 @@ fn upstream_retry_hints_are_relayed_on_every_status() {
 			http_status: status,
 			error_type: None,
 			param: None,
-			hints: Box::new(omniference::adapter::UpstreamHints {
+			hints: Box::new(omniference::adapters::UpstreamHints {
 				retry_after: Some("7".into()),
 				should_retry: Some("false".into()),
 				request_id: Some("req_123".into()),

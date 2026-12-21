@@ -15,7 +15,7 @@ use axum::{
 };
 use futures_util::StreamExt;
 use omniference::{
-	adapter::ChatAdapter,
+	adapters::ChatAdapter,
 	adapters::{AnthropicAdapter, BedrockAdapter, GeminiAdapter, OpenAIAdapter, OpenAIResponsesAdapter, OpenRouterAdapter},
 	server::OmniferenceServer,
 	skins::{
