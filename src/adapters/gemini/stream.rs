@@ -32,7 +32,17 @@ pub(super) fn events(mut response: reqwest::Response, timeout: Option<std::time:
 				}
 			};
 
-			for event in parser.feed(&chunk) {
+			let events = match parser.try_feed(&chunk) {
+				Ok(events) => events,
+				Err(error) => {
+					yield StreamEvent::Error {
+						code: "stream_error".to_string(),
+						message: error.to_string(),
+					};
+					return;
+				}
+			};
+			for event in events {
 				let event: GeminiInteractionStreamEvent = match serde_json::from_str(&event.data) {
 					Ok(event) => event,
 					Err(error) => {

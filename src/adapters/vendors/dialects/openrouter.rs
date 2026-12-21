@@ -2,7 +2,7 @@ use super::{ChatDialect, MessagesDialect, ResponsesDialect, allowed_tools_to_pla
 use crate::{
 	adapters::AdapterError,
 	stream::CostDetails,
-	types::{ChatRequestIR, OpenAIChatRequest, ReasoningBlock},
+	types::{ChatRequestIR, OpenAIChatRequest, ProviderRouting, ReasoningBlock},
 };
 use serde_json::{Map, Value, json};
 
@@ -10,35 +10,41 @@ use serde_json::{Map, Value, json};
 /// take requests forwarded natively ([`crate::types::ProviderEndpoint::protocols`]).
 pub struct OpenRouterDialect;
 
+/// The request's routing, when it sets anything.
+fn active_routing(ir: &ChatRequestIR) -> Option<&ProviderRouting> {
+	ir.provider_routing
+		.as_ref()
+		.filter(|routing| routing.order.is_some() || routing.only.is_some() || routing.allow_fallbacks.is_some())
+}
+
 /// The client's `provider` object with the request's routing written over its `only`, `order` and
-/// `allow_fallbacks`, so a client body cannot route past the host's restriction; other options stay.
-fn routed_provider(existing: Option<Value>, ir: &ChatRequestIR) -> Option<Value> {
-	let Some(routing) = &ir.provider_routing else {
-		return existing;
-	};
-	let fields = [
-		("order", routing.order.as_ref().map(|order| json!(order))),
-		("only", routing.only.as_ref().map(|only| json!(only))),
-		("allow_fallbacks", routing.allow_fallbacks.map(|allow| json!(allow))),
-	];
-	if fields.iter().all(|(_, value)| value.is_none()) {
-		return existing;
-	}
+/// `allow_fallbacks`, so a client body cannot route past the host's restriction; other options stay. Its
+/// `ignore` stays only next to the host's `only`, which it can just narrow; it would undo a mere `order`.
+fn routed_provider(existing: Option<Value>, routing: &ProviderRouting) -> Value {
 	let mut provider = match existing {
 		Some(Value::Object(provider)) => provider,
 		_ => Map::new(),
 	};
-	for (name, value) in fields {
-		provider.retain(|key, _| !key.eq_ignore_ascii_case(name));
+	provider.retain(|key, _| !["order", "only", "allow_fallbacks"].iter().any(|name| key.eq_ignore_ascii_case(name)));
+	if routing.only.is_none() {
+		provider.retain(|key, _| !key.eq_ignore_ascii_case("ignore"));
+	}
+	for (name, value) in [
+		("order", routing.order.as_ref().map(|order| json!(order))),
+		("only", routing.only.as_ref().map(|only| json!(only))),
+		("allow_fallbacks", routing.allow_fallbacks.map(|allow| json!(allow))),
+	] {
 		if let Some(value) = value {
 			provider.insert(name.to_string(), value);
 		}
 	}
-	Some(Value::Object(provider))
+	Value::Object(provider)
 }
 
 fn route_object(object: &mut Map<String, Value>, ir: &ChatRequestIR) {
-	if let Some(provider) = routed_provider(object.remove("provider"), ir) {
+	if let Some(routing) = active_routing(ir) {
+		let provider = routed_provider(object.remove("provider"), routing);
+		object.retain(|key, _| !key.eq_ignore_ascii_case("provider"));
 		object.insert("provider".to_string(), provider);
 	}
 }
@@ -69,7 +75,9 @@ fn usage_cost(usage: &Value) -> Option<CostDetails> {
 
 impl ChatDialect for OpenRouterDialect {
 	fn patch_request(&self, request: &mut OpenAIChatRequest, ir: &ChatRequestIR) -> Result<(), AdapterError> {
-		if let Some(provider) = routed_provider(request.extra.remove("provider"), ir) {
+		if let Some(routing) = active_routing(ir) {
+			let provider = routed_provider(request.extra.remove("provider"), routing);
+			request.extra.retain(|key, _| !key.eq_ignore_ascii_case("provider"));
 			request.extra.insert("provider".to_string(), provider);
 		}
 		Ok(())
@@ -98,7 +106,7 @@ impl ResponsesDialect for OpenRouterDialect {
 	/// Adds the OpenRouter request fields the base adapter does not send (reasoning `max_tokens`, `stop` and
 	/// penalties) without overriding the client's own, and filters an `allowed_tools` choice to the allowed
 	/// tools, as the OpenRouter Chat path did. The request's `provider` routing replaces the client's own
-	/// `only`, `order` and `allow_fallbacks`, so a raw body cannot route past the host's restriction.
+	/// `only`, `order` and `allow_fallbacks` (see [`routed_provider`]), so a raw body cannot route past the host's restriction.
 	fn patch_request(&self, request: &mut Value, ir: &ChatRequestIR) -> Result<(), AdapterError> {
 		allowed_tools_to_plain_choice(request);
 		let Some(object) = request.as_object_mut() else {

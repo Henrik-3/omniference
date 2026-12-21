@@ -69,7 +69,8 @@ pub(super) fn events(
 
 			let incoming: Vec<Incoming> = match wire {
 				Wire::Sse => sse_parser
-					.feed(&chunk)
+					.try_feed(&chunk)
+					.map_err(|error| AdapterError::http(error.to_string()))?
 					.into_iter()
 					.filter_map(|event| Some(Incoming::Event(event.event_type, serde_json::from_str(&event.data).ok()?)))
 					.collect(),

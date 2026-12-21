@@ -11,6 +11,18 @@ pub struct SseEvent {
 
 const BOM: &[u8] = b"\xEF\xBB\xBF";
 
+/// Default maximum byte size for a single SSE line or pending event (64 MiB: an event may carry several base64 images).
+pub const DEFAULT_MAX_EVENT_BYTES: usize = 64 * 1024 * 1024;
+
+/// Errors returned when an SSE stream exceeds configured size bounds.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SseError {
+	#[error("SSE line exceeded maximum size of {limit} bytes")]
+	LineTooLong { limit: usize },
+	#[error("SSE event exceeded maximum size of {limit} bytes")]
+	EventTooLarge { limit: usize },
+}
+
 /// Incremental Server-Sent Events parser following the WHATWG event-stream grammar.
 ///
 /// Input is raw bytes so that transport chunk boundaries may fall anywhere, including inside a
@@ -21,63 +33,89 @@ pub struct SseParser {
 	bom_checked: bool,
 	event_type: Option<String>,
 	data: Vec<String>,
+	data_bytes: usize,
+	max_event_bytes: usize,
 }
 
 impl SseParser {
 	pub fn new() -> Self {
+		Self::with_max_event_bytes(DEFAULT_MAX_EVENT_BYTES)
+	}
+
+	/// Creates a parser that rejects any single line or pending event larger than `max_event_bytes`.
+	#[must_use]
+	pub fn with_max_event_bytes(max_event_bytes: usize) -> Self {
 		Self {
 			buffer: Vec::new(),
 			bom_checked: false,
 			event_type: None,
 			data: Vec::new(),
+			data_bytes: 0,
+			max_event_bytes,
 		}
 	}
 
-	/// Feed a chunk of bytes and return every event completed by it.
-	pub fn feed(&mut self, chunk: impl AsRef<[u8]>) -> Vec<SseEvent> {
-		self.buffer.extend_from_slice(chunk.as_ref());
+	/// Feed a chunk of bytes and return every event completed by it, failing if any line or
+	/// pending event exceeds `max_event_bytes`. Stop using the parser after an error.
+	pub fn try_feed(&mut self, chunk: impl AsRef<[u8]>) -> Result<Vec<SseEvent>, SseError> {
+		let chunk = chunk.as_ref();
+		let mut events = Vec::new();
+		if chunk.is_empty() {
+			return Ok(events);
+		}
+		// Everything buffered is already searched, except a trailing `\r` that may start a `\r\n`.
+		let mut search = self.buffer.len().saturating_sub(1);
+		self.buffer.extend_from_slice(chunk);
 
 		if !self.bom_checked {
 			if self.buffer.len() < BOM.len() && BOM.starts_with(&self.buffer) {
-				return Vec::new();
+				return Ok(events);
 			}
 			if self.buffer.starts_with(BOM) {
 				self.buffer.drain(..BOM.len());
 			}
 			self.bom_checked = true;
+			search = 0;
 		}
 
-		let mut events = Vec::new();
 		let mut start = 0;
-		while let Some(offset) = self.buffer[start..].iter().position(|byte| matches!(byte, b'\n' | b'\r')) {
-			let end = start + offset;
+		while let Some(offset) = self.buffer[search..].iter().position(|byte| matches!(byte, b'\n' | b'\r')) {
+			let end = search + offset;
 			let terminator_len = match (self.buffer[end], self.buffer.get(end + 1)) {
 				(b'\r', Some(b'\n')) => 2,
 				(b'\r', None) => break,
 				_ => 1,
 			};
+			if end - start > self.max_event_bytes {
+				return Err(SseError::LineTooLong { limit: self.max_event_bytes });
+			}
 			let line = String::from_utf8_lossy(&self.buffer[start..end]).into_owned();
 			start = end + terminator_len;
-			if let Some(event) = self.process_line(&line) {
+			search = start;
+			if let Some(event) = self.process_line(&line)? {
 				events.push(event);
 			}
 		}
 		self.buffer.drain(..start);
+		if self.buffer.len() > self.max_event_bytes {
+			return Err(SseError::LineTooLong { limit: self.max_event_bytes });
+		}
 
-		events
+		Ok(events)
 	}
 
-	fn process_line(&mut self, line: &str) -> Option<SseEvent> {
+	fn process_line(&mut self, line: &str) -> Result<Option<SseEvent>, SseError> {
 		if line.is_empty() {
 			let event_type = self.event_type.take();
+			self.data_bytes = 0;
 			if self.data.is_empty() {
-				return None;
+				return Ok(None);
 			}
 			let data = std::mem::take(&mut self.data).join("\n");
-			return Some(SseEvent { event_type, data });
+			return Ok(Some(SseEvent { event_type, data }));
 		}
 		if line.starts_with(':') {
-			return None;
+			return Ok(None);
 		}
 
 		let (field, value) = match line.split_once(':') {
@@ -85,11 +123,25 @@ impl SseParser {
 			None => (line, ""),
 		};
 		match field {
-			"event" => self.event_type = Some(value.to_string()),
-			"data" => self.data.push(value.to_string()),
+			"event" => {
+				if self.data_bytes.saturating_add(value.len()) > self.max_event_bytes {
+					return Err(SseError::EventTooLarge { limit: self.max_event_bytes });
+				}
+				self.event_type = Some(value.to_string());
+			}
+			"data" => {
+				let sep = usize::from(!self.data.is_empty());
+				let new_data_bytes = self.data_bytes.saturating_add(sep).saturating_add(value.len());
+				let event_type_len = self.event_type.as_ref().map_or(0, String::len);
+				if new_data_bytes.saturating_add(event_type_len) > self.max_event_bytes {
+					return Err(SseError::EventTooLarge { limit: self.max_event_bytes });
+				}
+				self.data_bytes = new_data_bytes;
+				self.data.push(value.to_string());
+			}
 			_ => {}
 		}
-		None
+		Ok(None)
 	}
 
 	/// Whether a partial line or an undispatched event is pending.

@@ -506,7 +506,8 @@ async fn raw_responses_body_cannot_route_past_the_host() {
 		"input": "Hello",
 		"models": ["openai/gpt-5"],
 		"Route": "fallback",
-		"provider": {"only": ["forbidden"], "Order": ["forbidden"], "sort": "price"}
+		"provider": {"only": ["forbidden"], "Order": ["forbidden"], "ignore": ["unwanted"], "sort": "price"},
+		"Provider": {"only": ["smuggled"], "ignore": ["allowed"]}
 	})));
 	request.provider_routing = Some(ProviderRouting {
 		order: None,
@@ -524,5 +525,46 @@ async fn raw_responses_body_cannot_route_past_the_host() {
 	let sent = &upstream.requests_to("/v1/responses")[0].json;
 	assert!(sent.get("models").is_none());
 	assert!(sent.get("Route").is_none());
-	assert_eq!(sent["provider"], json!({"only": ["allowed"], "sort": "price"}));
+	assert!(sent.get("Provider").is_none());
+	assert_eq!(sent["provider"], json!({"only": ["allowed"], "ignore": ["unwanted"], "sort": "price"}));
+}
+
+#[tokio::test]
+async fn openrouter_execute_image_strips_model_routing_fields() {
+	let mut upstream = FakeUpstream::always(Reply::json(json!({
+		"data": [{"b64_json": "AA=="}]
+	})))
+	.await;
+	let raw = json!({
+		"model": "other/model",
+		"Model": "other/model",
+		"models": ["disallowed/image"],
+		"Models": ["disallowed/image"],
+		"route": "fallback",
+		"Route": "fallback",
+		"seed": 42,
+		"aspect_ratio": "1:1"
+	});
+	use omniference::types::{ImageOperation, ImageOptions, ImageRequestIR};
+	let mut req = ir(&upstream.base_url(), vec![]);
+	req.model.model_id = "openai/gpt-image-1".to_string();
+	let image_req = ImageRequestIR {
+		request_id: None,
+		model: req.model,
+		operation: ImageOperation::Generate,
+		prompt: "a cat".to_string(),
+		input_images: Vec::new(),
+		mask: None,
+		options: ImageOptions::default(),
+		raw_request: Some(raw.as_object().unwrap().clone()),
+		metadata: std::collections::BTreeMap::new(),
+	};
+
+	let _ = OpenRouterAdapter.execute_image(image_req).await.expect("executes");
+	let sent = &upstream.requests_to("/v1/images")[0].json;
+	assert_eq!(sent["model"], json!("openai/gpt-image-1"));
+	assert_eq!(sent["seed"], json!(42));
+	for forbidden in ["models", "Models", "route", "Route", "Model"] {
+		assert!(sent.get(forbidden).is_none(), "expected {forbidden} to be stripped: {sent}");
+	}
 }

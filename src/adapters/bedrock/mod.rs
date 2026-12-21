@@ -49,19 +49,17 @@ impl ChatAdapter for BedrockAdapter {
 		}
 
 		if ir.stream {
+			let redactor = crate::adapters::common::upstream::EndpointRedactor::from_endpoint(endpoint, &response);
 			let timeout = crate::adapters::common::http::endpoint_timeout(endpoint);
-			let events = stream::events(response, timeout, cancel, crate::adapters::common::tools::shortened_tool_names(&ir)).map(|event| {
-				event.unwrap_or_else(|error| StreamEvent::Error {
+			let events = stream::events(response, timeout, cancel, crate::adapters::common::tools::shortened_tool_names(&ir)).map(move |event| {
+				redactor.redact_stream_event(event.unwrap_or_else(|error| StreamEvent::Error {
 					code: "stream_error".to_string(),
 					message: error.to_string(),
-				})
+				}))
 			});
 			Ok(Box::new(Box::pin(events)))
 		} else {
-			let body = response
-				.bytes()
-				.await
-				.map_err(|error| AdapterError::http(format!("failed to read Converse response: {error}")))?;
+			let body = crate::adapters::common::http::read_body_limited(response, crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES).await?;
 			let reply: serde_json::Value = serde_json::from_slice(&body).map_err(|error| AdapterError::http(format!("failed to parse Converse response: {error}")))?;
 			Ok(Box::new(futures_util::stream::iter(stream::response_events(
 				&reply,

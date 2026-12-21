@@ -165,6 +165,7 @@ pub(super) fn sse_stream(
 				if let Some(error) = crate::skins::openai::errors::upstream_payload_error(&data) {
 					let number = data.get("sequence_number").and_then(serde_json::Value::as_i64).unwrap_or(sequence_number);
 					yield Ok::<_, std::convert::Infallible>(crate::skins::openai::errors::responses_stream_error_event(&error, number));
+					terminated = true;
 					break;
 				}
 				raw_events_seen = true;
@@ -499,8 +500,8 @@ pub(super) fn sse_stream(
 					break;
 				}
 				StreamEvent::Error { code, message } => {
-					tracing::error!(%code, %message, "Stream error");
 					let error = crate::adapters::InferenceError::from_stream_error(code, message);
+					tracing::error!(error = %error, "Stream error");
 					yield Ok::<_, std::convert::Infallible>(crate::skins::openai::errors::responses_stream_error_event(&error, sequence_number));
 					terminated = true;
 					break;

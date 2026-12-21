@@ -42,10 +42,7 @@ impl ChatAdapter for GeminiAdapter {
 				return Err(crate::adapters::common::upstream::http_error(response, endpoint, provider_name).await);
 			}
 
-			let response: GeminiModelsResponse = response
-				.json()
-				.await
-				.map_err(|error| AdapterError::http(format!("failed to parse models response: {error}")))?;
+			let response: GeminiModelsResponse = crate::adapters::common::http::read_json_limited(response, "failed to parse models response").await?;
 			models.extend(response.models);
 			page_token = response.next_page_token.filter(|token| !token.is_empty());
 			if page_token.is_none() {
@@ -127,10 +124,7 @@ impl ChatAdapter for GeminiAdapter {
 		if !response.status().is_success() {
 			return Err(crate::adapters::common::upstream::http_error(response, endpoint, &request.model.provider.name).await);
 		}
-		let interaction: GeminiInteraction = response
-			.json()
-			.await
-			.map_err(|error| AdapterError::http(format!("failed to parse interaction: {error}")))?;
+		let interaction: GeminiInteraction = crate::adapters::common::http::read_json_limited(response, "failed to parse interaction").await?;
 		Self::validate_terminal_status(&interaction.status)?;
 
 		let mut images = Vec::new();
@@ -173,13 +167,11 @@ impl ChatAdapter for GeminiAdapter {
 		}
 
 		if ir.stream {
-			let stream = stream::events(response, timeout, cancel);
+			let redactor = crate::adapters::common::upstream::EndpointRedactor::from_endpoint(endpoint, &response);
+			let stream = futures_util::StreamExt::map(stream::events(response, timeout, cancel), move |event| redactor.redact_stream_event(event));
 			Ok(Box::new(Box::pin(stream)))
 		} else {
-			let interaction: GeminiInteraction = response
-				.json()
-				.await
-				.map_err(|error| AdapterError::http(format!("failed to parse interaction: {error}")))?;
+			let interaction: GeminiInteraction = crate::adapters::common::http::read_json_limited(response, "failed to parse interaction").await?;
 			let stream = async_stream::stream! {
 				for step in interaction.steps {
 					match step {

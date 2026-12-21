@@ -107,7 +107,7 @@ pub use adapters::common::{sse, upstream};
 /// The adapter contract and the public helpers at the paths they had before `adapters` held them.
 pub mod adapter {
 	pub use crate::adapters::common::extra_body::{RESERVED_EXTRA_BODY_PATHS, is_reserved_extra_body_key, merge_extra_body};
-	pub use crate::adapters::common::http::shared_http_client;
+	pub use crate::adapters::common::http::{read_body_limited, shared_http_client};
 	pub use crate::adapters::{AdapterError, ChatAdapter, ClientUpstreamError, InferenceError, UpstreamHints};
 }
 

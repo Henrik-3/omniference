@@ -76,13 +76,29 @@ async fn refresh_once(catalog: &Catalog) -> anyhow::Result<()> {
 	catalog.replace_modelsdev_json(&fetch(MODELS_DEV_API_URL).await?).await
 }
 
+fn public_catalog_client() -> &'static reqwest::Client {
+	static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+	CLIENT.get_or_init(|| {
+		let policy = reqwest::redirect::Policy::custom(|attempt| {
+			if attempt.previous().len() >= 5 {
+				attempt.error("too many redirects fetching public catalog")
+			} else if attempt.url().scheme() != "https" {
+				attempt.error("refusing non-HTTPS redirect for public catalog")
+			} else {
+				attempt.follow()
+			}
+		});
+		reqwest::Client::builder()
+			.redirect(policy)
+			.connect_timeout(Duration::from_secs(10))
+			.pool_idle_timeout(Duration::from_secs(90))
+			.build()
+			.expect("public catalog HTTP client configuration is valid")
+	})
+}
+
 async fn fetch(url: &str) -> anyhow::Result<String> {
-	Ok(crate::adapters::common::http::shared_http_client()
-		.get(url)
-		.timeout(Duration::from_secs(30))
-		.send()
-		.await?
-		.error_for_status()?
-		.text()
-		.await?)
+	let response = public_catalog_client().get(url).timeout(Duration::from_secs(30)).send().await?.error_for_status()?;
+	let body = crate::adapters::common::http::read_body_limited(response, crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES).await?;
+	Ok(String::from_utf8(body)?)
 }

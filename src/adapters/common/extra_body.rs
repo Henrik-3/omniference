@@ -14,6 +14,10 @@ pub const RESERVED_EXTRA_BODY_PATHS: &[&str] = &[
 	"contents",
 	"system",
 	"system_instruction",
+	"instructions",
+	"previous_response_id",
+	"conversation",
+	"prompt",
 	"stream",
 	"stream_options",
 	"tools",
@@ -33,6 +37,12 @@ pub const RESERVED_EXTRA_BODY_PATHS: &[&str] = &[
 #[must_use]
 pub fn selects_other_models(key: &str) -> bool {
 	key.eq_ignore_ascii_case("models") || key.eq_ignore_ascii_case("route")
+}
+
+/// Removes top-level model-selection and case-variant `model` keys from a raw client request object
+/// before an adapter writes the resolved `"model"` field, preventing model diversion on non-chat endpoints.
+pub fn strip_other_models(map: &mut serde_json::Map<String, serde_json::Value>) {
+	map.retain(|key, _| !selects_other_models(key) && !key.eq_ignore_ascii_case("model"));
 }
 
 fn is_reserved_path(path: &[&str]) -> bool {

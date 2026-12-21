@@ -62,16 +62,13 @@ impl GoogleAuth {
 	}
 }
 
-// Keep the exact token only on unsuccessful responses so error redaction is
+// Keep the exact token on failed and streamed responses so error redaction is
 // independent of any refresh between sending the request and reading the reply.
 #[derive(Clone)]
 pub(crate) struct Bearer(HeaderValue);
 
 impl Bearer {
-	pub(crate) fn redact(&self, body: &str) -> String {
-		match self.0.to_str().ok().and_then(|v| v.strip_prefix("Bearer ")) {
-			Some(token) => body.replace(token, "[REDACTED]"),
-			None => body.to_owned(),
-		}
+	pub(crate) fn token(&self) -> Option<&str> {
+		self.0.to_str().ok().and_then(|v| v.strip_prefix("Bearer "))
 	}
 }

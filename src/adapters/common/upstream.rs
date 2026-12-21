@@ -1,22 +1,104 @@
-use crate::{adapters::AdapterError, types::ProviderEndpoint};
+use crate::{
+	adapters::{
+		AdapterError,
+		common::http::{MAX_ERROR_BODY_BYTES, endpoint_timeout, read_body_prefix},
+	},
+	stream::StreamEvent,
+	types::ProviderEndpoint,
+};
 use serde_json::Value;
+use std::time::Duration;
 
 const MAX_MESSAGE_CHARS: usize = 1000;
 const MIN_TOKEN_CHARS: usize = 16;
+/// Shorter keys and header values are placeholders (`x`, `1`, `true`); replacing them would garble error codes.
+const MIN_SECRET_BYTES: usize = 8;
+const DEFAULT_ERROR_READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Lightweight secret redactor cloned from a [`ProviderEndpoint`] (and optional Google bearer token)
+/// so long-lived streaming adapters can scrub credentials without retaining the full endpoint.
+pub(crate) struct EndpointRedactor {
+	secrets: Vec<String>,
+}
+
+impl EndpointRedactor {
+	pub(crate) fn from_endpoint(endpoint: &ProviderEndpoint, response: &reqwest::Response) -> Self {
+		let mut secrets: Vec<String> = endpoint.api_key.iter().chain(endpoint.extra_headers.values()).cloned().collect();
+		if let Some(aws) = &endpoint.options.aws {
+			secrets.extend([aws.access_key_id.clone(), aws.secret_access_key.clone()]);
+			secrets.extend(aws.session_token.clone());
+		}
+		#[cfg(feature = "google-auth")]
+		secrets.extend(
+			response
+				.extensions()
+				.get::<crate::google_auth::Bearer>()
+				.and_then(|bearer| bearer.token())
+				.map(str::to_string),
+		);
+		#[cfg(not(feature = "google-auth"))]
+		let _ = response;
+		secrets.retain(|secret| secret.len() >= MIN_SECRET_BYTES);
+		Self { secrets }
+	}
+
+	fn scrub(&self, text: &str) -> String {
+		let mut text = text.to_string();
+		for secret in &self.secrets {
+			text = text.replace(secret, "[REDACTED]");
+		}
+		scrub_tokens(&text)
+	}
+
+	pub(crate) fn redact(&self, text: &str) -> String {
+		self.scrub(text).chars().take(MAX_MESSAGE_CHARS).collect()
+	}
+
+	/// Redacts the error an event reports, normalized or in the raw provider JSON relayed to clients.
+	pub(crate) fn redact_stream_event(&self, mut event: StreamEvent) -> StreamEvent {
+		match &mut event {
+			StreamEvent::Error { code, message } => {
+				*code = self.redact(code);
+				*message = self.redact(message);
+			}
+			StreamEvent::OpenAIChatCompletion { response: raw }
+			| StreamEvent::OpenAIChatCompletionChunk { chunk: raw }
+			| StreamEvent::OpenAIResponsesResponse { response: raw }
+			| StreamEvent::OpenAIResponsesEvent { data: raw, .. }
+			| StreamEvent::AnthropicEvent { data: raw, .. } => {
+				if raw.get("type").and_then(Value::as_str) == Some("error") {
+					self.scrub_strings(raw);
+				} else {
+					for path in ["/error", "/response/error"] {
+						if let Some(error) = raw.pointer_mut(path) {
+							self.scrub_strings(error);
+						}
+					}
+				}
+			}
+			_ => {}
+		}
+		event
+	}
+
+	fn scrub_strings(&self, value: &mut Value) {
+		match value {
+			Value::String(text) => *text = self.scrub(text),
+			Value::Array(items) => items.iter_mut().for_each(|item| self.scrub_strings(item)),
+			Value::Object(fields) => fields.values_mut().for_each(|field| self.scrub_strings(field)),
+			_ => {}
+		}
+	}
+}
 
 /// Converts a non-success provider response into a redacted `AdapterError::Provider`, with a fixed provider-scoped message for 401/402/403.
 #[doc(hidden)]
 pub async fn http_error(response: reqwest::Response, endpoint: &ProviderEndpoint, provider_name: &str) -> AdapterError {
 	let status = response.status().as_u16();
 	let hints = crate::adapters::UpstreamHints::from_headers(response.headers());
-	#[cfg(feature = "google-auth")]
-	let bearer = response.extensions().get::<crate::google_auth::Bearer>().cloned();
-	let body = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
-	#[cfg(feature = "google-auth")]
-	let body = match bearer {
-		Some(value) => value.redact(&body),
-		None => body,
-	};
+	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
+	let read_timeout = endpoint_timeout(endpoint).unwrap_or(DEFAULT_ERROR_READ_TIMEOUT);
+	let body = read_body_prefix(response, MAX_ERROR_BODY_BYTES, read_timeout).await;
 	let mut parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
 	if parsed.is_null() {
 		parsed = sse_data_json(&body).unwrap_or(Value::Null);
@@ -29,20 +111,19 @@ pub async fn http_error(response: reqwest::Response, endpoint: &ProviderEndpoint
 	let message = match status {
 		401 | 403 => format!("Upstream provider {provider_name} rejected the gateway's credentials"),
 		402 => format!("Upstream provider {provider_name} billing/quota error"),
-		_ => redact_message(
+		_ => redactor.redact(
 			error
 				.get("message")
 				.or_else(|| error.get("detail"))
 				.and_then(Value::as_str)
 				.filter(|message| !message.is_empty())
 				.unwrap_or(&body),
-			endpoint,
 		),
 	};
-	let error_type = error.get("type").and_then(Value::as_str).map(|value| redact_message(value, endpoint));
-	let param = error.get("param").and_then(Value::as_str).map(|value| redact_message(value, endpoint));
+	let error_type = error.get("type").and_then(Value::as_str).map(|value| redactor.redact(value));
+	let param = error.get("param").and_then(Value::as_str).map(|value| redactor.redact(value));
 	let code = match error.get("code") {
-		Some(Value::String(code)) if !code.is_empty() => code.clone(),
+		Some(Value::String(code)) if !code.is_empty() => redactor.redact(code),
 		Some(Value::Number(code)) => code.to_string(),
 		_ => status.to_string(),
 	};
@@ -65,8 +146,8 @@ pub async fn http_error(response: reqwest::Response, endpoint: &ProviderEndpoint
 
 fn sse_data_json(body: &str) -> Option<Value> {
 	let mut parser = crate::adapters::common::sse::SseParser::new();
-	let mut events = parser.feed(body.as_bytes());
-	events.extend(parser.feed(b"\n\n"));
+	let mut events = parser.try_feed(body.as_bytes()).ok()?;
+	events.extend(parser.try_feed(b"\n\n").ok()?);
 	events.into_iter().find_map(|event| serde_json::from_str::<Value>(&event.data).ok())
 }
 
@@ -78,20 +159,6 @@ pub(crate) fn is_error_value(error: &Value) -> bool {
 		Value::Object(fields) => fields.values().any(|value| !value.is_null() && value != ""),
 		_ => true,
 	}
-}
-
-pub(crate) fn redact_message(text: &str, endpoint: &ProviderEndpoint) -> String {
-	let mut text = text.to_string();
-	if let Some(api_key) = endpoint.api_key.as_deref().filter(|key| !key.is_empty()) {
-		text = text.replace(api_key, "[REDACTED]");
-	}
-	for value in endpoint.extra_headers.values() {
-		if !value.is_empty() {
-			text = text.replace(value, "[REDACTED]");
-		}
-	}
-	let text = scrub_tokens(&text);
-	text.chars().take(MAX_MESSAGE_CHARS).collect()
 }
 
 /// Redaction for upstream text read without the endpoint at hand (in-stream errors).
@@ -111,6 +178,38 @@ fn scrub_tokens(text: &str) -> String {
 				let end = token_end(text, token_start, |c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
 				if end - token_start >= MIN_TOKEN_CHARS {
 					out.push_str("sk-[REDACTED]");
+					prev = Some(']');
+					index = end;
+					continue;
+				}
+			}
+			if text[index..].starts_with("AIza") {
+				let token_start = index + 4;
+				let end = token_end(text, token_start, |c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+				if end - token_start >= MIN_TOKEN_CHARS {
+					out.push_str("AIza[REDACTED]");
+					prev = Some(']');
+					index = end;
+					continue;
+				}
+			}
+			if text[index..].starts_with("ya29.") {
+				let token_start = index + 5;
+				let end = token_end(text, token_start, |c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.');
+				if end - token_start >= MIN_TOKEN_CHARS {
+					out.push_str("ya29.[REDACTED]");
+					prev = Some(']');
+					index = end;
+					continue;
+				}
+			}
+			if text[index..].starts_with("AKIA") || text[index..].starts_with("ASIA") {
+				let prefix = &text[index..index + 4];
+				let token_start = index + 4;
+				let end = token_end(text, token_start, |c| c.is_ascii_alphanumeric());
+				if end - token_start >= MIN_TOKEN_CHARS {
+					out.push_str(prefix);
+					out.push_str("[REDACTED]");
 					prev = Some(']');
 					index = end;
 					continue;

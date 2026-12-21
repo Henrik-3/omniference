@@ -1,4 +1,13 @@
-use crate::adapters::{AdapterError, common::http::{endpoint_timeout, next_chunk, provider_headers, provider_request, send_with_timeout, shared_http_client}};
+use crate::adapters::{
+	AdapterError,
+	common::{
+		extra_body::strip_other_models,
+		http::{
+			MAX_RESPONSE_BODY_BYTES, endpoint_timeout, next_chunk, provider_headers, provider_request, read_body_limited, read_json_limited,
+			send_with_timeout, shared_http_client,
+		},
+	},
+};
 use crate::catalog::UsageBreakdown;
 use crate::types::{
 	ByteStreamEvent, ByteStreamResponse, DecisionAnswer, DecisionAnswerKind, DecisionInput, DecisionPart, DecisionProbability, DecisionProtocol, DecisionQuestion,
@@ -14,6 +23,7 @@ use serde_json::{Map, Value, json};
 /// can change the IR after conversion.
 pub(crate) async fn embeddings(request: EmbeddingRequestIR) -> Result<EmbeddingResponse, AdapterError> {
 	let mut body = request.raw_request.unwrap_or_default();
+	strip_other_models(&mut body);
 	body.insert("input".into(), json!(request.input));
 	set_if_some(&mut body, "dimensions", request.dimensions.map(Value::from));
 	set_if_some(&mut body, "encoding_format", request.encoding_format.map(Value::from));
@@ -59,6 +69,7 @@ struct WireEmbedding {
 /// (`meta.billed_units.search_units` on Cohere).
 pub(crate) async fn rerank(request: RerankRequestIR) -> Result<RerankResponse, AdapterError> {
 	let mut body = request.raw_request.unwrap_or_default();
+	strip_other_models(&mut body);
 	body.insert("query".into(), json!(request.query));
 	body.insert("documents".into(), json!(request.documents));
 	set_if_some(&mut body, "top_n", request.top_n.map(Value::from));
@@ -98,6 +109,7 @@ pub(crate) async fn rerank(request: RerankRequestIR) -> Result<RerankResponse, A
 /// number of pages returned.
 pub(crate) async fn ocr(request: OcrRequestIR) -> Result<OcrResponse, AdapterError> {
 	let mut body = request.raw_request.unwrap_or_default();
+	strip_other_models(&mut body);
 	let mut raw = body.remove("document").unwrap_or(Value::Null);
 	let mut document = Map::new();
 	match request.document {
@@ -174,6 +186,7 @@ pub(crate) async fn decision(request: DecisionRequestIR) -> Result<DecisionRespo
 		Some(raw) => raw,
 		None => decision_body(&request)?,
 	};
+	strip_other_models(&mut body);
 	body.insert("model".into(), json!(request.model.model_id));
 	let (value, provider_cost) = send(&request.model, "v1/decisions", |call| call.json(&body)).await?;
 	let answers = value
@@ -363,6 +376,7 @@ pub(crate) async fn image(request: ImageRequestIR) -> Result<ImageResponse, Adap
 	let input_count = input_images.len() as u32;
 	let default_n = raw_request.is_none().then_some(1);
 	let mut fields = raw_request.unwrap_or_default();
+	strip_other_models(&mut fields);
 	fields.insert("prompt".into(), json!(prompt));
 	set_if_some(&mut fields, "n", options.n.or(default_n).map(Value::from));
 	for (name, value) in [
@@ -415,7 +429,7 @@ pub(crate) async fn send(
 	body: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
 ) -> Result<(Value, Option<f64>), AdapterError> {
 	let (response, header_cost) = open(model, path, body, false).await?;
-	let value: Value = response.json().await.map_err(|error| AdapterError::http(error.to_string()))?;
+	let value: Value = read_json_limited(response, "Failed to parse response").await?;
 	let cost = header_cost.or_else(|| body_cost(model, &value));
 	Ok((value, cost))
 }
@@ -438,15 +452,9 @@ async fn open(
 	if let Some(api_key) = endpoint.api_key.as_deref() {
 		call = call.bearer_auth(api_key);
 	}
-	let timeout = if streaming { endpoint_timeout(endpoint) } else { None };
 	let response = send_with_timeout(body(call), endpoint, streaming).await?;
 	if !response.status().is_success() {
-		// The error body of a streamed call is read under the same idle bound as its headers.
-		let error = crate::adapters::common::upstream::http_error(response, endpoint, &model.provider.name);
-		return Err(match timeout {
-			Some(duration) => tokio::time::timeout(duration, error).await.unwrap_or(AdapterError::Timeout),
-			None => error.await,
-		});
+		return Err(crate::adapters::common::upstream::http_error(response, endpoint, &model.provider.name).await);
 	}
 	let header_cost = endpoint.reported_cost.as_ref().and_then(|config| config.read_headers(response.headers()));
 	Ok((response, header_cost.map(|cost| cost.total)))
@@ -497,6 +505,7 @@ pub(crate) async fn transcription(request: TranscriptionRequestIR) -> Result<Byt
 		..
 	} = request;
 	let mut fields = raw_request.unwrap_or_default();
+	strip_other_models(&mut fields);
 	for (name, value) in [("language", language), ("prompt", prompt), ("response_format", response_format)] {
 		set_if_some(&mut fields, name, value.map(Value::from));
 	}
@@ -527,7 +536,7 @@ pub(crate) async fn transcription(request: TranscriptionRequestIR) -> Result<Byt
 			body: relay(response, timeout, transcription_usage),
 		});
 	}
-	let bytes = response.bytes().await.map_err(|error| AdapterError::http(error.to_string()))?;
+	let bytes = bytes::Bytes::from(read_body_limited(response, MAX_RESPONSE_BODY_BYTES).await?);
 	let value = serde_json::from_slice::<Value>(&bytes).ok();
 	let usage = value.as_ref().and_then(transcription_usage);
 	let provider_cost = header_cost.or_else(|| value.as_ref().and_then(|value| body_cost(&model, value)));
@@ -552,6 +561,7 @@ pub(crate) async fn speech(request: SpeechRequestIR) -> Result<ByteStreamRespons
 		..
 	} = request;
 	let mut body = raw_request.unwrap_or_default();
+	strip_other_models(&mut body);
 	body.insert("input".into(), json!(input));
 	set_if_some(&mut body, "voice", voice);
 	set_if_some(&mut body, "speed", speed.map(Value::from));
@@ -597,7 +607,14 @@ fn relay(mut response: reqwest::Response, timeout: Option<std::time::Duration>, 
 				yield ByteStreamEvent::Data(chunk);
 				continue;
 			}
-			for event in parser.feed(&chunk) {
+			let events = match parser.try_feed(&chunk) {
+				Ok(events) => events,
+				Err(error) => {
+					yield ByteStreamEvent::Error(AdapterError::http(error.to_string()).into());
+					return;
+				}
+			};
+			for event in events {
 				let data = serde_json::from_str::<Value>(&event.data).ok();
 				if data.as_ref().is_some_and(is_error_event) {
 					yield ByteStreamEvent::Error(AdapterError::http("provider reported an error in the event stream").into());

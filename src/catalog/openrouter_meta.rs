@@ -379,33 +379,12 @@ pub(super) fn build_get(url: &str, api_key: Option<&str>, extra_headers: &BTreeM
 pub(super) async fn send_json<T: serde::de::DeserializeOwned>(request: reqwest::RequestBuilder, ctx: &str) -> Result<T, AdapterError> {
 	let resp = request.send().await.map_err(|e| AdapterError::Http(format!("Failed to fetch {ctx}: {e}")))?;
 
+	// The body may repeat the credentials the request carried, so it is neither logged nor returned.
 	let status = resp.status();
-
-	let text = resp
-		.text()
-		.await
-		.map_err(|e| AdapterError::Http(format!("Failed to read {ctx} response body: {e}")))?;
-
 	if !status.is_success() {
-		tracing::warn!(
-			ctx = %ctx,
-			status = %status,
-			body = text,
-			"Provider returned non-success response"
-		);
-
-		return Err(AdapterError::provider(status.as_u16().to_string(), text));
+		return Err(AdapterError::provider(status.as_u16().to_string(), format!("Failed to fetch {ctx}")));
 	}
 
-	serde_json::from_str::<T>(&text).map_err(|e| {
-		tracing::error!(
-			ctx = %ctx,
-			error = %e,
-			body = text,
-			"Failed to parse provider JSON response"
-		);
-
-		AdapterError::Http(format!("Failed to parse {ctx} response: {e}"))
-	})
+	crate::adapters::common::http::read_json_limited(resp, &format!("Failed to parse {ctx} response")).await
 }
 

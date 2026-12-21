@@ -13,6 +13,7 @@ pub(crate) async fn decision(request: DecisionRequestIR) -> Result<DecisionRespo
 		Some(raw) => raw,
 		None => request_body(&request, &keys)?,
 	};
+	crate::adapters::common::extra_body::strip_other_models(&mut body);
 	body.insert("model".into(), json!(request.model.model_id));
 	let images = body.contains_key("assets") || request.questions.iter().any(|question| question.kind == DecisionQuestionKind::Box);
 	let (value, provider_cost) = crate::adapters::openai::endpoints::send(&request.model, "v1/systemone", |call| {
