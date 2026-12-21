@@ -167,3 +167,26 @@ async fn read_body_limited_rejects_content_length_and_chunked_overflows() {
 	let bytes = omniference::adapter::read_body_limited(resp, 80).await.unwrap();
 	assert_eq!(bytes.len(), 80);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stalled_error_body_keeps_status_and_retry_hints() {
+	use crate::common::upstream::Step;
+
+	let upstream = FakeUpstream::always(
+		Reply::new(StatusCode::TOO_MANY_REQUESTS, "application/json", "{\"error\":")
+			.header("retry-after", "7")
+			.then(Step::Stall),
+	)
+	.await;
+	let response = reqwest::Client::builder().no_proxy().build().unwrap().get(upstream.base_url()).send().await.unwrap();
+	let mut ep = endpoint(upstream.base_url());
+	ep.timeout = Some(200);
+	match omniference::upstream::http_error(response, &ep, "p").await {
+		AdapterError::Provider { http_status, message, hints, .. } => {
+			assert_eq!(http_status, Some(429));
+			assert_eq!(message, "Unknown error");
+			assert_eq!(hints.retry_after.as_deref(), Some("7"));
+		}
+		other => panic!("expected Provider error, got {other:?}"),
+	}
+}

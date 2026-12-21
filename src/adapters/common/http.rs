@@ -3,8 +3,9 @@
 use crate::adapters::AdapterError;
 use std::sync::OnceLock;
 
-/// Default maximum non-streaming upstream response body size (64 MiB, accommodating base64 images/audio).
-pub(crate) const MAX_RESPONSE_BODY_BYTES: usize = 64 * 1024 * 1024;
+/// Maximum non-streaming upstream response body size. OpenAI's largest embeddings batch (2048 inputs of 3072
+/// floats) is over 80 MB of JSON.
+pub(crate) const MAX_RESPONSE_BODY_BYTES: usize = 256 * 1024 * 1024;
 /// Maximum upstream error response body bytes read into memory (64 KiB).
 pub(crate) const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 
@@ -200,29 +201,19 @@ pub(crate) async fn read_json_limited<T: serde::de::DeserializeOwned>(
 	serde_json::from_slice(&body).map_err(|error| AdapterError::Http(format!("{context}: {error}")))
 }
 
-/// Reads at most `max_bytes` from an error response body under `timeout`, stopping early once the
-/// cap is reached and decoding UTF-8 lossily. Returns [`AdapterError::Timeout`] if the read times out.
-pub(crate) async fn read_body_prefix(mut response: reqwest::Response, max_bytes: usize, timeout: std::time::Duration) -> Result<String, AdapterError> {
+/// Reads at most `max_bytes` of an error response body, decoding UTF-8 lossily. A body that breaks off or
+/// outlasts `timeout` is "Unknown error", so the caller keeps the provider's status and retry hints.
+pub(crate) async fn read_body_prefix(mut response: reqwest::Response, max_bytes: usize, timeout: std::time::Duration) -> String {
 	let read = async {
 		let mut buf = Vec::new();
 		while buf.len() < max_bytes {
 			match response.chunk().await {
-				Ok(Some(chunk)) => {
-					let remaining = max_bytes - buf.len();
-					let take = chunk.len().min(remaining);
-					buf.extend_from_slice(&chunk[..take]);
-				}
+				Ok(Some(chunk)) => buf.extend_from_slice(&chunk[..chunk.len().min(max_bytes - buf.len())]),
 				Ok(None) => break,
-				Err(error) if error.is_timeout() => return Err(AdapterError::Timeout),
-				Err(_) => {
-					if buf.is_empty() {
-						return Ok("Unknown error".to_string());
-					}
-					break;
-				}
+				Err(_) => return None,
 			}
 		}
-		Ok(String::from_utf8_lossy(&buf).into_owned())
+		Some(String::from_utf8_lossy(&buf).into_owned())
 	};
-	tokio::time::timeout(timeout, read).await.map_err(|_| AdapterError::Timeout)?
+	tokio::time::timeout(timeout, read).await.ok().flatten().unwrap_or_else(|| "Unknown error".to_string())
 }

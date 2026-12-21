@@ -44,6 +44,8 @@ pub struct OmniferenceServer {
 pub struct ServerSecurityConfig {
 	pub bearer_token: Option<String>,
 	pub max_body_bytes: usize,
+	/// Requests served at once; further ones get 429. A streamed reply counts until its body ends or the client
+	/// disconnects. `/health` is not counted.
 	pub max_concurrent_requests: usize,
 	pub request_start_timeout: Duration,
 	/// Body limit for `/images/edits` and `/ocr`, which carry image or document files and so exceed `max_body_bytes`.
@@ -295,6 +297,11 @@ async fn enforce_security(State(state): State<SecurityState>, request: Request<a
 		if !matches(bearer) && !matches(api_key) {
 			return reject(StatusCode::UNAUTHORIZED, "Unauthorized", "authentication_error", "unauthorized");
 		}
+	}
+
+	// A probe must not fail because long streams hold every permit.
+	if request.uri().path() == "/health" {
+		return next.run(request).await;
 	}
 
 	let permit = match state.permits.clone().try_acquire_owned() {

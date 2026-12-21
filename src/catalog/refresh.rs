@@ -98,12 +98,7 @@ fn public_catalog_client() -> &'static reqwest::Client {
 }
 
 async fn fetch(url: &str) -> anyhow::Result<String> {
-	Ok(public_catalog_client()
-		.get(url)
-		.timeout(Duration::from_secs(30))
-		.send()
-		.await?
-		.error_for_status()?
-		.text()
-		.await?)
+	let response = public_catalog_client().get(url).timeout(Duration::from_secs(30)).send().await?.error_for_status()?;
+	let body = crate::adapters::common::http::read_body_limited(response, crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES).await?;
+	Ok(String::from_utf8(body)?)
 }

@@ -381,27 +381,25 @@ pub(super) async fn send_json<T: serde::de::DeserializeOwned>(request: reqwest::
 
 	let status = resp.status();
 
-	let text = resp
-		.text()
-		.await
-		.map_err(|e| AdapterError::Http(format!("Failed to read {ctx} response body: {e}")))?;
+	let body = crate::adapters::common::http::read_body_limited(resp, crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES).await?;
+	let text = String::from_utf8_lossy(&body);
 
 	if !status.is_success() {
 		tracing::warn!(
 			ctx = %ctx,
 			status = %status,
-			body = text,
+			body = %text,
 			"Provider returned non-success response"
 		);
 
-		return Err(AdapterError::provider(status.as_u16().to_string(), text));
+		return Err(AdapterError::provider(status.as_u16().to_string(), text.into_owned()));
 	}
 
 	serde_json::from_str::<T>(&text).map_err(|e| {
 		tracing::error!(
 			ctx = %ctx,
 			error = %e,
-			body = text,
+			body = %text,
 			"Failed to parse provider JSON response"
 		);
 

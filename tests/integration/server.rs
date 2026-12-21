@@ -369,18 +369,22 @@ mod http_endpoints {
 		let fallback = client.get(&fallback_url).send().await.unwrap();
 		assert_eq!(fallback.status(), reqwest::StatusCode::TOO_MANY_REQUESTS);
 
+		// Health probes keep working while streams hold every permit.
+		let health = client.get(format!("http://{addr}/health")).send().await.unwrap();
+		assert_eq!(health.status(), reqwest::StatusCode::OK);
+
 		// 3. Drain first stream to completion; permit is released and a subsequent request succeeds.
 		while first.chunk().await.unwrap().is_some() {}
 		let mut after_complete = None;
 		for _ in 0..20 {
-			let resp = client.get(format!("http://{addr}/health")).send().await.unwrap();
-			if resp.status() == reqwest::StatusCode::OK {
+			let resp = client.get(&fallback_url).send().await.unwrap();
+			if resp.status() == reqwest::StatusCode::NOT_FOUND {
 				after_complete = Some(resp.status());
 				break;
 			}
 			tokio::time::sleep(Duration::from_millis(25)).await;
 		}
-		assert_eq!(after_complete, Some(reqwest::StatusCode::OK));
+		assert_eq!(after_complete, Some(reqwest::StatusCode::NOT_FOUND));
 
 		// 4. Open another stream, read first chunk, then drop the client response mid-stream; permit frees promptly.
 		let mut disconnected = client.post(&chat_url).json(&payload).send().await.unwrap();
@@ -390,14 +394,14 @@ mod http_endpoints {
 
 		let mut after_disconnect = None;
 		for _ in 0..30 {
-			let resp = client.get(format!("http://{addr}/health")).send().await.unwrap();
-			if resp.status() == reqwest::StatusCode::OK {
+			let resp = client.get(&fallback_url).send().await.unwrap();
+			if resp.status() == reqwest::StatusCode::NOT_FOUND {
 				after_disconnect = Some(resp.status());
 				break;
 			}
 			tokio::time::sleep(Duration::from_millis(25)).await;
 		}
-		assert_eq!(after_disconnect, Some(reqwest::StatusCode::OK));
+		assert_eq!(after_disconnect, Some(reqwest::StatusCode::NOT_FOUND));
 
 		server_task.abort();
 	}

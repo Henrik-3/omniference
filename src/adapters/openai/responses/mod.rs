@@ -210,8 +210,8 @@ impl OpenAIResponsesAdapter {
 		let reported_cost = model.provider.endpoint.reported_cost.clone();
 		let header_cost = reported_cost.as_ref().and_then(|config| config.read_headers(resp.headers()));
 
+		let redactor = crate::adapters::common::upstream::EndpointRedactor::from_endpoint(&model.provider.endpoint, &resp);
 		if streaming {
-			let redactor = crate::adapters::common::upstream::EndpointRedactor::from_endpoint(&model.provider.endpoint, &resp);
 			let s = stream::events(resp, timeout, cancel, dialect, preserve_openai_wire, reported_cost);
 
 			Ok(Box::new(Box::pin(s.map(move |r: Result<StreamEvent, AdapterError>| match r {
@@ -222,7 +222,6 @@ impl OpenAIResponsesAdapter {
 				}),
 			}))))
 		} else {
-			let redactor = crate::adapters::common::upstream::EndpointRedactor::from_endpoint(&model.provider.endpoint, &resp);
 			let raw_response: serde_json::Value = crate::adapters::common::http::read_json_limited(
 				resp,
 				crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES,
@@ -241,9 +240,9 @@ impl OpenAIResponsesAdapter {
 					yield StreamEvent::Cost { cost };
 				}
 				if preserve_openai_wire {
-					yield StreamEvent::OpenAIResponsesResponse {
+					yield redactor.redact_stream_event(StreamEvent::OpenAIResponsesResponse {
 						response: raw_response,
-					};
+					});
 				}
 				let response = match response {
 					Ok(response) => response,

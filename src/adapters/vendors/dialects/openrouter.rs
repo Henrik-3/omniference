@@ -2,7 +2,7 @@ use super::{ChatDialect, MessagesDialect, ResponsesDialect, allowed_tools_to_pla
 use crate::{
 	adapters::AdapterError,
 	stream::CostDetails,
-	types::{ChatRequestIR, OpenAIChatRequest, ReasoningBlock},
+	types::{ChatRequestIR, OpenAIChatRequest, ProviderRouting, ReasoningBlock},
 };
 use serde_json::{Map, Value, json};
 
@@ -10,110 +10,38 @@ use serde_json::{Map, Value, json};
 /// take requests forwarded natively ([`crate::types::ProviderEndpoint::protocols`]).
 pub struct OpenRouterDialect;
 
-fn has_active_routing(ir: &ChatRequestIR) -> bool {
+/// The request's routing, when it sets anything.
+fn active_routing(ir: &ChatRequestIR) -> Option<&ProviderRouting> {
 	ir.provider_routing
 		.as_ref()
-		.is_some_and(|routing| routing.order.is_some() || routing.only.is_some() || routing.allow_fallbacks.is_some())
+		.filter(|routing| routing.order.is_some() || routing.only.is_some() || routing.allow_fallbacks.is_some())
 }
 
-/// The client's `provider` object with the request's routing written over its `only`, `order`,
-/// `ignore`, and `allow_fallbacks`, so a client body cannot route past the host's restriction;
+/// The client's `provider` object with the request's routing written over its `only`, `order` and
+/// `allow_fallbacks` and without its `ignore`, so a client body cannot route past the host's restriction;
 /// other options stay.
-fn routed_provider(existing: Option<Value>, ir: &ChatRequestIR) -> Option<Value> {
-	let Some(routing) = &ir.provider_routing else {
-		return existing;
-	};
-	let fields = [
-		("order", routing.order.as_ref().map(|order| json!(order))),
-		("only", routing.only.as_ref().map(|only| json!(only))),
-		("allow_fallbacks", routing.allow_fallbacks.map(|allow| json!(allow))),
-	];
-	if fields.iter().all(|(_, value)| value.is_none()) {
-		return existing;
-	}
+fn routed_provider(existing: Option<Value>, routing: &ProviderRouting) -> Value {
 	let mut provider = match existing {
 		Some(Value::Object(provider)) => provider,
 		_ => Map::new(),
 	};
-	provider.retain(|key, _| !key.eq_ignore_ascii_case("ignore"));
-	for (name, value) in fields {
-		provider.retain(|key, _| !key.eq_ignore_ascii_case(name));
+	provider.retain(|key, _| !["order", "only", "allow_fallbacks", "ignore"].iter().any(|name| key.eq_ignore_ascii_case(name)));
+	for (name, value) in [
+		("order", routing.order.as_ref().map(|order| json!(order))),
+		("only", routing.only.as_ref().map(|only| json!(only))),
+		("allow_fallbacks", routing.allow_fallbacks.map(|allow| json!(allow))),
+	] {
 		if let Some(value) = value {
 			provider.insert(name.to_string(), value);
 		}
 	}
-	Some(Value::Object(provider))
-}
-
-fn take_provider_from_map(object: &mut Map<String, Value>) -> Option<Value> {
-	let keys: Vec<String> = object.keys().filter(|key| key.eq_ignore_ascii_case("provider")).cloned().collect();
-	if keys.is_empty() {
-		return None;
-	}
-	let mut merged = Map::new();
-	let mut any_object = false;
-	let mut fallback = None;
-	let mut canonical = None;
-	for key in keys {
-		if let Some(value) = object.remove(&key) {
-			if key == "provider" {
-				canonical = Some(value);
-			} else if let Value::Object(map) = value {
-				any_object = true;
-				merged.extend(map);
-			} else {
-				fallback = Some(value);
-			}
-		}
-	}
-	if let Some(value) = canonical {
-		if let Value::Object(map) = value {
-			any_object = true;
-			merged.extend(map);
-		} else if !any_object {
-			return Some(value);
-		}
-	}
-	if any_object { Some(Value::Object(merged)) } else { fallback }
-}
-
-fn take_provider_from_btree(extra: &mut std::collections::BTreeMap<String, Value>) -> Option<Value> {
-	let keys: Vec<String> = extra.keys().filter(|key| key.eq_ignore_ascii_case("provider")).cloned().collect();
-	if keys.is_empty() {
-		return None;
-	}
-	let mut merged = Map::new();
-	let mut any_object = false;
-	let mut fallback = None;
-	let mut canonical = None;
-	for key in keys {
-		if let Some(value) = extra.remove(&key) {
-			if key == "provider" {
-				canonical = Some(value);
-			} else if let Value::Object(map) = value {
-				any_object = true;
-				merged.extend(map);
-			} else {
-				fallback = Some(value);
-			}
-		}
-	}
-	if let Some(value) = canonical {
-		if let Value::Object(map) = value {
-			any_object = true;
-			merged.extend(map);
-		} else if !any_object {
-			return Some(value);
-		}
-	}
-	if any_object { Some(Value::Object(merged)) } else { fallback }
+	Value::Object(provider)
 }
 
 fn route_object(object: &mut Map<String, Value>, ir: &ChatRequestIR) {
-	if !has_active_routing(ir) {
-		return;
-	}
-	if let Some(provider) = routed_provider(take_provider_from_map(object), ir) {
+	if let Some(routing) = active_routing(ir) {
+		let provider = routed_provider(object.remove("provider"), routing);
+		object.retain(|key, _| !key.eq_ignore_ascii_case("provider"));
 		object.insert("provider".to_string(), provider);
 	}
 }
@@ -144,10 +72,10 @@ fn usage_cost(usage: &Value) -> Option<CostDetails> {
 
 impl ChatDialect for OpenRouterDialect {
 	fn patch_request(&self, request: &mut OpenAIChatRequest, ir: &ChatRequestIR) -> Result<(), AdapterError> {
-		if has_active_routing(ir) {
-			if let Some(provider) = routed_provider(take_provider_from_btree(&mut request.extra), ir) {
-				request.extra.insert("provider".to_string(), provider);
-			}
+		if let Some(routing) = active_routing(ir) {
+			let provider = routed_provider(request.extra.remove("provider"), routing);
+			request.extra.retain(|key, _| !key.eq_ignore_ascii_case("provider"));
+			request.extra.insert("provider".to_string(), provider);
 		}
 		Ok(())
 	}
@@ -175,7 +103,7 @@ impl ResponsesDialect for OpenRouterDialect {
 	/// Adds the OpenRouter request fields the base adapter does not send (reasoning `max_tokens`, `stop` and
 	/// penalties) without overriding the client's own, and filters an `allowed_tools` choice to the allowed
 	/// tools, as the OpenRouter Chat path did. The request's `provider` routing replaces the client's own
-	/// `only`, `order` and `allow_fallbacks`, so a raw body cannot route past the host's restriction.
+	/// `only`, `order`, `allow_fallbacks` and `ignore`, so a raw body cannot route past the host's restriction.
 	fn patch_request(&self, request: &mut Value, ir: &ChatRequestIR) -> Result<(), AdapterError> {
 		allowed_tools_to_plain_choice(request);
 		let Some(object) = request.as_object_mut() else {

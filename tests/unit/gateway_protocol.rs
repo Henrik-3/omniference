@@ -429,3 +429,93 @@ async fn streaming_adapters_redact_endpoint_secrets_in_stream_error_events() {
 		.await;
 	assert_no_secrets("bedrock", &events);
 }
+
+/// A client that speaks the provider's own protocol gets the provider's raw events, so their errors need the same redaction.
+#[tokio::test]
+async fn raw_relayed_errors_reach_clients_without_endpoint_secrets() {
+	use crate::common::upstream::{FakeUpstream, Reply};
+	use axum::{
+		body::Body,
+		http::{Request, StatusCode},
+	};
+	use omniference::server::OmniferenceServer;
+	use omniference::types::{EndpointOptions, ProviderConfig, ProviderEndpoint, ProviderKind};
+	use serde_json::json;
+	use tower::ServiceExt;
+
+	const KEY: &str = "custom-gw-api-key-987654321";
+	const HEADER: &str = "extra-hdr-secret-987654321";
+	let message = format!("bad key {KEY} and {HEADER}");
+	let sse = |event: &str, data: serde_json::Value| Reply::new(StatusCode::OK, "text/event-stream", format!("event: {event}\ndata: {data}\n\n"));
+	let hi = json!([{"role": "user", "content": "hi"}]);
+	let chat = ("/api/openai-compatible/v1/chat/completions", ProviderKind::OpenAICompat);
+	let responses = ("/api/openai/v1/responses", ProviderKind::OpenAI);
+	let messages = ("/api/anthropic/v1/messages", ProviderKind::Anthropic);
+
+	for ((path, kind), body, reply) in [
+		(
+			chat.clone(),
+			json!({"model": "acme/m", "stream": true, "messages": hi}),
+			sse("message", json!({"error": {"code": 400, "message": message}})),
+		),
+		(
+			chat,
+			json!({"model": "acme/m", "messages": hi}),
+			Reply::json(json!({"choices": [], "error": {"code": 400, "message": message}})),
+		),
+		(
+			responses.clone(),
+			json!({"model": "acme/m", "stream": true, "input": "hi"}),
+			sse("error", json!({"type": "error", "code": "invalid_prompt", "message": message})),
+		),
+		(
+			responses,
+			json!({"model": "acme/m", "stream": true, "input": "hi"}),
+			sse(
+				"response.failed",
+				json!({"type": "response.failed", "response": {"error": {"code": "invalid_prompt", "message": message}}}),
+			),
+		),
+		(
+			messages,
+			json!({"model": "acme/m", "max_tokens": 5, "stream": true, "messages": hi}),
+			sse("error", json!({"type": "error", "error": {"type": "api_error", "message": message}})),
+		),
+	] {
+		let upstream = FakeUpstream::always(reply).await;
+		let mut options = EndpointOptions::default();
+		options.models = Some(vec![serde_json::from_value(json!({"id": "m"})).unwrap()]);
+		let mut server = OmniferenceServer::new();
+		server
+			.add_provider(ProviderConfig {
+				name: "acme".into(),
+				endpoint: ProviderEndpoint {
+					kind,
+					base_url: upstream.base_url(),
+					api_key: Some(KEY.into()),
+					extra_headers: [("x-custom-auth".to_string(), HEADER.to_string())].into(),
+					timeout: Some(5_000),
+					reported_cost: None,
+					protocols: Vec::new(),
+					paths: Default::default(),
+					chat_protocol: None,
+					options,
+				},
+				enabled: true,
+				catalog_provider_slug: None,
+				profile: None,
+				resolved_profile: None,
+			})
+			.await
+			.unwrap();
+		let request = Request::post(path)
+			.header("content-type", "application/json")
+			.body(Body::from(body.to_string()))
+			.unwrap();
+		let response = server.app().oneshot(request).await.unwrap();
+		let text = String::from_utf8(axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap();
+		assert!(!text.contains(KEY) && !text.contains(HEADER), "{path}: {text}");
+		assert!(text.contains("bad key [REDACTED] and [REDACTED]"), "{path}: {text}");
+		assert!(!text.contains("response.completed"), "a failed stream must not complete: {text}");
+	}
+}

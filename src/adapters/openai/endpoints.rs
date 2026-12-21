@@ -452,15 +452,9 @@ async fn open(
 	if let Some(api_key) = endpoint.api_key.as_deref() {
 		call = call.bearer_auth(api_key);
 	}
-	let timeout = if streaming { endpoint_timeout(endpoint) } else { None };
 	let response = send_with_timeout(body(call), endpoint, streaming).await?;
 	if !response.status().is_success() {
-		// The error body of a streamed call is read under the same idle bound as its headers.
-		let error = crate::adapters::common::upstream::http_error(response, endpoint, &model.provider.name);
-		return Err(match timeout {
-			Some(duration) => tokio::time::timeout(duration, error).await.unwrap_or(AdapterError::Timeout),
-			None => error.await,
-		});
+		return Err(crate::adapters::common::upstream::http_error(response, endpoint, &model.provider.name).await);
 	}
 	let header_cost = endpoint.reported_cost.as_ref().and_then(|config| config.read_headers(response.headers()));
 	Ok((response, header_cost.map(|cost| cost.total)))

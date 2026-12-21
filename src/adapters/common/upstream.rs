@@ -15,7 +15,6 @@ const DEFAULT_ERROR_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Lightweight secret redactor cloned from a [`ProviderEndpoint`] (and optional Google bearer token)
 /// so long-lived streaming adapters can scrub credentials without retaining the full endpoint.
-#[derive(Clone, Default)]
 pub(crate) struct EndpointRedactor {
 	secrets: Vec<String>,
 }
@@ -55,22 +54,51 @@ impl EndpointRedactor {
 		Self { secrets }
 	}
 
-	pub(crate) fn redact(&self, text: &str) -> String {
+	fn scrub(&self, text: &str) -> String {
 		let mut text = text.to_string();
 		for secret in &self.secrets {
 			text = text.replace(secret, "[REDACTED]");
 		}
-		let text = scrub_tokens(&text);
-		text.chars().take(MAX_MESSAGE_CHARS).collect()
+		scrub_tokens(&text)
 	}
 
-	pub(crate) fn redact_stream_event(&self, event: StreamEvent) -> StreamEvent {
-		match event {
-			StreamEvent::Error { code, message } => StreamEvent::Error {
-				code: self.redact(&code),
-				message: self.redact(&message),
-			},
-			other => other,
+	pub(crate) fn redact(&self, text: &str) -> String {
+		self.scrub(text).chars().take(MAX_MESSAGE_CHARS).collect()
+	}
+
+	/// Redacts the error an event reports, normalized or in the raw provider JSON relayed to clients.
+	pub(crate) fn redact_stream_event(&self, mut event: StreamEvent) -> StreamEvent {
+		match &mut event {
+			StreamEvent::Error { code, message } => {
+				*code = self.redact(code);
+				*message = self.redact(message);
+			}
+			StreamEvent::OpenAIChatCompletion { response: raw }
+			| StreamEvent::OpenAIChatCompletionChunk { chunk: raw }
+			| StreamEvent::OpenAIResponsesResponse { response: raw }
+			| StreamEvent::OpenAIResponsesEvent { data: raw, .. }
+			| StreamEvent::AnthropicEvent { data: raw, .. } => {
+				if raw.get("type").and_then(Value::as_str) == Some("error") {
+					self.scrub_strings(raw);
+				} else {
+					for path in ["/error", "/response/error"] {
+						if let Some(error) = raw.pointer_mut(path) {
+							self.scrub_strings(error);
+						}
+					}
+				}
+			}
+			_ => {}
+		}
+		event
+	}
+
+	fn scrub_strings(&self, value: &mut Value) {
+		match value {
+			Value::String(text) => *text = self.scrub(text),
+			Value::Array(items) => items.iter_mut().for_each(|item| self.scrub_strings(item)),
+			Value::Object(fields) => fields.values_mut().for_each(|field| self.scrub_strings(field)),
+			_ => {}
 		}
 	}
 }
@@ -80,18 +108,9 @@ impl EndpointRedactor {
 pub async fn http_error(response: reqwest::Response, endpoint: &ProviderEndpoint, provider_name: &str) -> AdapterError {
 	let status = response.status().as_u16();
 	let hints = crate::adapters::UpstreamHints::from_headers(response.headers());
-	#[cfg(feature = "google-auth")]
-	let bearer = response.extensions().get::<crate::google_auth::Bearer>().cloned();
+	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
 	let read_timeout = endpoint_timeout(endpoint).unwrap_or(DEFAULT_ERROR_READ_TIMEOUT);
-	let body = match read_body_prefix(response, MAX_ERROR_BODY_BYTES, read_timeout).await {
-		Ok(body) => body,
-		Err(error) => return error,
-	};
-	#[cfg(feature = "google-auth")]
-	let body = match bearer {
-		Some(value) => value.redact(&body),
-		None => body,
-	};
+	let body = read_body_prefix(response, MAX_ERROR_BODY_BYTES, read_timeout).await;
 	let mut parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
 	if parsed.is_null() {
 		parsed = sse_data_json(&body).unwrap_or(Value::Null);
@@ -104,20 +123,19 @@ pub async fn http_error(response: reqwest::Response, endpoint: &ProviderEndpoint
 	let message = match status {
 		401 | 403 => format!("Upstream provider {provider_name} rejected the gateway's credentials"),
 		402 => format!("Upstream provider {provider_name} billing/quota error"),
-		_ => redact_message(
+		_ => redactor.redact(
 			error
 				.get("message")
 				.or_else(|| error.get("detail"))
 				.and_then(Value::as_str)
 				.filter(|message| !message.is_empty())
 				.unwrap_or(&body),
-			endpoint,
 		),
 	};
-	let error_type = error.get("type").and_then(Value::as_str).map(|value| redact_message(value, endpoint));
-	let param = error.get("param").and_then(Value::as_str).map(|value| redact_message(value, endpoint));
+	let error_type = error.get("type").and_then(Value::as_str).map(|value| redactor.redact(value));
+	let param = error.get("param").and_then(Value::as_str).map(|value| redactor.redact(value));
 	let code = match error.get("code") {
-		Some(Value::String(code)) if !code.is_empty() => redact_message(code, endpoint),
+		Some(Value::String(code)) if !code.is_empty() => redactor.redact(code),
 		Some(Value::Number(code)) => code.to_string(),
 		_ => status.to_string(),
 	};
@@ -153,31 +171,6 @@ pub(crate) fn is_error_value(error: &Value) -> bool {
 		Value::Object(fields) => fields.values().any(|value| !value.is_null() && value != ""),
 		_ => true,
 	}
-}
-
-pub(crate) fn redact_message(text: &str, endpoint: &ProviderEndpoint) -> String {
-	let mut text = text.to_string();
-	if let Some(api_key) = endpoint.api_key.as_deref().filter(|key| !key.is_empty()) {
-		text = text.replace(api_key, "[REDACTED]");
-	}
-	for value in endpoint.extra_headers.values() {
-		if !value.is_empty() {
-			text = text.replace(value, "[REDACTED]");
-		}
-	}
-	if let Some(aws) = &endpoint.options.aws {
-		if !aws.access_key_id.is_empty() {
-			text = text.replace(&aws.access_key_id, "[REDACTED]");
-		}
-		if !aws.secret_access_key.is_empty() {
-			text = text.replace(&aws.secret_access_key, "[REDACTED]");
-		}
-		if let Some(token) = aws.session_token.as_deref().filter(|token| !token.is_empty()) {
-			text = text.replace(token, "[REDACTED]");
-		}
-	}
-	let text = scrub_tokens(&text);
-	text.chars().take(MAX_MESSAGE_CHARS).collect()
 }
 
 /// Redaction for upstream text read without the endpoint at hand (in-stream errors).

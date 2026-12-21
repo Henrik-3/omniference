@@ -3483,7 +3483,7 @@ mod openai_audio_endpoints {
 	}
 
 	#[tokio::test]
-	async fn stalled_error_bodies_of_streamed_calls_time_out() {
+	async fn stalled_error_bodies_of_streamed_calls_are_cut_off_and_keep_their_status() {
 		let reply = Reply::new(axum::http::StatusCode::BAD_REQUEST, "application/json", "{\"error\":").then(Step::Stall);
 		let upstream = FakeUpstream::always(reply).await;
 		let started = std::time::Instant::now();
@@ -3491,7 +3491,7 @@ mod openai_audio_endpoints {
 			.execute_speech(speech(ProviderKind::OpenAICompat, upstream.base_url(), 200))
 			.await
 			.unwrap_err();
-		assert!(matches!(error, AdapterError::Timeout), "{error:?}");
+		assert!(matches!(error, AdapterError::Provider { http_status: Some(400), .. }), "{error:?}");
 		assert!(started.elapsed() < std::time::Duration::from_secs(2));
 	}
 

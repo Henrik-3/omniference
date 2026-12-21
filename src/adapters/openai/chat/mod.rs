@@ -154,8 +154,8 @@ impl ChatAdapter for OpenAIAdapter {
 		let reported_cost = model.provider.endpoint.reported_cost.clone();
 		let header_cost = reported_cost.as_ref().and_then(|config| config.read_headers(resp.headers()));
 
+		let redactor = crate::adapters::common::upstream::EndpointRedactor::from_endpoint(&model.provider.endpoint, &resp);
 		if streaming {
-			let redactor = crate::adapters::common::upstream::EndpointRedactor::from_endpoint(&model.provider.endpoint, &resp);
 			let s = stream::events(resp, timeout, cancel, dialect, preserve_openai_wire, reported_cost, declared_tools);
 
 			Ok(Box::new(Box::pin(s.map(move |r: Result<StreamEvent, AdapterError>| match r {
@@ -184,9 +184,9 @@ impl ChatAdapter for OpenAIAdapter {
 					yield StreamEvent::Cost { cost };
 				}
 				if preserve_openai_wire {
-					yield StreamEvent::OpenAIChatCompletion {
+					yield redactor.redact_stream_event(StreamEvent::OpenAIChatCompletion {
 						response: raw_response,
-					};
+					});
 				}
 				if let Some(choice) = response.choices.first() {
 					if let Some(message) = &choice.message {
