@@ -1085,6 +1085,7 @@ mod json_offload_and_responses_skin {
 		chat_only.endpoint.kind = ProviderKind::OpenAICompat;
 		chat_only.endpoint.chat_protocol = None;
 		service.register_provider(chat_only).await.unwrap();
+		service.discover_models().await.unwrap();
 		service.add_middleware(Arc::new(Reroute(openai)));
 
 		let body = json!({"model": "chatonly/gpt-5", "input": "hi", "tools": [{"type": "web_search"}]});
