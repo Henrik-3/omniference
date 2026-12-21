@@ -1,4 +1,4 @@
-use super::schema::{ContextTier, ModelPricing, PricingRates, ServiceTierPricing, TimeWindow, Weekday};
+use super::schema::{ContextTier, ModelPricing, OptionalRates, PricingRates, ServiceTierPricing, TimeWindow, Weekday};
 use crate::stream::CostDetails;
 use crate::types::Modality;
 use chrono::{DateTime, Datelike, NaiveDateTime, Timelike, Utc};
@@ -47,34 +47,14 @@ pub enum CostSkip {
 pub struct ResolvedRates {
 	pub input: f64,
 	pub output: f64,
-	pub cache_read: Option<f64>,
-	pub cache_write: Option<f64>,
-	pub cache_write_1h: Option<f64>,
-	pub reasoning: Option<f64>,
-	pub input_audio: Option<f64>,
-	pub output_audio: Option<f64>,
-	pub per_audio_second: Option<f64>,
-	pub per_character: Option<f64>,
-	pub per_request: Option<f64>,
-	pub per_search: Option<f64>,
-	pub per_page: Option<f64>,
+	pub optional: OptionalRates,
 }
 
 impl ResolvedRates {
 	fn apply(&mut self, rates: &PricingRates) {
 		self.input = rates.input.unwrap_or(self.input);
 		self.output = rates.output.unwrap_or(self.output);
-		self.cache_read = rates.cache_read.or(self.cache_read);
-		self.cache_write = rates.cache_write.or(self.cache_write);
-		self.cache_write_1h = rates.cache_write_1h.or(self.cache_write_1h);
-		self.reasoning = rates.reasoning.or(self.reasoning);
-		self.input_audio = rates.input_audio.or(self.input_audio);
-		self.output_audio = rates.output_audio.or(self.output_audio);
-		self.per_audio_second = rates.per_audio_second.or(self.per_audio_second);
-		self.per_character = rates.per_character.or(self.per_character);
-		self.per_request = rates.per_request.or(self.per_request);
-		self.per_search = rates.per_search.or(self.per_search);
-		self.per_page = rates.per_page.or(self.per_page);
+		rates.optional.apply_onto(&mut self.optional);
 	}
 
 	fn scale(&mut self, factor: f64, modalities: &[Modality]) {
@@ -87,13 +67,23 @@ impl ResolvedRates {
 		}
 		let mut rates: Vec<&mut Option<f64>> = Vec::new();
 		if text {
-			rates.extend([&mut self.cache_read, &mut self.cache_write, &mut self.cache_write_1h, &mut self.reasoning, &mut self.per_character]);
+			rates.extend([
+				&mut self.optional.cache_read,
+				&mut self.optional.cache_write,
+				&mut self.optional.cache_write_1h,
+				&mut self.optional.reasoning,
+				&mut self.optional.per_character,
+			]);
 		}
 		if audio {
-			rates.extend([&mut self.input_audio, &mut self.output_audio, &mut self.per_audio_second]);
+			rates.extend([
+				&mut self.optional.input_audio,
+				&mut self.optional.output_audio,
+				&mut self.optional.per_audio_second,
+			]);
 		}
 		if all {
-			rates.extend([&mut self.per_request, &mut self.per_search, &mut self.per_page]);
+			rates.extend([&mut self.optional.per_request, &mut self.optional.per_search, &mut self.optional.per_page]);
 		}
 		for rate in rates {
 			*rate = rate.map(|rate| rate * factor);
@@ -132,25 +122,15 @@ impl ModelPricing {
 		let mut rates = ResolvedRates {
 			input: self.input,
 			output: self.output,
-			cache_read: self.cache_read,
-			cache_write: self.cache_write,
-			cache_write_1h: self.cache_write_1h,
-			reasoning: self.reasoning,
-			input_audio: self.input_audio,
-			output_audio: self.output_audio,
-			per_audio_second: self.per_audio_second,
-			per_character: self.per_character,
-			per_request: self.per_request,
-			per_search: self.per_search,
-			per_page: self.per_page,
+			optional: self.optional.clone(),
 		};
 		if let Some(tier) = context_tier(&self.tiers, input_tokens) {
-			rates.apply(&tier.rates());
+			rates.apply(&tier.rates);
 		}
 		if let Some(service) = service_tier.and_then(|tier| self.service_tier(tier)) {
 			rates.apply(&service.rates);
 			if let Some(tier) = context_tier(&service.tiers, input_tokens) {
-				rates.apply(&tier.rates());
+				rates.apply(&tier.rates);
 			}
 		}
 		let (factors, fixed): (Vec<&TimeWindow>, Vec<&TimeWindow>) = self.windows.iter().partition(|window| window.multiplier.is_some());
@@ -196,25 +176,10 @@ impl ModelPricing {
 	/// Checks that every rate is finite and non-negative, context thresholds are unique per
 	/// list, and windows have valid times and timezones.
 	pub fn validate(&self) -> Result<(), PricingError> {
-		let base = PricingRates {
-			input: Some(self.input),
-			output: Some(self.output),
-			cache_read: self.cache_read,
-			cache_write: self.cache_write,
-			cache_write_1h: self.cache_write_1h,
-			reasoning: self.reasoning,
-			input_audio: self.input_audio,
-			output_audio: self.output_audio,
-			per_audio_second: self.per_audio_second,
-			per_character: self.per_character,
-			per_request: self.per_request,
-			per_search: self.per_search,
-			per_page: self.per_page,
-		};
-		validate_rates(&base)?;
+		self.base_rates().validate()?;
 		validate_tiers(&self.tiers)?;
 		for service in self.service_tiers.values() {
-			validate_rates(&service.rates)?;
+			service.rates.validate()?;
 			validate_tiers(&service.tiers)?;
 		}
 		for window in &self.windows {
@@ -244,7 +209,7 @@ impl TimeWindow {
 				return Err(PricingError::MultiplierWithRates);
 			}
 		}
-		validate_rates(&self.rates)
+		self.rates.validate()
 	}
 
 	/// The parsed `from` and `until` bounds, local time in `timezone`.
@@ -317,28 +282,26 @@ fn weekday(day: chrono::Weekday) -> Weekday {
 	}
 }
 
-fn validate_rates(rates: &PricingRates) -> Result<(), PricingError> {
-	let fields = [
-		("input", rates.input),
-		("output", rates.output),
-		("cache_read", rates.cache_read),
-		("cache_write", rates.cache_write),
-		("cache_write_1h", rates.cache_write_1h),
-		("reasoning", rates.reasoning),
-		("input_audio", rates.input_audio),
-		("output_audio", rates.output_audio),
-		("per_audio_second", rates.per_audio_second),
-		("per_character", rates.per_character),
-		("per_request", rates.per_request),
-		("per_search", rates.per_search),
-		("per_page", rates.per_page),
-	];
-	for (name, rate) in fields {
-		if rate.is_some_and(|rate| !rate.is_finite() || rate < 0.0) {
-			return Err(PricingError::InvalidRate(name));
+impl OptionalRates {
+	pub fn validate(&self) -> Result<(), PricingError> {
+		for (name, rate) in self.named_fields() {
+			if rate.is_some_and(|rate| !rate.is_finite() || rate < 0.0) {
+				return Err(PricingError::InvalidRate(name));
+			}
 		}
+		Ok(())
 	}
-	Ok(())
+}
+
+impl PricingRates {
+	pub fn validate(&self) -> Result<(), PricingError> {
+		for (name, rate) in [("input", self.input), ("output", self.output)] {
+			if rate.is_some_and(|rate| !rate.is_finite() || rate < 0.0) {
+				return Err(PricingError::InvalidRate(name));
+			}
+		}
+		self.optional.validate()
+	}
 }
 
 fn validate_tiers(tiers: &[ContextTier]) -> Result<(), PricingError> {
@@ -347,7 +310,7 @@ fn validate_tiers(tiers: &[ContextTier]) -> Result<(), PricingError> {
 		if !seen.insert(tier.min_context_tokens) {
 			return Err(PricingError::DuplicateTier(tier.min_context_tokens));
 		}
-		validate_rates(&tier.rates())?;
+		tier.rates.validate()?;
 	}
 	Ok(())
 }
@@ -361,46 +324,46 @@ pub fn compute(pricing: Option<&ModelPricing>, usage: &UsageBreakdown, started_a
 
 	let input_rate = rates.input;
 	let output_rate = rates.output;
-	let cache_read_rate = rates.cache_read.unwrap_or(input_rate);
+	let cache_read_rate = rates.optional.cache_read.unwrap_or(input_rate);
 
 	let cache_write_rate = if usage.cache_write_tokens > 0 {
-		Some(rates.cache_write.ok_or(CostSkip::MissingRate { class: "cache_write" })?)
+		Some(rates.optional.cache_write.ok_or(CostSkip::MissingRate { class: "cache_write" })?)
 	} else {
 		None
 	};
 
 	let input_audio_rate = if usage.input_audio_tokens > 0 {
-		Some(rates.input_audio.ok_or(CostSkip::MissingRate { class: "input_audio" })?)
+		Some(rates.optional.input_audio.ok_or(CostSkip::MissingRate { class: "input_audio" })?)
 	} else {
 		None
 	};
 
 	let output_audio_rate = if usage.output_audio_tokens > 0 {
-		Some(rates.output_audio.ok_or(CostSkip::MissingRate { class: "output_audio" })?)
+		Some(rates.optional.output_audio.ok_or(CostSkip::MissingRate { class: "output_audio" })?)
 	} else {
 		None
 	};
 
 	let audio_second_rate = if usage.input_audio_seconds > 0.0 {
-		rates.per_audio_second.ok_or(CostSkip::MissingRate { class: "per_audio_second" })?
+		rates.optional.per_audio_second.ok_or(CostSkip::MissingRate { class: "per_audio_second" })?
 	} else {
 		0.0
 	};
 	// Speech always counts characters; a model priced in tokens has no character rate, so the
 	// characters are informational once the provider reported tokens.
 	let reported_tokens = usage.input_tokens > 0 || usage.output_tokens > 0 || usage.input_audio_tokens > 0 || usage.output_audio_tokens > 0;
-	let character_rate = match rates.per_character {
+	let character_rate = match rates.optional.per_character {
 		Some(rate) => rate,
 		None if usage.input_characters == 0 || reported_tokens => 0.0,
 		None => return Err(CostSkip::MissingRate { class: "per_character" }),
 	};
 	let search_rate = if usage.searches > 0 {
-		rates.per_search.ok_or(CostSkip::MissingRate { class: "per_search" })?
+		rates.optional.per_search.ok_or(CostSkip::MissingRate { class: "per_search" })?
 	} else {
 		0.0
 	};
 	let page_rate = if usage.pages > 0 {
-		rates.per_page.ok_or(CostSkip::MissingRate { class: "per_page" })?
+		rates.optional.per_page.ok_or(CostSkip::MissingRate { class: "per_page" })?
 	} else {
 		0.0
 	};
@@ -410,7 +373,7 @@ pub fn compute(pricing: Option<&ModelPricing>, usage: &UsageBreakdown, started_a
 		+ usage.input_characters as f64 * character_rate
 		+ f64::from(usage.searches) * search_rate
 		+ f64::from(usage.pages) * page_rate
-		+ f64::from(usage.requests) * rates.per_request.unwrap_or(0.0);
+		+ f64::from(usage.requests) * rates.optional.per_request.unwrap_or(0.0);
 
 	// Without a one-hour rate those writes are charged at the default write rate.
 	let one_hour_writes = usage.cache_write_1h_tokens.min(usage.cache_write_tokens);
@@ -419,13 +382,13 @@ pub fn compute(pricing: Option<&ModelPricing>, usage: &UsageBreakdown, started_a
 	let prompt = millionths(uncached, input_rate)
 		+ millionths(cached, cache_read_rate)
 		+ millionths(usage.cache_write_tokens - one_hour_writes, cache_write_rate.unwrap_or(0.0))
-		+ millionths(one_hour_writes, rates.cache_write_1h.or(cache_write_rate).unwrap_or(0.0))
+		+ millionths(one_hour_writes, rates.optional.cache_write_1h.or(cache_write_rate).unwrap_or(0.0))
 		+ millionths(usage.input_audio_tokens, input_audio_rate.unwrap_or(0.0))
 		+ units;
 
 	let output_audio = millionths(usage.output_audio_tokens, output_audio_rate.unwrap_or(0.0));
 	let (completion, reasoning_cost) = if usage.reasoning_tokens > 0 {
-		if let Some(reasoning_rate) = rates.reasoning {
+		if let Some(reasoning_rate) = rates.optional.reasoning {
 			let reasoning_tokens = usage.reasoning_tokens.min(usage.output_tokens);
 			let visible_output = usage.output_tokens - reasoning_tokens;
 			(

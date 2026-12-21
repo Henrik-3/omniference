@@ -1,8 +1,9 @@
 use crate::skins::common::context::{Metadata, SkinContext, request_metadata};
+use crate::skins::common::{SkinInputError, dispatch_non_chat};
 use crate::skins::openai::errors::invalid_body;
 use crate::types::{AudioInput, ByteStreamEvent, ByteStreamResponse, ModelOperation, ModelRef, SpeechRequestIR, TranscriptionOperation, TranscriptionRequestIR};
 use axum::extract::{State, multipart::Multipart};
-use axum::http::{HeaderValue, StatusCode, header::CONTENT_TYPE};
+use axum::http::{HeaderValue, header::CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use serde::Deserialize;
@@ -13,13 +14,7 @@ use std::collections::BTreeMap;
 /// `POST /v1/audio/speech` (JSON). Responses relay the provider's bytes and content type.
 pub struct OpenAIAudioSkin;
 
-#[derive(Debug, thiserror::Error)]
-pub enum AudioSkinError {
-	#[error(transparent)]
-	Json(serde_json::Error),
-	#[error("{0}")]
-	Invalid(String),
-}
+pub type AudioSkinError = SkinInputError;
 
 #[derive(Deserialize)]
 struct TranscriptionFields {
@@ -70,19 +65,20 @@ impl OpenAIAudioSkin {
 		metadata: Metadata,
 		crate::server::SkinAwareJson(body): crate::server::SkinAwareJson<Map<String, Value>>,
 	) -> Response {
-		let model = match resolve(&ctx, &body, ModelOperation::TextToSpeech).await {
-			Ok(model) => model,
-			Err(response) => return response,
-		};
-		let mut request = match Self::speech_to_ir(body, model) {
-			Ok(request) => request,
-			Err(error) => return ctx.handle_json_error(error),
-		};
-		request.metadata = request_metadata(metadata);
-		match ctx.speech(request).await {
-			Ok(response) => relay(response),
-			Err(error) => ctx.handle_inference_error(&error),
-		}
+		let meta = request_metadata(metadata);
+		dispatch_non_chat(
+			ctx,
+			body,
+			ModelOperation::TextToSpeech,
+			move |body, model| {
+				let mut request = Self::speech_to_ir(body, model)?;
+				request.metadata = meta;
+				Ok::<_, serde_json::Error>(request)
+			},
+			|ctx, request| async move { ctx.speech(request).await },
+			relay,
+		)
+		.await
 	}
 
 	/// Converts the multipart text fields (a repeated field as an array) and the uploaded `file`
@@ -140,28 +136,20 @@ impl OpenAIAudioSkin {
 			Ok(parts) => parts,
 			Err(response) => return response,
 		};
-		let model = match resolve(&ctx, &fields, ModelOperation::SpeechToText).await {
-			Ok(model) => model,
-			Err(response) => return response,
-		};
-		let mut request = match Self::transcription_to_ir(fields, audio, operation, model) {
-			Ok(request) => request,
-			Err(AudioSkinError::Json(error)) => return ctx.handle_json_error(error),
-			Err(AudioSkinError::Invalid(message)) => return invalid_body(StatusCode::BAD_REQUEST, message),
-		};
-		request.metadata = request_metadata(metadata);
-		match ctx.transcription(request).await {
-			Ok(response) => relay(response),
-			Err(error) => ctx.handle_inference_error(&error),
-		}
-	}
-}
-
-#[allow(clippy::result_large_err, reason = "the error is the HTTP response handlers return as is")]
-async fn resolve(ctx: &SkinContext, body: &Map<String, Value>, operation: ModelOperation) -> Result<ModelRef, Response> {
-	match body.get("model") {
-		Some(Value::String(model)) => ctx.resolve_model_for(model, operation).await,
-		_ => Err(ctx.handle_json_error(serde::de::Error::missing_field("model"))),
+		let meta = request_metadata(metadata);
+		dispatch_non_chat(
+			ctx,
+			fields,
+			ModelOperation::SpeechToText,
+			move |fields, model| {
+				let mut request = Self::transcription_to_ir(fields, audio, operation, model)?;
+				request.metadata = meta;
+				Ok::<_, AudioSkinError>(request)
+			},
+			|ctx, request| async move { ctx.transcription(request).await },
+			relay,
+		)
+		.await
 	}
 }
 

@@ -1,7 +1,7 @@
 use crate::common::upstream::{FakeUpstream, Reply, Step};
 use crate::unit::stream_rechunking::{cases, request};
 use futures_util::StreamExt;
-use omniference::{adapter::AdapterError, stream::StreamEvent};
+use omniference::{adapters::AdapterError, stream::StreamEvent};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
@@ -77,4 +77,57 @@ async fn slow_headers_time_out() {
 	ir.model.provider.endpoint.timeout = Some(300);
 	let result = case.adapter.execute_chat(ir, CancellationToken::new()).await;
 	assert!(matches!(result, Err(AdapterError::Timeout)), "expected header timeout, got stream start");
+}
+
+#[tokio::test]
+async fn discovery_handles_timeout_http_status_and_invalid_json() {
+	use omniference::{
+		ChatAdapter,
+		adapters::{OpenAIResponsesAdapter, OpenRouterAdapter},
+		types::{ProviderEndpoint, ProviderKind},
+	};
+	use std::collections::BTreeMap;
+
+	let make_endpoint = |base_url: String, kind: ProviderKind, timeout: Option<u64>| ProviderEndpoint {
+		kind,
+		base_url,
+		api_key: Some("test-key".to_string()),
+		extra_headers: BTreeMap::new(),
+		timeout,
+		reported_cost: None,
+		protocols: Vec::new(),
+		paths: Default::default(),
+		chat_protocol: None,
+		options: Default::default(),
+	};
+
+	// Timeout (including OpenRouterAdapter::discover_image_models via send_json)
+	let slow_upstream = FakeUpstream::start(|_| {
+		std::thread::sleep(Duration::from_millis(400));
+		Reply::json(serde_json::json!({"data": []}))
+	})
+	.await;
+	let endpoint = make_endpoint(slow_upstream.base_url(), ProviderKind::OpenRouter, Some(150));
+	let err = OpenRouterAdapter.discover_image_models("openrouter", &endpoint).await.unwrap_err();
+	assert!(matches!(err, AdapterError::Timeout), "expected timeout error, got {err:?}");
+
+	// Non-2xx status
+	let error_upstream = FakeUpstream::always(Reply::new(
+		axum::http::StatusCode::SERVICE_UNAVAILABLE,
+		"application/json",
+		r#"{"error":{"message":"overloaded"}}"#,
+	))
+	.await;
+	let endpoint = make_endpoint(error_upstream.base_url(), ProviderKind::OpenAI, Some(2_000));
+	let err = OpenAIResponsesAdapter.discover_models("openai", &endpoint).await.unwrap_err();
+	assert!(matches!(err, AdapterError::Http(_) | AdapterError::Provider { .. }), "expected upstream error, got {err:?}");
+
+	// Invalid JSON
+	let bad_json_upstream = FakeUpstream::always(Reply::new(axum::http::StatusCode::OK, "application/json", "not-json")).await;
+	let endpoint = make_endpoint(bad_json_upstream.base_url(), ProviderKind::OpenAI, Some(2_000));
+	let err = OpenAIResponsesAdapter.discover_models("openai", &endpoint).await.unwrap_err();
+	assert!(
+		matches!(err, AdapterError::Http(ref msg) if msg.contains("Failed to parse models response")),
+		"expected parse error, got {err:?}"
+	);
 }

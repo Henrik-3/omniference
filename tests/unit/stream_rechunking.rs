@@ -4,7 +4,7 @@
 use crate::common::upstream::{FakeUpstream, Reply};
 use futures_util::StreamExt;
 use omniference::{
-	adapter::ChatAdapter,
+	adapters::ChatAdapter,
 	adapters::{AnthropicAdapter, GeminiAdapter, OpenAIAdapter, OpenAIResponsesAdapter, OpenRouterAdapter},
 	stream::StreamEvent,
 	types::*,

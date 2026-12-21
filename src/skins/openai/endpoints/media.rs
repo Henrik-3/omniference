@@ -1,4 +1,5 @@
 use crate::skins::common::context::{Metadata, SkinContext, request_metadata};
+use crate::skins::common::{SkinInputError, dispatch_non_chat};
 use crate::skins::openai::errors::invalid_body;
 use crate::types::{
 	EmbeddingInput, EmbeddingRequestIR, ImageInput, ImageOperation, ImageOptions, ImageRequestIR, ImageResponse, ModelOperation, ModelRef, OcrDocument, OcrRequestIR,
@@ -45,23 +46,20 @@ impl OpenAIEmbeddingsSkin {
 		metadata: Metadata,
 		crate::server::SkinAwareJson(body): crate::server::SkinAwareJson<Map<String, Value>>,
 	) -> Response {
-		let model_name = match body.get("model") {
-			Some(Value::String(model)) => model.clone(),
-			_ => return ctx.handle_json_error(serde::de::Error::missing_field("model")),
-		};
-		let model = match ctx.resolve_model_for(&model_name, ModelOperation::Embeddings).await {
-			Ok(model) => model,
-			Err(response) => return response,
-		};
-		let mut request = match Self::external_to_ir(body, model) {
-			Ok(request) => request,
-			Err(error) => return ctx.handle_json_error(error),
-		};
-		request.metadata = request_metadata(metadata);
-		match ctx.embeddings(request).await {
-			Ok(response) => axum::Json(response.raw).into_response(),
-			Err(error) => ctx.handle_inference_error(&error),
-		}
+		let meta = request_metadata(metadata);
+		dispatch_non_chat(
+			ctx,
+			body,
+			ModelOperation::Embeddings,
+			move |body, model| {
+				let mut request = Self::external_to_ir(body, model)?;
+				request.metadata = meta;
+				Ok::<_, serde_json::Error>(request)
+			},
+			|ctx, request| async move { ctx.embeddings(request).await },
+			|response| axum::Json(response.raw).into_response(),
+		)
+		.await
 	}
 }
 
@@ -100,23 +98,20 @@ impl OpenAIRerankSkin {
 		metadata: Metadata,
 		crate::server::SkinAwareJson(body): crate::server::SkinAwareJson<Map<String, Value>>,
 	) -> Response {
-		let model_name = match body.get("model") {
-			Some(Value::String(model)) => model.clone(),
-			_ => return ctx.handle_json_error(serde::de::Error::missing_field("model")),
-		};
-		let model = match ctx.resolve_model_for(&model_name, ModelOperation::Rerank).await {
-			Ok(model) => model,
-			Err(response) => return response,
-		};
-		let mut request = match Self::external_to_ir(body, model) {
-			Ok(request) => request,
-			Err(error) => return ctx.handle_json_error(error),
-		};
-		request.metadata = request_metadata(metadata);
-		match ctx.rerank(request).await {
-			Ok(response) => axum::Json(response.raw).into_response(),
-			Err(error) => ctx.handle_inference_error(&error),
-		}
+		let meta = request_metadata(metadata);
+		dispatch_non_chat(
+			ctx,
+			body,
+			ModelOperation::Rerank,
+			move |body, model| {
+				let mut request = Self::external_to_ir(body, model)?;
+				request.metadata = meta;
+				Ok::<_, serde_json::Error>(request)
+			},
+			|ctx, request| async move { ctx.rerank(request).await },
+			|response| axum::Json(response.raw).into_response(),
+		)
+		.await
 	}
 }
 
@@ -158,23 +153,20 @@ impl OpenAIOcrSkin {
 		metadata: Metadata,
 		crate::server::SkinAwareJson(body): crate::server::SkinAwareJson<Map<String, Value>>,
 	) -> Response {
-		let model_name = match body.get("model") {
-			Some(Value::String(model)) => model,
-			_ => return ctx.handle_json_error(serde::de::Error::missing_field("model")),
-		};
-		let model = match ctx.resolve_model_for(model_name, ModelOperation::Ocr).await {
-			Ok(model) => model,
-			Err(response) => return response,
-		};
-		let mut request = match Self::external_to_ir(body, model) {
-			Ok(request) => request,
-			Err(error) => return ctx.handle_json_error(error),
-		};
-		request.metadata = request_metadata(metadata);
-		match ctx.ocr(request).await {
-			Ok(response) => axum::Json(response.raw).into_response(),
-			Err(error) => ctx.handle_inference_error(&error),
-		}
+		let meta = request_metadata(metadata);
+		dispatch_non_chat(
+			ctx,
+			body,
+			ModelOperation::Ocr,
+			move |body, model| {
+				let mut request = Self::external_to_ir(body, model)?;
+				request.metadata = meta;
+				Ok::<_, serde_json::Error>(request)
+			},
+			|ctx, request| async move { ctx.ocr(request).await },
+			|response| axum::Json(response.raw).into_response(),
+		)
+		.await
 	}
 }
 
@@ -300,41 +292,30 @@ impl OpenAIImagesSkin {
 		mask: Option<ImageInput>,
 		operation: ImageOperation,
 	) -> Response {
-		let model_name = match body.get("model") {
-			Some(Value::String(model)) => model.clone(),
-			_ => return ctx.handle_json_error(serde::de::Error::missing_field("model")),
-		};
 		let required = if operation == ImageOperation::Edit {
 			ModelOperation::ImageEditing
 		} else {
 			ModelOperation::ImageGeneration
 		};
-		let model = match ctx.resolve_model_for(&model_name, required).await {
-			Ok(model) => model,
-			Err(response) => return response,
-		};
-		let mut request = match Self::external_to_ir(body, input_images, mask, operation, model) {
-			Ok(request) => request,
-			Err(ImageSkinError::Json(error)) => return ctx.handle_json_error(error),
-			Err(ImageSkinError::Invalid(message)) => return invalid_body(axum::http::StatusCode::BAD_REQUEST, message),
-		};
-		let metadata = request_metadata(metadata);
-		request.request_id = metadata.get("request_id").cloned();
-		request.metadata = metadata;
-		match ctx.image(request).await {
-			Ok(response) => axum::Json(render_images(response)).into_response(),
-			Err(error) => ctx.handle_inference_error(&error),
-		}
+		let meta = request_metadata(metadata);
+		dispatch_non_chat(
+			ctx,
+			body,
+			required,
+			move |body, model| {
+				let mut request = Self::external_to_ir(body, input_images, mask, operation, model)?;
+				request.request_id = meta.get("request_id").cloned();
+				request.metadata = meta;
+				Ok::<_, ImageSkinError>(request)
+			},
+			|ctx, request| async move { ctx.image(request).await },
+			|response| axum::Json(render_images(response)).into_response(),
+		)
+		.await
 	}
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum ImageSkinError {
-	#[error(transparent)]
-	Json(serde_json::Error),
-	#[error("{0}")]
-	Invalid(String),
-}
+pub type ImageSkinError = SkinInputError;
 
 fn relays_openai_images(model: &ModelRef) -> bool {
 	matches!(model.provider.endpoint.kind, ProviderKind::OpenAI | ProviderKind::OpenAICompat)

@@ -5,7 +5,7 @@ use crate::common::{
 use axum::http::StatusCode;
 use futures_util::StreamExt;
 use omniference::{
-	adapter::ChatAdapter,
+	adapters::ChatAdapter,
 	adapters::{BedrockAdapter, common::event_stream::EventStreamDecoder},
 	stream::{FinishReason, StreamEvent},
 	types::*,

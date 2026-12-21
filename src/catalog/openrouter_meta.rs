@@ -227,26 +227,33 @@ pub fn pricing_from_catalog(pricing: &OpenRouterCatalogPricing) -> Option<ModelP
 	Some(ModelPricing {
 		input: input.unwrap_or(0.0),
 		output: output.unwrap_or(0.0),
-		cache_read,
-		cache_write,
-		reasoning,
-		input_audio: per_million(&pricing.audio),
-		output_audio: None,
-		per_request,
+		optional: crate::catalog::OptionalRates {
+			cache_read,
+			cache_write,
+			reasoning,
+			input_audio: per_million(&pricing.audio),
+			output_audio: None,
+			per_request,
+			..crate::catalog::OptionalRates::default()
+		},
 		tiers: pricing
 			.overrides
 			.iter()
 			.filter_map(|tier| {
 				Some(ContextTier {
 					min_context_tokens: tier.min_prompt_tokens?.saturating_add(1),
-					input: per_million(&tier.prompt),
-					output: per_million(&tier.completion),
-					cache_read: per_million(&tier.input_cache_read),
-					cache_write: per_million(&tier.input_cache_write),
-					reasoning: per_million(&tier.internal_reasoning),
-					input_audio: per_million(&tier.audio),
-					output_audio: None,
-					..ContextTier::default()
+					rates: PricingRates {
+						input: per_million(&tier.prompt),
+						output: per_million(&tier.completion),
+						optional: crate::catalog::OptionalRates {
+							cache_read: per_million(&tier.input_cache_read),
+							cache_write: per_million(&tier.input_cache_write),
+							reasoning: per_million(&tier.internal_reasoning),
+							input_audio: per_million(&tier.audio),
+							output_audio: None,
+							..crate::catalog::OptionalRates::default()
+						},
+					},
 				})
 			})
 			.collect(),
@@ -269,21 +276,7 @@ pub fn endpoint_pricing(endpoint: &OpenRouterEndpoint, endpoints: &[OpenRouterEn
 		pricing.service_tiers.insert(
 			tier.clone(),
 			ServiceTierPricing {
-				rates: PricingRates {
-					input: Some(tier_pricing.input),
-					output: Some(tier_pricing.output),
-					cache_read: tier_pricing.cache_read,
-					cache_write: tier_pricing.cache_write,
-					cache_write_1h: None,
-					reasoning: tier_pricing.reasoning,
-					input_audio: tier_pricing.input_audio,
-					output_audio: tier_pricing.output_audio,
-					per_audio_second: tier_pricing.per_audio_second,
-					per_character: tier_pricing.per_character,
-					per_request: tier_pricing.per_request,
-					per_search: tier_pricing.per_search,
-					per_page: tier_pricing.per_page,
-				},
+				rates: tier_pricing.base_rates(),
 				tiers: tier_pricing.tiers,
 			},
 		);

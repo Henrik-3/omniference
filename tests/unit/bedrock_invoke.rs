@@ -7,8 +7,7 @@ use axum::http::StatusCode;
 use base64::Engine;
 use futures_util::StreamExt;
 use omniference::{
-	adapter::ChatAdapter,
-	adapters::AnthropicAdapter,
+	adapters::{AnthropicAdapter, ChatAdapter},
 	stream::StreamEvent,
 	types::{providers::anthropic::AnthropicWireRequest, *},
 };

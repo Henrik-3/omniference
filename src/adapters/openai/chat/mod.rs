@@ -1,6 +1,7 @@
 mod request;
 mod stream;
 
+use super::shared::{self, openai_chat_adapter};
 use crate::{
 	adapters::{AdapterError, ChatAdapter},
 	adapters::vendors::dialects::{BaseDialect, ChatDialect},
@@ -8,65 +9,21 @@ use crate::{
 	stream::*,
 	types::*,
 };
-use async_trait::async_trait;
-use futures_util::StreamExt;
 
 use std::collections::BTreeMap;
 use tokio_util::sync::CancellationToken;
 
 pub struct OpenAIAdapter;
 
-#[async_trait]
-impl ChatAdapter for OpenAIAdapter {
-	fn provider_kind(&self) -> ProviderKind {
-		ProviderKind::OpenAICompat
-	}
-
-	async fn execute_image(&self, request: ImageRequestIR) -> Result<ImageResponse, AdapterError> {
-		crate::adapters::openai::endpoints::image(request).await
-	}
-
-	async fn execute_embeddings(&self, request: EmbeddingRequestIR) -> Result<EmbeddingResponse, AdapterError> {
-		crate::adapters::openai::endpoints::embeddings(request).await
-	}
-
-	async fn execute_rerank(&self, request: RerankRequestIR) -> Result<RerankResponse, AdapterError> {
-		crate::adapters::openai::endpoints::rerank(request).await
-	}
-
-	async fn execute_ocr(&self, request: OcrRequestIR) -> Result<OcrResponse, AdapterError> {
-		crate::adapters::openai::endpoints::ocr(request).await
-	}
-
-	async fn execute_transcription(&self, request: TranscriptionRequestIR) -> Result<ByteStreamResponse, AdapterError> {
-		crate::adapters::openai::endpoints::transcription(request).await
-	}
-
-	async fn execute_speech(&self, request: SpeechRequestIR) -> Result<ByteStreamResponse, AdapterError> {
-		crate::adapters::openai::endpoints::speech(request).await
-	}
-
+openai_chat_adapter!(OpenAIAdapter, ProviderKind::OpenAICompat, {
 	async fn discover_models(&self, provider_name: &str, endpoint: &ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
-		let client = crate::adapters::common::http::shared_http_client().clone();
-		let url = endpoint.url("/v1/models");
-
-		let mut request = client.get(&url);
-
+		let client = crate::adapters::common::http::shared_http_client();
+		let mut request = client.get(endpoint.url("/v1/models"));
 		if let Some(api_key) = &endpoint.api_key {
 			request = request.header("Authorization", format!("Bearer {}", api_key));
 		}
 
-		for (key, value) in &endpoint.extra_headers {
-			request = request.header(key, value);
-		}
-
-		let resp = crate::adapters::common::http::send_with_timeout(request, endpoint, false).await?;
-
-		if !resp.status().is_success() {
-			return Err(crate::adapters::common::upstream::http_error(resp, endpoint, provider_name).await);
-		}
-
-		let list: serde_json::Value = crate::adapters::common::http::read_json_limited(resp, "Failed to parse models response").await?;
+		let list: serde_json::Value = crate::adapters::common::http::send_json(request, endpoint, provider_name, "models response").await?;
 		// System One servers list `{name, ...}` entries, as a bare array or under `models`; those models answer System One
 		// decisions only. An OpenAI `data` list keeps its `id`s.
 		let (entries, key, fallback) = match list.get("data") {
@@ -86,20 +43,13 @@ impl ChatAdapter for OpenAIAdapter {
 
 		let discovered_models: Vec<DiscoveredModel> = ids
 			.into_iter()
-			.map(|model| DiscoveredModel {
-				source_model: None,
-				id: format!("{}/{}", provider_name.to_lowercase(), model),
-				name: model.to_string(),
-				provider_name: provider_name.to_string(),
-				provider_kind: ProviderKind::OpenAICompat,
-				input_modalities: if system_one { vec![Modality::Text, Modality::Image] } else { vec![Modality::Text] },
-				output_modalities: vec![Modality::Text],
-				capabilities: if system_one { vec![ModelCapabilities::SystemOne] } else { Vec::new() },
-				context_length: None,
-				max_tokens: None,
-				pricing: None,
-				reasoning_budget: None,
-				chat_protocol: None,
+			.map(|model| {
+				let mut discovered = DiscoveredModel::text(provider_name, ProviderKind::OpenAICompat, model, model);
+				if system_one {
+					discovered.input_modalities = vec![Modality::Text, Modality::Image];
+					discovered.capabilities = vec![ModelCapabilities::SystemOne];
+				}
+				discovered
 			})
 			.collect();
 
@@ -126,45 +76,30 @@ impl ChatAdapter for OpenAIAdapter {
 			let ir = ir;
 			let mut openai_request = self.build_openai_request(&ir)?;
 			dialect.patch_request(&mut openai_request, &ir)?;
-			let client = crate::adapters::common::http::shared_http_client().clone();
-			let url = ir.model.provider.endpoint.url(Protocol::Chat.path());
 			let has_vendor_rules = vendor.as_deref().is_some_and(|v| !v.rules_for(Protocol::Chat).is_empty());
-			let mut request = if ir.extra_body.is_empty() && !has_vendor_rules {
-				client.post(&url).json(&openai_request)
+			let request = if ir.extra_body.is_empty() && !has_vendor_rules {
+				shared::build_post_request(&ir.model.provider, Protocol::Chat.path(), &openai_request)
 			} else {
 				let mut payload = crate::adapters::common::extra_body::merge_extra_body(&openai_request, &ir.extra_body)?;
 				if let Some(vendor) = &vendor {
 					vendor.rules_for(Protocol::Chat).apply(&mut payload, vendor.vendor_name())?;
 				}
-				client.post(&url).json(&payload)
+				shared::build_post_request(&ir.model.provider, Protocol::Chat.path(), &payload)
 			};
-			if let Some(api_key) = &ir.model.provider.endpoint.api_key {
-				request = request.header("Authorization", format!("Bearer {}", api_key));
-			}
-			(crate::adapters::common::http::vendor_and_endpoint_headers(request, &ir.model.provider), ir.model)
+			(request, ir.model)
 		};
-		let timeout = crate::adapters::common::http::endpoint_timeout(&model.provider.endpoint);
 
-		let resp = crate::adapters::common::http::send_with_timeout(request, &model.provider.endpoint, streaming).await?;
-
-		if !resp.status().is_success() {
-			return Err(crate::adapters::common::upstream::http_error(resp, &model.provider.endpoint, &model.provider.name).await);
-		}
-
-		let reported_cost = model.provider.endpoint.reported_cost.clone();
-		let header_cost = reported_cost.as_ref().and_then(|config| config.read_headers(resp.headers()));
+		let shared::ChatHttpResponse {
+			response: resp,
+			timeout,
+			reported_cost,
+			header_cost,
+		} = shared::send_chat_request(request, &model, streaming).await?;
 
 		let redactor = crate::adapters::common::upstream::EndpointRedactor::from_endpoint(&model.provider.endpoint, &resp);
 		if streaming {
-			let s = stream::events(resp, timeout, cancel, dialect, preserve_openai_wire, reported_cost, declared_tools);
-
-			Ok(Box::new(Box::pin(s.map(move |r: Result<StreamEvent, AdapterError>| match r {
-				Ok(ev) => redactor.redact_stream_event(crate::adapters::common::tools::restore_tool_name(ev, &shortened_names)),
-				Err(e) => redactor.redact_stream_event(StreamEvent::Error {
-					code: "stream_error".to_string(),
-					message: e.to_string(),
-				}),
-			}))))
+			let s = stream::events(resp, timeout, cancel, dialect, preserve_openai_wire, reported_cost, header_cost, declared_tools);
+			Ok(shared::wrap_event_stream(s, shortened_names, redactor, "stream_error"))
 		} else {
 			let body = crate::adapters::common::http::read_body_limited(resp, crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES).await?;
 			let mut raw_response: Option<serde_json::Value> = if preserve_openai_wire {
@@ -218,7 +153,7 @@ impl ChatAdapter for OpenAIAdapter {
 					yield StreamEvent::Cost { cost };
 				}
 				if let Some(response) = wire_response {
-					yield redactor.redact_stream_event(StreamEvent::OpenAIChatCompletion { response });
+					yield StreamEvent::OpenAIChatCompletion { response };
 				}
 				if let Some(choice) = response.choices.first() {
 					if let Some(message) = &choice.message {
@@ -317,16 +252,10 @@ impl ChatAdapter for OpenAIAdapter {
 				yield StreamEvent::Done;
 			};
 
-			Ok(Box::new(Box::pin(s.map(move |r: Result<StreamEvent, AdapterError>| match r {
-				Ok(ev) => crate::adapters::common::tools::restore_tool_name(ev, &shortened_names),
-				Err(e) => StreamEvent::Error {
-					code: "response_error".to_string(),
-					message: e.to_string(),
-				},
-			}))))
+			Ok(shared::wrap_event_stream(s, shortened_names, redactor, "response_error"))
 		}
 	}
-}
+});
 
 impl OpenAIAdapter {
 	fn usage_details(usage: &OpenAIUsage) -> (Option<PromptTokensDetails>, Option<CompletionTokensDetails>) {

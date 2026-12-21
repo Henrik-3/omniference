@@ -394,20 +394,6 @@ pub struct OpenAIJsonSchema {
 	pub strict: Option<bool>,
 }
 
-#[derive(Deserialize)]
-pub struct OpenAIInputMessageItem {
-	pub role: Option<String>,
-	pub content: Option<Vec<OpenAIInputContentPart>>, // for messages-style input
-}
-
-#[derive(Deserialize)]
-pub struct OpenAIInputContentPart {
-	#[serde(rename = "type")]
-	pub kind: String,
-	pub text: Option<String>,
-	pub image_url: Option<String>,
-}
-
 // ---------------------
 // Response Types
 // ---------------------
@@ -532,30 +518,6 @@ impl OpenAIUsage {
 		}
 		self
 	}
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct OpenAIStreamChunk {
-	pub id: String,
-	pub object: String,
-	pub created: u64,
-	pub model: String,
-	pub choices: Vec<OpenAIStreamChoice>,
-	#[serde(skip_serializing_if = "Option::is_none")]
-	pub usage: Option<OpenAIUsage>,
-	#[serde(skip_serializing_if = "Option::is_none")]
-	pub service_tier: Option<String>,
-	#[serde(skip_serializing_if = "Option::is_none")]
-	pub system_fingerprint: Option<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct OpenAIStreamChoice {
-	pub index: u32,
-	pub delta: OpenAIDelta,
-	pub finish_reason: Option<String>,
-	#[serde(skip_serializing_if = "Option::is_none")]
-	pub logprobs: Option<serde_json::Value>,
 }
 
 // ---------------------
@@ -1431,51 +1393,6 @@ pub enum OpenAIContentPartPayload {
 	},
 }
 
-/// Tool payload for OpenAI Responses API
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct OpenAIToolPayload {
-	#[serde(rename = "type")]
-	pub tool_type: String,
-	pub function: OpenAIFunctionPayload,
-}
-
-/// Function payload for OpenAI Responses API
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct OpenAIFunctionPayload {
-	pub name: String,
-	pub description: Option<String>,
-	pub parameters: serde_json::Value,
-}
-
-/// Reasoning configuration payload for OpenAI Responses API
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct OpenAIReasoningConfigPayload {
-	pub effort: Option<String>,
-	pub summary: Option<String>,
-}
-
-/// Text configuration payload for OpenAI Responses API
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct OpenAITextConfigPayload {
-	pub verbosity: Option<String>,
-}
-
-/// Tool call payload for OpenAI Responses API
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct OpenAIToolCallPayload {
-	pub id: String,
-	pub name: String,
-	pub arguments: String,
-	pub function: OpenAIFunctionCallPayload,
-}
-
-/// Function call payload for OpenAI Responses API
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct OpenAIFunctionCallPayload {
-	pub name: String,
-	pub arguments: String,
-}
-
 /// Parameters for creating a model response.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct OpenAIResponsesRequestPayload {
@@ -1545,50 +1462,6 @@ pub struct OpenAIResponsesRequestPayload {
 	pub user: Option<String>,
 	#[serde(flatten)]
 	pub extra: BTreeMap<String, serde_json::Value>,
-}
-
-/// Streaming output item for OpenAI Responses API
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct OpenAIStreamingOutputItem {
-	pub id: String,
-	pub content: Vec<OpenAIStreamingContent>,
-}
-
-/// Streaming content for OpenAI Responses API
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum OpenAIStreamingContent {
-	OutputText { text: String },
-}
-
-/// Output item for OpenAI Responses API
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(untagged)]
-pub enum OpenAIOutputItem {
-	Message {
-		role: String,
-		content: Vec<OpenAIOutputContent>,
-	},
-	Reasoning {
-		reasoning: String,
-		summary: String,
-	},
-	ToolCall {
-		id: String,
-		tool_type: String,
-		function: OpenAIFunctionCallPayload,
-	},
-	Preamble {
-		content: Vec<OpenAIOutputContent>,
-	},
-}
-
-/// Output content for OpenAI Responses API
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum OpenAIOutputContent {
-	OutputText { text: String },
-	OutputReasoning { reasoning: String, summary: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

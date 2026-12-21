@@ -1,5 +1,5 @@
 use super::raw::{RawCatalogEntry, RawCost, RawCostTier};
-use super::schema::{CatalogEntry, ContextTier, Limits, ModelPricing, PricingRates, ServiceTierPricing};
+use super::schema::{CatalogEntry, ContextTier, Limits, ModelPricing, ServiceTierPricing};
 use crate::types::{Modality, ModelCapabilities, ReasoningBudget};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -46,9 +46,6 @@ pub fn raw_to_entry(raw: RawCatalogEntry) -> CatalogEntry {
 			Some("budget_tokens") => {
 				let max = option.max.or(output_limit);
 				if let Some(budget) = reasoning_budget(option.min, max) {
-					if let Some(capability) = reasoning_budget_capability(budget.min_tokens, budget.max_tokens) {
-						capabilities.push(capability);
-					}
 					reasoning_budget_range = Some(budget);
 				}
 			}
@@ -67,20 +64,8 @@ pub fn raw_to_entry(raw: RawCatalogEntry) -> CatalogEntry {
 		capabilities.push(ModelCapabilities::ReasoningEffortNone);
 	}
 
-	if let Some(budget) = raw.reasoning_budget {
-		if let Some(capability) = ModelCapabilities::from_code(&budget) {
-			if reasoning_budget_range.is_none() {
-				reasoning_budget_range = ReasoningBudget::from_legacy_capability(&capability);
-			}
-			capabilities.push(capability);
-		}
-	}
-
 	for capability in raw.capabilities {
 		if let Some(capability) = ModelCapabilities::from_code(&capability) {
-			if reasoning_budget_range.is_none() {
-				reasoning_budget_range = ReasoningBudget::from_legacy_capability(&capability);
-			}
 			capabilities.push(capability);
 		}
 	}
@@ -108,23 +93,13 @@ pub fn raw_to_entry(raw: RawCatalogEntry) -> CatalogEntry {
 }
 
 fn cost_to_pricing(cost: RawCost) -> Option<ModelPricing> {
-	let unit_only = [cost.per_audio_second, cost.per_character, cost.per_request, cost.per_search, cost.per_page].iter().any(Option::is_some);
-	let input = cost.input.or(unit_only.then_some(0.0))?;
-	let output = cost.output.or(unit_only.then_some(0.0))?;
+	let unit_only = cost.rates.optional.has_unit_rate();
+	let input = cost.rates.input.or(unit_only.then_some(0.0))?;
+	let output = cost.rates.output.or(unit_only.then_some(0.0))?;
 	let mut pricing = ModelPricing {
 		input,
 		output,
-		cache_read: cost.cache_read,
-		cache_write: cost.cache_write,
-		cache_write_1h: cost.cache_write_1h,
-		reasoning: cost.reasoning,
-		input_audio: cost.input_audio,
-		output_audio: cost.output_audio,
-		per_audio_second: cost.per_audio_second,
-		per_character: cost.per_character,
-		per_request: cost.per_request,
-		per_search: cost.per_search,
-		per_page: cost.per_page,
+		optional: cost.rates.optional,
 		tiers: context_tiers(cost.tiers, cost.context_over_200k),
 		windows: cost.windows,
 		service_tiers: cost.service_tiers,
@@ -140,33 +115,14 @@ fn cost_to_pricing(cost: RawCost) -> Option<ModelPricing> {
 /// A service tier billed at `factor` times every token rate of `pricing`, its context tiers included;
 /// per-unit rates stay those of the base price.
 fn scaled_service_tier(pricing: &ModelPricing, factor: f64) -> ServiceTierPricing {
-	let scale = |rate: Option<f64>| rate.map(|rate| rate * factor);
 	ServiceTierPricing {
-		rates: PricingRates {
-			input: Some(pricing.input * factor),
-			output: Some(pricing.output * factor),
-			cache_read: scale(pricing.cache_read),
-			cache_write: scale(pricing.cache_write),
-			cache_write_1h: scale(pricing.cache_write_1h),
-			reasoning: scale(pricing.reasoning),
-			input_audio: scale(pricing.input_audio),
-			output_audio: scale(pricing.output_audio),
-			..PricingRates::default()
-		},
+		rates: pricing.base_rates().scale_tokens(factor),
 		tiers: pricing
 			.tiers
 			.iter()
 			.map(|tier| ContextTier {
 				min_context_tokens: tier.min_context_tokens,
-				input: scale(tier.input),
-				output: scale(tier.output),
-				cache_read: scale(tier.cache_read),
-				cache_write: scale(tier.cache_write),
-				cache_write_1h: scale(tier.cache_write_1h),
-				reasoning: scale(tier.reasoning),
-				input_audio: scale(tier.input_audio),
-				output_audio: scale(tier.output_audio),
-				..ContextTier::default()
+				rates: tier.rates.scale_tokens(factor),
 			})
 			.collect(),
 	}
@@ -197,15 +153,7 @@ fn context_tiers(tiers: Vec<RawCostTier>, context_over_200k: Option<RawCostTier>
 fn context_tier(tier: &RawCostTier, exclusive_threshold: u32) -> ContextTier {
 	ContextTier {
 		min_context_tokens: exclusive_threshold.saturating_add(1),
-		input: tier.input,
-		output: tier.output,
-		cache_read: tier.cache_read,
-		cache_write: tier.cache_write,
-		cache_write_1h: tier.cache_write_1h,
-		reasoning: tier.reasoning,
-		input_audio: tier.input_audio,
-		output_audio: tier.output_audio,
-		..ContextTier::default()
+		rates: tier.rates.clone(),
 	}
 }
 
@@ -242,16 +190,6 @@ pub(crate) fn reasoning_effort_capability(value: &str) -> Option<ModelCapabiliti
 		"high" => Some(ModelCapabilities::ReasoningEffortHigh),
 		"xhigh" => Some(ModelCapabilities::ReasoningEffortXHigh),
 		_ => ModelCapabilities::from_code(value),
-	}
-}
-
-fn reasoning_budget_capability(min: Option<u32>, max: Option<u32>) -> Option<ModelCapabilities> {
-	match (min, max) {
-		(Some(1024), Some(32000)) => Some(ModelCapabilities::ReasoningBudgetTokens_1024_32000),
-		(Some(1024), Some(64000) | None) => Some(ModelCapabilities::ReasoningBudgetTokens_1024_64000),
-		(Some(128), Some(32768)) => Some(ModelCapabilities::ReasoningBudgetTokens_128_32768),
-		(Some(128), Some(24576)) => Some(ModelCapabilities::ReasoningBudgetTokens_128_24576),
-		_ => None,
 	}
 }
 

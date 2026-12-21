@@ -145,12 +145,45 @@ mod provider_secret_redaction {
 }
 
 #[test]
-#[allow(deprecated)]
-fn deprecated_parsing_aliases_forward_to_from_code() {
+fn from_code_parses_known_capabilities_and_modalities() {
 	use omniference::types::{Modality, ModelCapabilities};
 
-	assert_eq!(ModelCapabilities::from_str("TOOLS"), ModelCapabilities::from_code("TOOLS"));
-	assert_eq!(Modality::from_str("TEXT"), Modality::from_code("TEXT"));
+	assert_eq!(ModelCapabilities::from_code("TOOLS"), Some(ModelCapabilities::Tools));
+	assert_eq!(ModelCapabilities::from_code("REASONING_EFFORT_XHIGH"), Some(ModelCapabilities::ReasoningEffortXHigh));
+	assert_eq!(ModelCapabilities::from_code("UNKNOWN"), None);
+	assert_eq!(Modality::from_code("TEXT"), Some(Modality::Text));
+	assert_eq!(Modality::from_code("EMBEDDINGS"), Some(Modality::Embeddings));
+	assert_eq!(Modality::from_code("UNKNOWN"), None);
+}
+
+#[test]
+fn saved_models_with_removed_capability_codes_still_load() {
+	use omniference::types::{DiscoveredModel, ModelCapabilities, ProviderKind};
+
+	let mut saved = serde_json::to_value(DiscoveredModel::text("up", ProviderKind::Anthropic, "claude", "Claude")).unwrap();
+	saved["capabilities"] = serde_json::json!(["REASONING", "REASONING_BUDGET_TOKENS_1024_64000", "TOOLS"]);
+	let model: DiscoveredModel = serde_json::from_value(saved).unwrap();
+	assert_eq!(model.capabilities, vec![ModelCapabilities::Reasoning, ModelCapabilities::Tools]);
+}
+
+#[test]
+fn discovered_model_text_sets_expected_defaults() {
+	use omniference::types::{DiscoveredModel, Modality, ProviderKind};
+
+	let model = DiscoveredModel::text("OpenAI", ProviderKind::OpenAI, "gpt-5", "GPT-5");
+	assert_eq!(model.id, "openai/gpt-5");
+	assert_eq!(model.name, "GPT-5");
+	assert_eq!(model.provider_name, "OpenAI");
+	assert_eq!(model.provider_kind, ProviderKind::OpenAI);
+	assert_eq!(model.input_modalities, vec![Modality::Text]);
+	assert_eq!(model.output_modalities, vec![Modality::Text]);
+	assert!(model.capabilities.is_empty());
+	assert!(model.context_length.is_none());
+	assert!(model.max_tokens.is_none());
+	assert!(model.pricing.is_none());
+	assert!(model.reasoning_budget.is_none());
+	assert!(model.chat_protocol.is_none());
+	assert!(model.source_model.is_none());
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ use omniference::catalog::cost::{UsageBreakdown, compute};
 use omniference::catalog::openrouter_meta::OpenRouterModelEndpoints;
 use omniference::catalog::raw::{RawCatalogEntry, RawCost, RawCostTier, RawTierSelector};
 use omniference::catalog::{
-	Catalog, ContextTier, ModelPricing, PricingError, PricingRates, ServiceTierPricing, TimeWindow, Weekday, endpoint_pricing, pricing_from_catalog,
+	Catalog, ContextTier, ModelPricing, OptionalRates, PricingError, PricingRates, ServiceTierPricing, TimeWindow, Weekday, endpoint_pricing, pricing_from_catalog,
 };
 use omniference::middleware::cost::{CostFinalization, CostMiddleware, CostRecord, CostSink};
 use omniference::middleware::{ChatStream, Middleware, RequestHandler};
@@ -35,9 +35,7 @@ fn rates(input: f64, output: f64) -> PricingRates {
 fn tier(min_context_tokens: u32, input: f64, output: f64) -> ContextTier {
 	ContextTier {
 		min_context_tokens,
-		input: Some(input),
-		output: Some(output),
-		..Default::default()
+		rates: rates(input, output),
 	}
 }
 
@@ -72,12 +70,14 @@ fn raw_entry(cost: RawCost) -> RawCatalogEntry {
 
 fn raw_tier(tier_type: Option<&str>, size: u32, input: f64) -> RawCostTier {
 	RawCostTier {
-		input: Some(input),
+		rates: PricingRates {
+			input: Some(input),
+			..Default::default()
+		},
 		tier: Some(RawTierSelector {
 			tier_type: tier_type.map(str::to_string),
 			size: Some(size),
 		}),
-		..Default::default()
 	}
 }
 
@@ -97,12 +97,17 @@ fn highest_reached_context_tier_wins() {
 #[test]
 fn context_tier_only_overrides_rates_it_sets() {
 	let pricing = ModelPricing {
-		cache_read: Some(0.2),
-		reasoning: Some(20.0),
+		optional: OptionalRates {
+			cache_read: Some(0.2),
+			reasoning: Some(20.0),
+			..Default::default()
+		},
 		tiers: vec![ContextTier {
 			min_context_tokens: 10,
-			input: Some(4.0),
-			..Default::default()
+			rates: PricingRates {
+				input: Some(4.0),
+				..Default::default()
+			},
 		}],
 		..base()
 	};
@@ -110,20 +115,28 @@ fn context_tier_only_overrides_rates_it_sets() {
 	let resolved = pricing.resolve(10, noon(), None);
 	assert_eq!(resolved.input, 4.0);
 	assert_eq!(resolved.output, 10.0);
-	assert_eq!(resolved.cache_read, Some(0.2));
-	assert_eq!(resolved.reasoning, Some(20.0));
+	assert_eq!(resolved.optional.cache_read, Some(0.2));
+	assert_eq!(resolved.optional.reasoning, Some(20.0));
 }
 
 #[test]
 fn context_tiers_apply_to_audio_rates() {
 	let pricing = ModelPricing {
-		input_audio: Some(10.0),
-		output_audio: Some(20.0),
+		optional: OptionalRates {
+			input_audio: Some(10.0),
+			output_audio: Some(20.0),
+			..Default::default()
+		},
 		tiers: vec![ContextTier {
 			min_context_tokens: 100,
-			input_audio: Some(30.0),
-			output_audio: Some(40.0),
-			..Default::default()
+			rates: PricingRates {
+				optional: OptionalRates {
+					input_audio: Some(30.0),
+					output_audio: Some(40.0),
+					..Default::default()
+				},
+				..Default::default()
+			},
 		}],
 		..base()
 	};
@@ -143,8 +156,7 @@ fn context_tiers_apply_to_audio_rates() {
 #[test]
 fn models_dev_tier_size_is_exclusive() {
 	let entry = raw_to_entry(raw_entry(RawCost {
-		input: Some(2.5),
-		output: Some(15.0),
+		rates: rates(2.5, 15.0),
 		tiers: vec![raw_tier(Some("context"), 272_000, 5.0)],
 		..Default::default()
 	}));
@@ -158,8 +170,7 @@ fn models_dev_tier_size_is_exclusive() {
 #[test]
 fn models_dev_tier_without_type_defaults_to_context_and_unknown_types_are_ignored() {
 	let entry = raw_to_entry(raw_entry(RawCost {
-		input: Some(1.0),
-		output: Some(2.0),
+		rates: rates(1.0, 2.0),
 		tiers: vec![raw_tier(None, 100_000, 3.0), raw_tier(Some("time_of_day"), 5, 9.0)],
 		..Default::default()
 	}));
@@ -172,13 +183,11 @@ fn models_dev_tier_without_type_defaults_to_context_and_unknown_types_are_ignore
 #[test]
 fn models_dev_falls_back_to_context_over_200k() {
 	let over = RawCostTier {
-		input: Some(2.5),
-		output: Some(15.0),
+		rates: rates(2.5, 15.0),
 		..Default::default()
 	};
 	let fallback = raw_to_entry(raw_entry(RawCost {
-		input: Some(1.25),
-		output: Some(10.0),
+		rates: rates(1.25, 10.0),
 		context_over_200k: Some(over.clone()),
 		..Default::default()
 	}));
@@ -186,8 +195,7 @@ fn models_dev_falls_back_to_context_over_200k() {
 	assert_eq!(fallback.tiers, vec![tier(200_001, 2.5, 15.0)]);
 
 	let preferred = raw_to_entry(raw_entry(RawCost {
-		input: Some(1.25),
-		output: Some(10.0),
+		rates: rates(1.25, 10.0),
 		tiers: vec![raw_tier(Some("context"), 272_000, 5.0)],
 		context_over_200k: Some(over),
 		..Default::default()
@@ -218,13 +226,20 @@ fn service_tier_is_selected_case_insensitively_and_unknown_tiers_use_base() {
 #[test]
 fn layers_resolve_base_then_context_then_service_then_window() {
 	let pricing = ModelPricing {
-		cache_read: Some(0.1),
+		optional: OptionalRates {
+			cache_read: Some(0.1),
+			..Default::default()
+		},
 		tiers: vec![ContextTier {
 			min_context_tokens: 100,
-			input: Some(4.0),
-			output: Some(20.0),
-			cache_read: Some(0.4),
-			..Default::default()
+			rates: PricingRates {
+				input: Some(4.0),
+				output: Some(20.0),
+				optional: OptionalRates {
+					cache_read: Some(0.4),
+					..Default::default()
+				},
+			},
 		}],
 		service_tiers: [(
 			"flex".to_string(),
@@ -235,8 +250,10 @@ fn layers_resolve_base_then_context_then_service_then_window() {
 				},
 				tiers: vec![ContextTier {
 					min_context_tokens: 100,
-					input: Some(2.0),
-					..Default::default()
+					rates: PricingRates {
+						input: Some(2.0),
+						..Default::default()
+					},
 				}],
 			},
 		)]
@@ -252,10 +269,10 @@ fn layers_resolve_base_then_context_then_service_then_window() {
 	};
 
 	let short = pricing.resolve(99, noon(), Some("flex"));
-	assert_eq!((short.input, short.output, short.cache_read), (1.0, 7.0, Some(0.1)));
+	assert_eq!((short.input, short.output, short.optional.cache_read), (1.0, 7.0, Some(0.1)));
 
 	let long = pricing.resolve(100, noon(), Some("flex"));
-	assert_eq!((long.input, long.output, long.cache_read), (2.0, 7.0, Some(0.4)));
+	assert_eq!((long.input, long.output, long.optional.cache_read), (2.0, 7.0, Some(0.4)));
 }
 
 #[test]
@@ -406,13 +423,19 @@ fn a_multiplier_scales_only_the_modalities_it_names() {
 		..window(Vec::new(), "00:00", "24:00", "UTC")
 	};
 	let pricing = ModelPricing {
-		input_audio: Some(4.0),
-		per_search: Some(0.01),
+		optional: OptionalRates {
+			input_audio: Some(4.0),
+			per_search: Some(0.01),
+			..Default::default()
+		},
 		windows: vec![text],
 		..base()
 	};
 	let resolved = pricing.resolve(1, noon(), None);
-	assert_eq!((resolved.input, resolved.input_audio, resolved.per_search), (base().input * 2.0, Some(4.0), Some(0.01)));
+	assert_eq!(
+		(resolved.input, resolved.optional.input_audio, resolved.optional.per_search),
+		(base().input * 2.0, Some(4.0), Some(0.01))
+	);
 }
 
 #[test]
@@ -493,7 +516,7 @@ fn dynamic_pricing_json_round_trips() {
 
 	assert_eq!(pricing.windows[0].timezone, "UTC");
 	assert_eq!(pricing.windows[0].days, vec![Weekday::Mon, Weekday::Tue]);
-	assert_eq!(pricing.service_tier("priority").unwrap().tiers[0].input, Some(4.0));
+	assert_eq!(pricing.service_tier("priority").unwrap().tiers[0].rates.input, Some(4.0));
 	let round_trip: ModelPricing = serde_json::from_value(serde_json::to_value(&pricing).unwrap()).unwrap();
 	assert_eq!(round_trip, pricing);
 }
@@ -534,10 +557,10 @@ fn openrouter_overrides_become_exclusive_context_tiers() {
 
 	assert_eq!(pricing.tiers.len(), 1);
 	assert_eq!(pricing.tiers[0].min_context_tokens, 200_001);
-	assert!(close(pricing.input_audio.unwrap(), 1.25));
+	assert!(close(pricing.optional.input_audio.unwrap(), 1.25));
 	assert!(close(pricing.resolve(200_000, noon(), None).input, 1.25));
 	let long = pricing.resolve(200_001, noon(), None);
-	assert!(close(long.input, 2.5) && close(long.output, 15.0) && close(long.cache_read.unwrap(), 0.25));
+	assert!(close(long.input, 2.5) && close(long.output, 15.0) && close(long.optional.cache_read.unwrap(), 0.25));
 
 	let vertex = pricing_from_catalog(endpoints.endpoints[2].pricing.as_ref().unwrap()).unwrap();
 	assert!(vertex.tiers.is_empty());
@@ -657,10 +680,13 @@ async fn cost_record_falls_back_to_the_requested_service_tier() {
 
 fn unit_pricing() -> ModelPricing {
 	ModelPricing {
-		per_audio_second: Some(0.0001),
-		per_character: Some(0.000015),
-		per_request: Some(0.001),
-		per_search: Some(0.002),
+		optional: OptionalRates {
+			per_audio_second: Some(0.0001),
+			per_character: Some(0.000015),
+			per_request: Some(0.001),
+			per_search: Some(0.002),
+			..Default::default()
+		},
 		..ModelPricing::default()
 	}
 }
@@ -708,12 +734,18 @@ fn characters_without_a_rate_are_informational_once_tokens_are_reported() {
 		..UsageBreakdown::default()
 	};
 	let pricing = ModelPricing {
-		output_audio: Some(12.0),
+		optional: OptionalRates {
+			output_audio: Some(12.0),
+			..Default::default()
+		},
 		..base()
 	};
 	assert_eq!(compute(Some(&pricing), &speech, noon(), None).unwrap().total, base().input + 12.0);
 	let with_rate = ModelPricing {
-		per_character: Some(0.000015),
+		optional: OptionalRates {
+			per_character: Some(0.000015),
+			..pricing.optional.clone()
+		},
 		..pricing
 	};
 	let expected = base().input + 12.0 + 4_000.0 * 0.000015;
@@ -727,15 +759,18 @@ fn unit_rates_resolve_through_layers_and_validate() {
 		"flex".into(),
 		ServiceTierPricing {
 			rates: PricingRates {
-				per_character: Some(0.00001),
+				optional: OptionalRates {
+					per_character: Some(0.00001),
+					..Default::default()
+				},
 				..PricingRates::default()
 			},
 			tiers: Vec::new(),
 		},
 	);
-	assert_eq!(pricing.resolve(0, noon(), Some("flex")).per_character, Some(0.00001));
-	assert_eq!(pricing.resolve(0, noon(), None).per_character, Some(0.000015));
-	pricing.per_search = Some(-1.0);
+	assert_eq!(pricing.resolve(0, noon(), Some("flex")).optional.per_character, Some(0.00001));
+	assert_eq!(pricing.resolve(0, noon(), None).optional.per_character, Some(0.000015));
+	pricing.optional.per_search = Some(-1.0);
 	assert_eq!(pricing.validate(), Err(PricingError::InvalidRate("per_search")));
 }
 
@@ -747,7 +782,10 @@ fn pages_are_charged_per_page_and_need_a_page_rate() {
 		..UsageBreakdown::default()
 	};
 	let pricing = ModelPricing {
-		per_page: Some(0.002),
+		optional: OptionalRates {
+			per_page: Some(0.002),
+			..Default::default()
+		},
 		..ModelPricing::default()
 	};
 	assert!((compute(Some(&pricing), &usage, noon(), None).unwrap().total - 0.006).abs() < 1e-12);
@@ -756,7 +794,10 @@ fn pages_are_charged_per_page_and_need_a_page_rate() {
 		omniference::catalog::CostSkip::MissingRate { class: "per_page" }
 	);
 	let invalid = ModelPricing {
-		per_page: Some(f64::NAN),
+		optional: OptionalRates {
+			per_page: Some(f64::NAN),
+			..Default::default()
+		},
 		..ModelPricing::default()
 	};
 	assert_eq!(invalid.validate(), Err(PricingError::InvalidRate("per_page")));
@@ -765,7 +806,7 @@ fn pages_are_charged_per_page_and_need_a_page_rate() {
 #[test]
 fn stored_pricing_and_usage_without_unit_fields_still_load() {
 	let pricing: ModelPricing = serde_json::from_str(r#"{"input":1.0,"output":2.0,"cache_read":null,"cache_write":null,"reasoning":null,"input_audio":null,"output_audio":null}"#).unwrap();
-	assert_eq!(pricing.per_request, None);
+	assert_eq!(pricing.optional.per_request, None);
 	let usage: UsageBreakdown = serde_json::from_str(
 		r#"{"input_tokens":1,"output_tokens":2,"cached_input_tokens":0,"cache_write_tokens":0,"reasoning_tokens":0,"input_audio_tokens":0,"output_audio_tokens":0}"#,
 	)
@@ -777,14 +818,19 @@ fn stored_pricing_and_usage_without_unit_fields_still_load() {
 #[test]
 fn raw_unit_costs_and_openrouter_request_fee_map_to_pricing() {
 	let entry = raw_to_entry(raw_entry(RawCost {
-		input: Some(0.0),
-		output: Some(0.0),
-		per_audio_second: Some(0.0001),
+		rates: PricingRates {
+			input: Some(0.0),
+			output: Some(0.0),
+			optional: OptionalRates {
+				per_audio_second: Some(0.0001),
+				..Default::default()
+			},
+		},
 		..RawCost::default()
 	}));
-	assert_eq!(entry.pricing.unwrap().per_audio_second, Some(0.0001));
+	assert_eq!(entry.pricing.unwrap().optional.per_audio_second, Some(0.0001));
 	let pricing: omniference::catalog::OpenRouterCatalogPricing = serde_json::from_value(serde_json::json!({"prompt": "0.000001", "request": "0.005"})).unwrap();
-	assert_eq!(pricing_from_catalog(&pricing).unwrap().per_request, Some(0.005));
+	assert_eq!(pricing_from_catalog(&pricing).unwrap().optional.per_request, Some(0.005));
 }
 
 #[tokio::test]
@@ -797,8 +843,11 @@ async fn chat_audio_tokens_are_priced_once() {
 			&request.model.provider.name,
 			"audio-model",
 			ModelPricing {
-				input_audio: Some(40.0),
-				output_audio: Some(80.0),
+				optional: OptionalRates {
+					input_audio: Some(40.0),
+					output_audio: Some(80.0),
+					..Default::default()
+				},
 				..base()
 			},
 		)

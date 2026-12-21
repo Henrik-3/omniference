@@ -91,6 +91,24 @@ async fn aliases_use_native_ids_for_enrichment_and_inference() {
 }
 
 #[tokio::test]
+async fn models_route_reports_the_reasoning_budget_instead_of_removed_codes() {
+	let upstream = FakeUpstream::always(Reply::json(json!({}))).await;
+	let mut server = OmniferenceServer::new();
+	let mut config = provider(
+		&upstream,
+		json!([{"id":"claude-opus-4-5","capabilities":["REASONING_BUDGET_TOKENS_1024_64000"]},{"id":"unlisted"}]),
+	);
+	config.catalog_provider_slug = Some("anthropic".to_string());
+	server.add_provider(config).await.unwrap();
+	let list = call(&mut server, "/api/openai/v1/models", None, StatusCode::OK).await;
+	let claude = &list["data"][0];
+	assert_eq!(claude["id"], "publisher/claude-opus-4-5");
+	assert_eq!(claude["reasoning_budget"], json!({"min_tokens":1024,"max_tokens":64000}));
+	assert!(!claude["capabilities"].to_string().contains("REASONING_BUDGET_TOKENS"));
+	assert!(list["data"][1].get("reasoning_budget").is_none());
+}
+
+#[tokio::test]
 async fn invalid_replacements_preserve_models_and_switching_back_restores_discovery() {
 	let mut old = FakeUpstream::always(Reply::json(json!({}))).await;
 	let mut new = FakeUpstream::always(Reply::json(json!({"data":[{"id":"remote"}]}))).await;

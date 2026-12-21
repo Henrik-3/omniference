@@ -1,22 +1,11 @@
-use super::schema::{RegionMultiplier, ServiceTierPricing, TimeWindow};
+use super::schema::{PricingRates, RegionMultiplier, ServiceTierPricing, TimeWindow};
 use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RawCost {
-	pub input: Option<f64>,
-	pub output: Option<f64>,
-	pub cache_read: Option<f64>,
-	pub cache_write: Option<f64>,
-	pub cache_write_1h: Option<f64>,
-	pub reasoning: Option<f64>,
-	pub input_audio: Option<f64>,
-	pub output_audio: Option<f64>,
-	pub per_audio_second: Option<f64>,
-	pub per_character: Option<f64>,
-	pub per_request: Option<f64>,
-	pub per_search: Option<f64>,
-	pub per_page: Option<f64>,
+	#[serde(flatten)]
+	pub rates: PricingRates,
 	#[serde(default)]
 	pub tiers: Vec<RawCostTier>,
 	pub context_over_200k: Option<RawCostTier>,
@@ -34,14 +23,8 @@ pub struct RawCost {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RawCostTier {
-	pub input: Option<f64>,
-	pub output: Option<f64>,
-	pub cache_read: Option<f64>,
-	pub cache_write: Option<f64>,
-	pub cache_write_1h: Option<f64>,
-	pub reasoning: Option<f64>,
-	pub input_audio: Option<f64>,
-	pub output_audio: Option<f64>,
+	#[serde(flatten)]
+	pub rates: PricingRates,
 	pub tier: Option<RawTierSelector>,
 }
 
@@ -86,7 +69,6 @@ pub struct RawCatalogEntry {
 	pub modalities: Option<RawModalities>,
 	#[serde(default)]
 	pub reasoning_efforts: Vec<String>,
-	pub reasoning_budget: Option<String>,
 	#[serde(default)]
 	pub capabilities: Vec<String>,
 	#[serde(default)]

@@ -214,12 +214,6 @@ async fn catalog_with_test_pricing() -> Arc<Catalog> {
 			ModelPricing {
 				input: 1.0,
 				output: 2.0,
-				cache_read: None,
-				cache_write: None,
-				reasoning: None,
-				input_audio: None,
-				output_audio: None,
-				tiers: Vec::new(),
 				..Default::default()
 			},
 		)
@@ -334,7 +328,10 @@ async fn charges_web_searches_at_the_search_rate() {
 			ModelPricing {
 				input: 1.0,
 				output: 2.0,
-				per_search: Some(0.01),
+				optional: omniference::catalog::OptionalRates {
+					per_search: Some(0.01),
+					..Default::default()
+				},
 				..Default::default()
 			},
 		)

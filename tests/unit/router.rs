@@ -67,7 +67,7 @@ mod adapter_registry_tests {
 #[cfg(test)]
 mod router_tests {
 	use async_trait::async_trait;
-	use omniference::adapter::{AdapterError, ChatAdapter};
+	use omniference::adapters::{AdapterError, ChatAdapter};
 	use omniference::router::{AdapterRegistry, Router};
 	use omniference::stream::StreamEvent;
 	use omniference::types::{ImageRequestIR, ImageResponse, ImageUsage, ProviderKind};

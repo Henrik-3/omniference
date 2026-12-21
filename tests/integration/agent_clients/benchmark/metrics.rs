@@ -146,7 +146,10 @@ async fn retries_do_not_erase_usage_or_cache_write_cost() {
 	let pricing = ModelPricing {
 		input: 1.,
 		output: 2.,
-		cache_write: Some(3.),
+		optional: omniference::catalog::OptionalRates {
+			cache_write: Some(3.),
+			..Default::default()
+		},
 		..Default::default()
 	};
 	let report = |calls: &[Exchange]| totals(calls, "openai_responses", Some(&pricing), SystemTime::now());

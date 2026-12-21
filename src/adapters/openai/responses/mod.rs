@@ -1,6 +1,7 @@
 mod request;
 mod stream;
 
+use super::shared::{self, openai_chat_adapter};
 use crate::{
 	adapters::{AdapterError, ChatAdapter},
 	adapters::vendors::dialects::{BaseDialect, ResponsesDialect},
@@ -11,8 +12,6 @@ use crate::{
 		*,
 	},
 };
-use async_trait::async_trait;
-use futures_util::StreamExt;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -21,12 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 pub struct OpenAIResponsesAdapter;
 
-#[async_trait]
-impl ChatAdapter for OpenAIResponsesAdapter {
-	fn provider_kind(&self) -> ProviderKind {
-		ProviderKind::OpenAI
-	}
-
+openai_chat_adapter!(OpenAIResponsesAdapter, ProviderKind::OpenAI, {
 	async fn execute_chat(&self, ir: ChatRequestIR, cancel: CancellationToken) -> Result<Box<dyn futures_util::Stream<Item = StreamEvent> + Send + Unpin>, AdapterError> {
 		let dialect = ir
 			.model
@@ -38,74 +32,23 @@ impl ChatAdapter for OpenAIResponsesAdapter {
 	}
 
 	async fn discover_models(&self, provider_name: &str, endpoint: &ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
-		let client = crate::adapters::common::http::shared_http_client().clone();
-		let url = endpoint.url("/v1/models");
-
-		let mut request = client.get(&url);
-
+		let client = crate::adapters::common::http::shared_http_client();
+		let mut request = client.get(endpoint.url("/v1/models"));
 		if let Some(api_key) = &endpoint.api_key {
 			request = request.header("Authorization", format!("Bearer {}", api_key));
 		}
 
-		for (key, value) in &endpoint.extra_headers {
-			request = request.header(key, value);
-		}
-
-		let resp = crate::adapters::common::http::send_with_timeout(request, endpoint, false).await?;
-
-		if !resp.status().is_success() {
-			return Err(crate::adapters::common::upstream::http_error(resp, endpoint, provider_name).await);
-		}
-
-		let models_response: OpenAIModelsResponse = crate::adapters::common::http::read_json_limited(resp, "Failed to parse models response").await?;
+		let models_response: OpenAIModelsResponse = crate::adapters::common::http::send_json(request, endpoint, provider_name, "models response").await?;
 
 		let discovered_models: Vec<DiscoveredModel> = models_response
 			.data
 			.into_iter()
-			.map(|model| DiscoveredModel {
-				source_model: None,
-				id: format!("{}/{}", provider_name.to_lowercase(), model.id),
-				name: model.id,
-				provider_name: provider_name.to_string(),
-				provider_kind: ProviderKind::OpenAI,
-				input_modalities: vec![Modality::Text],
-				output_modalities: vec![Modality::Text],
-				capabilities: Vec::new(),
-				context_length: None,
-				max_tokens: None,
-				pricing: None,
-				reasoning_budget: None,
-				chat_protocol: None,
-			})
+			.map(|model| DiscoveredModel::text(provider_name, ProviderKind::OpenAI, &model.id, model.id.clone()))
 			.collect();
 
 		Ok(discovered_models)
 	}
-
-	async fn execute_image(&self, request: ImageRequestIR) -> Result<ImageResponse, AdapterError> {
-		crate::adapters::openai::endpoints::image(request).await
-	}
-
-	async fn execute_embeddings(&self, request: EmbeddingRequestIR) -> Result<EmbeddingResponse, AdapterError> {
-		crate::adapters::openai::endpoints::embeddings(request).await
-	}
-
-	async fn execute_rerank(&self, request: crate::types::RerankRequestIR) -> Result<crate::types::RerankResponse, AdapterError> {
-		crate::adapters::openai::endpoints::rerank(request).await
-	}
-
-	async fn execute_ocr(&self, request: OcrRequestIR) -> Result<OcrResponse, AdapterError> {
-		crate::adapters::openai::endpoints::ocr(request).await
-	}
-
-	async fn execute_transcription(&self, request: TranscriptionRequestIR) -> Result<ByteStreamResponse, AdapterError> {
-		crate::adapters::openai::endpoints::transcription(request).await
-	}
-
-	async fn execute_speech(&self, request: SpeechRequestIR) -> Result<ByteStreamResponse, AdapterError> {
-		crate::adapters::openai::endpoints::speech(request).await
-	}
-}
+});
 
 pub(crate) fn responses_reasoning_block(item: &ResponseReasoningItem) -> Option<ReasoningBlock> {
 	if let Some(format) = &item.format {
@@ -186,36 +129,20 @@ impl OpenAIResponsesAdapter {
 			if let Some(vendor) = vendor.as_deref() {
 				vendor.rules_for(Protocol::Responses).apply(&mut payload, vendor.vendor_name())?;
 			}
-			let client = crate::adapters::common::http::shared_http_client().clone();
-			let url = ir.model.provider.endpoint.url(Protocol::Responses.path());
-			let mut request = client.post(&url).json(&payload);
-			if let Some(api_key) = &ir.model.provider.endpoint.api_key {
-				request = request.header("Authorization", format!("Bearer {}", api_key));
-			}
-			(crate::adapters::common::http::vendor_and_endpoint_headers(request, &ir.model.provider), ir.model)
+			(shared::build_post_request(&ir.model.provider, Protocol::Responses.path(), &payload), ir.model)
 		};
-		let timeout = crate::adapters::common::http::endpoint_timeout(&model.provider.endpoint);
 
-		let resp = crate::adapters::common::http::send_with_timeout(request, &model.provider.endpoint, streaming).await?;
-
-		if !resp.status().is_success() {
-			return Err(crate::adapters::common::upstream::http_error(resp, &model.provider.endpoint, &model.provider.name).await);
-		}
-
-		let reported_cost = model.provider.endpoint.reported_cost.clone();
-		let header_cost = reported_cost.as_ref().and_then(|config| config.read_headers(resp.headers()));
+		let shared::ChatHttpResponse {
+			response: resp,
+			timeout,
+			reported_cost,
+			header_cost,
+		} = shared::send_chat_request(request, &model, streaming).await?;
 
 		let redactor = crate::adapters::common::upstream::EndpointRedactor::from_endpoint(&model.provider.endpoint, &resp);
 		if streaming {
-			let s = stream::events(resp, timeout, cancel, dialect, preserve_openai_wire, reported_cost);
-
-			Ok(Box::new(Box::pin(s.map(move |r: Result<StreamEvent, AdapterError>| match r {
-				Ok(ev) => redactor.redact_stream_event(crate::adapters::common::tools::restore_tool_name(ev, &shortened_names)),
-				Err(e) => redactor.redact_stream_event(StreamEvent::Error {
-					code: "stream_error".to_string(),
-					message: e.to_string(),
-				}),
-			}))))
+			let s = stream::events(resp, timeout, cancel, dialect, preserve_openai_wire, reported_cost, header_cost);
+			Ok(shared::wrap_event_stream(s, shortened_names, redactor, "stream_error"))
 		} else {
 			let body = crate::adapters::common::http::read_body_limited(resp, crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES).await?;
 			let parse_error = |error: serde_json::Error| AdapterError::Http(format!("Failed to parse response: {}", error));
@@ -240,9 +167,9 @@ impl OpenAIResponsesAdapter {
 					yield StreamEvent::Cost { cost };
 				}
 				if let Some(raw_response) = wire_response {
-					yield redactor.redact_stream_event(StreamEvent::OpenAIResponsesResponse {
+					yield StreamEvent::OpenAIResponsesResponse {
 						response: raw_response,
-					});
+					};
 				}
 				let response = match response {
 					Ok(response) => response,
@@ -254,10 +181,10 @@ impl OpenAIResponsesAdapter {
 					Err(error) => Err(AdapterError::Http(format!("Failed to parse response: {}", error)))?,
 				};
 				if let Some(error) = response.error.filter(crate::types::providers::openai::ResponseError::is_failure) {
-					yield redactor.redact_stream_event(StreamEvent::Error {
+					yield StreamEvent::Error {
 						code: error.code,
 						message: error.message,
-					});
+					};
 					return;
 				}
 
@@ -347,29 +274,15 @@ impl OpenAIResponsesAdapter {
 					let cached_tokens = usage.input_tokens_details.cached_tokens as u32;
 					let cache_write_tokens = usage.input_tokens_details.cache_write_tokens.unwrap_or(0);
 					let service_tier = response.service_tier.as_ref().map(|tier| tier.as_str().to_string());
-
-					yield StreamEvent::Tokens {
-						input: usage.input_tokens,
-						output: usage.output_tokens,
-					};
-
-					if reasoning_tokens > 0 || cached_tokens > 0 || cache_write_tokens > 0 || service_tier.is_some() {
-						yield StreamEvent::OpenAIMetadata {
-							system_fingerprint: None,
-							service_tier,
-							prompt_tokens_details: (cached_tokens > 0 || cache_write_tokens > 0).then_some(crate::types::PromptTokensDetails {
-								cached_tokens,
-								audio_tokens: 0,
-								cache_write_tokens,
-								cache_write_1h_tokens: 0,
-							}),
-							completion_tokens_details: (reasoning_tokens > 0).then_some(crate::types::CompletionTokensDetails {
-								reasoning_tokens,
-								accepted_prediction_tokens: 0,
-								audio_tokens: 0,
-								rejected_prediction_tokens: 0,
-							}),
-						};
+					for event in usage_events(
+						usage.input_tokens,
+						usage.output_tokens,
+						cached_tokens,
+						cache_write_tokens,
+						reasoning_tokens,
+						service_tier,
+					) {
+						yield event;
 					}
 				}
 
@@ -379,13 +292,7 @@ impl OpenAIResponsesAdapter {
 				yield StreamEvent::Done;
 			};
 
-			Ok(Box::new(Box::pin(s.map(move |r: Result<StreamEvent, AdapterError>| match r {
-				Ok(ev) => crate::adapters::common::tools::restore_tool_name(ev, &shortened_names),
-				Err(e) => StreamEvent::Error {
-					code: "response_error".to_string(),
-					message: e.to_string(),
-				},
-			}))))
+			Ok(shared::wrap_event_stream(s, shortened_names, redactor, "response_error"))
 		}
 	}
 
@@ -398,6 +305,39 @@ impl OpenAIResponsesAdapter {
 		}
 	}
 
+}
+
+fn usage_events(
+	input_tokens: u32,
+	output_tokens: u32,
+	cached_tokens: u32,
+	cache_write_tokens: u32,
+	reasoning_tokens: u32,
+	service_tier: Option<String>,
+) -> Vec<StreamEvent> {
+	let mut events = vec![StreamEvent::Tokens {
+		input: input_tokens,
+		output: output_tokens,
+	}];
+	if reasoning_tokens > 0 || cached_tokens > 0 || cache_write_tokens > 0 || service_tier.is_some() {
+		events.push(StreamEvent::OpenAIMetadata {
+			system_fingerprint: None,
+			service_tier,
+			prompt_tokens_details: (cached_tokens > 0 || cache_write_tokens > 0).then_some(crate::types::PromptTokensDetails {
+				cached_tokens,
+				audio_tokens: 0,
+				cache_write_tokens,
+				cache_write_1h_tokens: 0,
+			}),
+			completion_tokens_details: (reasoning_tokens > 0).then_some(crate::types::CompletionTokensDetails {
+				reasoning_tokens,
+				accepted_prediction_tokens: 0,
+				audio_tokens: 0,
+				rejected_prediction_tokens: 0,
+			}),
+		});
+	}
+	events
 }
 
 /// `usage.input_tokens_details.cache_write_tokens` of a response object (OpenAI and OpenRouter report prompt

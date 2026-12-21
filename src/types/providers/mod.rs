@@ -31,7 +31,7 @@ pub use openai::{
 	OpenAIChatResponse, OpenAIChoice, OpenAIContentPart, OpenAIDelta as OpenAIStreamingDelta, OpenAIDelta, OpenAIFileContent, OpenAIFunctionCall,
 	OpenAIFunctionCallDelta, OpenAIFunctionDef as OpenAIFunction, OpenAIFunctionDef, OpenAIImageUrl, OpenAIJsonSchema, OpenAIMessage, OpenAIMessageContent,
 	OpenAINamedFunction, OpenAIPredictionConfig as OpenAIPrediction, OpenAIReasoningEffort, OpenAIResponseContent, OpenAIResponseFormat, OpenAIResponseMessage,
-	OpenAIServiceTier, OpenAIStop, OpenAIStreamChoice as OpenAIStreamingChoice, OpenAIStreamChoice, OpenAIStreamChunk as OpenAIStreamingResponse, OpenAIStreamChunk,
+	OpenAIServiceTier, OpenAIStop,
 	OpenAIStreamOptions, OpenAIToolCall, OpenAIToolCallDelta, OpenAIToolChoice, OpenAIToolSpec as OpenAITool, OpenAIUsage, OpenAIUserLocation, OpenAIVoice,
 	OpenAIWebSearchOptions,
 };
@@ -42,21 +42,9 @@ pub use openai_compatible::{OpenAIModel, OpenAIModelsResponse};
 // Re-export OpenAI Responses API types with their "Payload" suffix to avoid conflicts
 pub use openai::{
 	OpenAIContentPartPayload,
-	OpenAIFunctionCallPayload,
-	OpenAIFunctionPayload,
-	OpenAIInputContentPart,
 	OpenAIInputMessage,
-	OpenAIInputMessageItem,
-	OpenAIOutputContent,
-	OpenAIOutputItem,
-	OpenAIReasoningConfigPayload,
 	OpenAIResponsesRequestPayload,
 	OpenAIResponsesResponse,
-	OpenAIStreamingContent,
-	OpenAIStreamingOutputItem,
-	OpenAITextConfigPayload,
-	OpenAIToolCallPayload,
-	OpenAIToolPayload,
 	ResponsesStreamCompletedResponse,
 	ResponsesStreamErrorDetail,
 	// Responses API streaming types

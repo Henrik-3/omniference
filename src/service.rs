@@ -256,49 +256,60 @@ impl OmniferenceService {
 		chain.handle(request, cancel).await
 	}
 
+	async fn dispatch_unit_endpoint<Resp, Fut>(
+		&self,
+		provider: ProviderConfig,
+		model: String,
+		metadata: std::collections::BTreeMap<String, String>,
+		route: Fut,
+		extract_usage: impl FnOnce(&Resp) -> (crate::catalog::UsageBreakdown, Option<f64>),
+	) -> Result<Resp, crate::adapters::InferenceError>
+	where
+		Fut: std::future::Future<Output = anyhow::Result<Resp>>,
+	{
+		let started_at = std::time::SystemTime::now();
+		let response = route.await.map_err(crate::adapters::InferenceError::from_handler_error)?;
+		let (usage, provider_cost) = extract_usage(&response);
+		self.record_unit_usage(&provider, &model, usage, provider_cost, started_at, metadata).await;
+		Ok(response)
+	}
+
 	/// Routes image requests directly because the current middleware contract is
 	/// chat-stream-specific. Usage is recorded through [`Self::record_unit_usage`].
 	pub async fn image(&self, request: crate::types::ImageRequestIR) -> Result<crate::types::ImageResponse, crate::adapters::InferenceError> {
 		let provider = request.model.provider.clone();
 		let model = request.model.model_id.clone();
 		let metadata = request_metadata(&request.metadata, request.request_id.as_deref());
-		let started_at = std::time::SystemTime::now();
-		let response = self.router.route_image(request).await.map_err(crate::adapters::InferenceError::from_handler_error)?;
-		let usage = crate::catalog::UsageBreakdown {
-			input_tokens: u32::try_from(response.usage.input_tokens).unwrap_or(u32::MAX),
-			output_tokens: u32::try_from(response.usage.output_tokens).unwrap_or(u32::MAX),
-			requests: 1,
-			..Default::default()
-		};
-		self.record_unit_usage(&provider, &model, usage, response.usage.provider_cost, started_at, metadata)
-			.await;
-		Ok(response)
+		self.dispatch_unit_endpoint(provider, model, metadata, self.router.route_image(request), |response| {
+			let usage = crate::catalog::UsageBreakdown {
+				input_tokens: u32::try_from(response.usage.input_tokens).unwrap_or(u32::MAX),
+				output_tokens: u32::try_from(response.usage.output_tokens).unwrap_or(u32::MAX),
+				requests: 1,
+				..Default::default()
+			};
+			(usage, response.usage.provider_cost)
+		})
+		.await
 	}
 
 	pub async fn embeddings(&self, request: crate::types::EmbeddingRequestIR) -> Result<crate::types::EmbeddingResponse, crate::adapters::InferenceError> {
 		let provider = request.model.provider.clone();
 		let model = request.model.model_id.clone();
 		let metadata = request.metadata.clone();
-		let started_at = std::time::SystemTime::now();
-		let response = self
-			.router
-			.route_embeddings(request)
-			.await
-			.map_err(crate::adapters::InferenceError::from_handler_error)?;
-		self.record_unit_usage(&provider, &model, response.usage.clone(), response.provider_cost, started_at, metadata)
-			.await;
-		Ok(response)
+		self.dispatch_unit_endpoint(provider, model, metadata, self.router.route_embeddings(request), |response| {
+			(response.usage.clone(), response.provider_cost)
+		})
+		.await
 	}
 
 	pub async fn rerank(&self, request: crate::types::RerankRequestIR) -> Result<crate::types::RerankResponse, crate::adapters::InferenceError> {
 		let provider = request.model.provider.clone();
 		let model = request.model.model_id.clone();
 		let metadata = request.metadata.clone();
-		let started_at = std::time::SystemTime::now();
-		let response = self.router.route_rerank(request).await.map_err(crate::adapters::InferenceError::from_handler_error)?;
-		self.record_unit_usage(&provider, &model, response.usage.clone(), response.provider_cost, started_at, metadata)
-			.await;
-		Ok(response)
+		self.dispatch_unit_endpoint(provider, model, metadata, self.router.route_rerank(request), |response| {
+			(response.usage.clone(), response.provider_cost)
+		})
+		.await
 	}
 
 	/// Reads a document or image as Markdown pages; billed pages are recorded as usage.
@@ -306,11 +317,10 @@ impl OmniferenceService {
 		let provider = request.model.provider.clone();
 		let model = request.model.model_id.clone();
 		let metadata = request.metadata.clone();
-		let started_at = std::time::SystemTime::now();
-		let response = self.router.route_ocr(request).await.map_err(crate::adapters::InferenceError::from_handler_error)?;
-		self.record_unit_usage(&provider, &model, response.usage.clone(), response.provider_cost, started_at, metadata)
-			.await;
-		Ok(response)
+		self.dispatch_unit_endpoint(provider, model, metadata, self.router.route_ocr(request), |response| {
+			(response.usage.clone(), response.provider_cost)
+		})
+		.await
 	}
 
 	/// Answers decision questions (OpenAI decisions or System One); output is free, so only input
@@ -319,15 +329,10 @@ impl OmniferenceService {
 		let provider = request.model.provider.clone();
 		let model = request.model.model_id.clone();
 		let metadata = request.metadata.clone();
-		let started_at = std::time::SystemTime::now();
-		let response = self
-			.router
-			.route_decision(request)
-			.await
-			.map_err(crate::adapters::InferenceError::from_handler_error)?;
-		self.record_unit_usage(&provider, &model, response.usage.clone(), response.provider_cost, started_at, metadata)
-			.await;
-		Ok(response)
+		self.dispatch_unit_endpoint(provider, model, metadata, self.router.route_decision(request), |response| {
+			(response.usage.clone(), response.provider_cost)
+		})
+		.await
 	}
 
 	/// Transcribes or translates audio. The body is relayed lazily; usage is recorded when it ends,

@@ -25,24 +25,20 @@ impl ChatAdapter for GeminiAdapter {
 	}
 
 	async fn discover_models(&self, provider_name: &str, endpoint: &ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
-		let client = crate::adapters::common::http::shared_http_client().clone();
+		let client = crate::adapters::common::http::shared_http_client();
 		let mut page_token: Option<String> = None;
 		let mut models = Vec::new();
 
 		loop {
-			let url = endpoint.url("/v1/models");
-			let mut request = client.get(url);
+			let mut request = client.get(endpoint.url("/v1/models"));
 			if let Some(token) = &page_token {
 				request = request.query(&[("pageToken", token)]);
 			}
-			request = Self::configure_request(request, endpoint);
-
-			let response = crate::adapters::common::http::send_with_timeout(request, endpoint, false).await?;
-			if !response.status().is_success() {
-				return Err(crate::adapters::common::upstream::http_error(response, endpoint, provider_name).await);
+			if let Some(api_key) = &endpoint.api_key {
+				request = request.header("x-goog-api-key", api_key);
 			}
 
-			let response: GeminiModelsResponse = crate::adapters::common::http::read_json_limited(response, "failed to parse models response").await?;
+			let response: GeminiModelsResponse = crate::adapters::common::http::send_json(request, endpoint, provider_name, "models response").await?;
 			models.extend(response.models);
 			page_token = response.next_page_token.filter(|token| !token.is_empty());
 			if page_token.is_none() {
@@ -56,21 +52,14 @@ impl ChatAdapter for GeminiAdapter {
 			.map(|model| {
 				let parsed = self.live_model_facts(&model);
 				let model_id = model.name.strip_prefix("models/").unwrap_or(&model.name);
-				DiscoveredModel {
-					source_model: None,
-					id: format!("{}/{}", provider_name.to_lowercase(), model_id),
-					name: model.display_name.unwrap_or_else(|| model_id.to_string()),
-					provider_name: provider_name.to_string(),
-					provider_kind: ProviderKind::Google,
-					input_modalities: parsed.input_modalities,
-					output_modalities: parsed.output_modalities,
-					capabilities: parsed.capabilities,
-					context_length: parsed.context_length,
-					max_tokens: parsed.max_tokens,
-					pricing: None,
-					reasoning_budget: None,
-					chat_protocol: None,
-				}
+				let name = model.display_name.unwrap_or_else(|| model_id.to_string());
+				let mut discovered = DiscoveredModel::text(provider_name, ProviderKind::Google, model_id, name);
+				discovered.input_modalities = parsed.input_modalities;
+				discovered.output_modalities = parsed.output_modalities;
+				discovered.capabilities = parsed.capabilities;
+				discovered.context_length = parsed.context_length;
+				discovered.max_tokens = parsed.max_tokens;
+				discovered
 			})
 			.collect())
 	}

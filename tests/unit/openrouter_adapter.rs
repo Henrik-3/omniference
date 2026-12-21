@@ -341,7 +341,7 @@ async fn numeric_error_codes_are_kept() {
 
 mod discovery {
 	use crate::common::upstream::{FakeUpstream, Reply};
-	use omniference::adapter::ChatAdapter;
+	use omniference::adapters::ChatAdapter;
 	use omniference::adapters::openrouter::OpenRouterAdapter;
 	use omniference::types::{Modality, ModelCapabilities, ModelOperation, ProviderEndpoint, ProviderKind};
 	use serde_json::json;

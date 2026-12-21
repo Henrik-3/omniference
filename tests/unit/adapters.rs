@@ -5,7 +5,7 @@
 
 #[cfg(test)]
 mod adapter_properties {
-	use omniference::adapter::ChatAdapter;
+	use omniference::adapters::ChatAdapter;
 	use omniference::adapters::{AnthropicAdapter, GeminiAdapter, OpenAIAdapter, OpenAIResponsesAdapter, OpenRouterAdapter};
 
 	#[test]
@@ -259,7 +259,7 @@ mod openai_chat_completions {
 	use futures_util::StreamExt;
 	use omniference::types::providers::openai::{OpenAIChatRequest, OpenAIResponsesRequestPayload};
 	use omniference::{
-		adapter::ChatAdapter,
+		adapters::ChatAdapter,
 		adapters::{OpenAIAdapter, OpenAIResponsesAdapter},
 		server::OmniferenceServer,
 		skins::{
@@ -974,7 +974,7 @@ mod gemini_interactions {
 	use crate::common::upstream::{FakeUpstream, Reply};
 	use futures_util::StreamExt;
 	use omniference::{
-		adapter::{AdapterError, ChatAdapter},
+		adapters::{AdapterError, ChatAdapter},
 		adapters::GeminiAdapter,
 		stream::StreamEvent,
 		types::*,
@@ -1460,7 +1460,7 @@ mod gemini_interactions {
 mod unsupported_params_rejected {
 	use crate::common::upstream::{FakeUpstream, Reply};
 	use omniference::{
-		adapter::{AdapterError, ChatAdapter},
+		adapters::{AdapterError, ChatAdapter},
 		adapters::{AnthropicAdapter, GeminiAdapter, OpenAIResponsesAdapter, OpenRouterAdapter},
 		types::*,
 	};
@@ -1570,7 +1570,7 @@ mod unsupported_params_rejected {
 mod anthropic_cache_usage {
 	use crate::common::upstream::{FakeUpstream, Reply};
 	use futures_util::StreamExt;
-	use omniference::{adapter::ChatAdapter, adapters::AnthropicAdapter, stream::StreamEvent, types::*};
+	use omniference::{adapters::{AnthropicAdapter, ChatAdapter}, stream::StreamEvent, types::*};
 	use serde_json::json;
 	use std::collections::BTreeMap;
 	use tokio_util::sync::CancellationToken;
@@ -1638,7 +1638,7 @@ mod anthropic_cache_usage {
 mod anthropic_wire_key_order {
 	use crate::common::upstream::{FakeUpstream, Reply};
 	use futures_util::StreamExt;
-	use omniference::{adapter::ChatAdapter, adapters::AnthropicAdapter, types::*};
+	use omniference::{adapters::{AnthropicAdapter, ChatAdapter}, types::*};
 	use serde_json::json;
 	use std::collections::BTreeMap;
 	use tokio_util::sync::CancellationToken;
@@ -1761,8 +1761,7 @@ mod parallel_tool_call_ordering {
 	use crate::common::upstream::{FakeUpstream, Reply};
 	use futures_util::StreamExt;
 	use omniference::{
-		adapter::ChatAdapter,
-		adapters::OpenAIAdapter,
+		adapters::{OpenAIAdapter, ChatAdapter},
 		stream::StreamEvent,
 		types::*,
 	};
@@ -1862,7 +1861,7 @@ mod parallel_tool_call_ordering {
 mod responses_tool_history {
 	use crate::common::upstream::{FakeUpstream, Reply};
 	use futures_util::StreamExt;
-	use omniference::{adapter::ChatAdapter, adapters::OpenAIResponsesAdapter, stream::StreamEvent, types::*};
+	use omniference::{adapters::{OpenAIResponsesAdapter, ChatAdapter}, stream::StreamEvent, types::*};
 	use serde_json::json;
 	use std::collections::BTreeMap;
 	use tokio_util::sync::CancellationToken;
@@ -1965,7 +1964,7 @@ mod anthropic_thinking_and_cache {
 	use crate::common::upstream::{FakeUpstream, Reply};
 	use futures_util::StreamExt;
 	use omniference::{
-		adapter::{AdapterError, ChatAdapter},
+		adapters::{AdapterError, ChatAdapter},
 		adapters::AnthropicAdapter,
 		stream::StreamEvent,
 		types::*,
@@ -2287,7 +2286,7 @@ mod anthropic_thinking_and_cache {
 mod responses_tool_choice_and_tolerance {
 	use crate::common::upstream::{FakeUpstream, Reply};
 	use futures_util::StreamExt;
-	use omniference::{adapter::ChatAdapter, adapters::OpenAIResponsesAdapter, stream::StreamEvent, types::*};
+	use omniference::{adapters::{OpenAIResponsesAdapter, ChatAdapter}, stream::StreamEvent, types::*};
 	use serde_json::json;
 	use std::collections::BTreeMap;
 	use tokio_util::sync::CancellationToken;
@@ -2442,7 +2441,7 @@ mod responses_tool_choice_and_tolerance {
 mod streamed_reasoning_fragments {
 	use crate::common::upstream::{FakeUpstream, Reply};
 	use futures_util::StreamExt;
-	use omniference::{adapter::ChatAdapter, adapters::OpenAIAdapter, stream::StreamEvent, types::*};
+	use omniference::{adapters::{OpenAIAdapter, ChatAdapter}, stream::StreamEvent, types::*};
 	use serde_json::json;
 	use std::collections::BTreeMap;
 	use tokio_util::sync::CancellationToken;
@@ -2585,7 +2584,7 @@ mod provider_reported_cost {
 	use futures_util::StreamExt;
 	use omniference::{
 		ChatRequestIR,
-		adapter::ChatAdapter,
+		adapters::ChatAdapter,
 		adapters::{OpenAIAdapter, OpenAIResponsesAdapter},
 		reported_cost::{CostUnit, ReportedCost},
 		stream::StreamEvent,
@@ -2715,7 +2714,7 @@ mod provider_reported_cost {
 
 #[cfg(test)]
 mod extra_body_merge {
-	use omniference::adapter::{is_reserved_extra_body_key, merge_extra_body};
+	use omniference::adapters::common::extra_body::{is_reserved_extra_body_key, merge_extra_body};
 	use serde_json::{Map, Value, json};
 
 	fn merged(payload: Value, extra: Value) -> Value {
@@ -2801,7 +2800,7 @@ mod extra_body_merge {
 #[cfg(test)]
 mod openai_rest_endpoints {
 	use crate::common::upstream::{FakeUpstream, Reply};
-	use omniference::adapter::{AdapterError, ChatAdapter};
+	use omniference::adapters::{AdapterError, ChatAdapter};
 	use omniference::adapters::{AnthropicAdapter, GeminiAdapter, OpenAIAdapter, OpenAIResponsesAdapter, OpenRouterAdapter};
 	use omniference::types::*;
 	use serde_json::json;
@@ -3216,7 +3215,7 @@ mod openai_rest_endpoints {
 mod openai_audio_endpoints {
 	use crate::common::upstream::{FakeUpstream, Reply, Step};
 	use futures_util::StreamExt;
-	use omniference::adapter::{AdapterError, ChatAdapter, InferenceError};
+	use omniference::adapters::{AdapterError, ChatAdapter, InferenceError};
 	use omniference::adapters::{AnthropicAdapter, OpenAIAdapter, OpenAIResponsesAdapter};
 	use omniference::catalog::UsageBreakdown;
 	use omniference::types::*;
@@ -3531,7 +3530,7 @@ mod openai_audio_endpoints {
 #[cfg(test)]
 mod decision_endpoints {
 	use crate::common::upstream::{FakeUpstream, Reply};
-	use omniference::adapter::{AdapterError, ChatAdapter};
+	use omniference::adapters::{AdapterError, ChatAdapter};
 	use omniference::adapters::{OpenAIAdapter, OpenAIResponsesAdapter};
 	use omniference::skins::{OpenAIDecisionsSkin, SystemOneSkin};
 	use omniference::types::*;
@@ -3989,7 +3988,7 @@ mod decision_endpoints {
 mod security_hardening_adapters {
 	use crate::common::upstream::{FakeUpstream, Reply};
 	use axum::http::StatusCode;
-	use omniference::adapter::ChatAdapter;
+	use omniference::adapters::ChatAdapter;
 	use omniference::adapters::{AnthropicAdapter, BedrockAdapter, GeminiAdapter, OpenAIAdapter};
 	use omniference::types::*;
 	use serde_json::{Map, Value, json};
@@ -4303,7 +4302,7 @@ mod security_hardening_adapters {
 				.await
 				.err()
 				.expect("3xx should fail without following");
-			assert!(matches!(err, omniference::adapter::AdapterError::Provider { http_status: Some(code), .. } if code == status.as_u16()));
+			assert!(matches!(err, omniference::adapters::AdapterError::Provider { http_status: Some(code), .. } if code == status.as_u16()));
 
 			// Gemini (x-goog-api-key + extra_headers)
 			let err = GeminiAdapter
@@ -4311,7 +4310,7 @@ mod security_hardening_adapters {
 				.await
 				.err()
 				.expect("3xx should fail without following");
-			assert!(matches!(err, omniference::adapter::AdapterError::Provider { http_status: Some(code), .. } if code == status.as_u16()));
+			assert!(matches!(err, omniference::adapters::AdapterError::Provider { http_status: Some(code), .. } if code == status.as_u16()));
 
 			// Bedrock (x-amz-security-token + extra_headers)
 			let err = BedrockAdapter
@@ -4319,7 +4318,7 @@ mod security_hardening_adapters {
 				.await
 				.err()
 				.expect("3xx should fail without following");
-			assert!(matches!(err, omniference::adapter::AdapterError::Provider { http_status: Some(code), .. } if code == status.as_u16()));
+			assert!(matches!(err, omniference::adapters::AdapterError::Provider { http_status: Some(code), .. } if code == status.as_u16()));
 
 			// Redirect target must have received zero requests!
 			assert!(target.requests().is_empty(), "redirect target received requests on HTTP {status}");
@@ -4330,7 +4329,7 @@ mod security_hardening_adapters {
 mod perf_serialization_and_deserialization {
 	use crate::common::upstream::{FakeUpstream, Reply};
 	use futures_util::StreamExt;
-	use omniference::adapter::ChatAdapter;
+	use omniference::adapters::ChatAdapter;
 	use omniference::adapters::common::extra_body::{merge_extra_body, merge_extra_body_value};
 	use omniference::adapters::{AnthropicAdapter, OpenAIAdapter, OpenAIResponsesAdapter, OpenRouterAdapter};
 	use omniference::stream::StreamEvent;

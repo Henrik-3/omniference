@@ -15,7 +15,7 @@ use axum::{
 	response::{IntoResponse, Response},
 	routing::{get, post},
 };
-use futures::StreamExt;
+use futures_util::StreamExt;
 use omniference::{
 	catalog::ModelPricing,
 	middleware::cost::{AsyncCostSink, CostRecord, QueuedCostSink},
@@ -151,7 +151,7 @@ async fn completion(body: Value, pacing: Pacing) -> Response {
 	events.push((Duration::ZERO, chunk(json!([{"index": 0, "delta": {}, "finish_reason": "stop"}]), Value::Null)));
 	events.push((Duration::ZERO, chunk(json!([]), usage)));
 	events.push((Duration::ZERO, Bytes::from_static(b"data: [DONE]\n\n")));
-	let events = futures::stream::iter(events).then(|(wait, bytes)| async move {
+	let events = futures_util::stream::iter(events).then(|(wait, bytes)| async move {
 		if !wait.is_zero() {
 			tokio::time::sleep(wait).await;
 		}

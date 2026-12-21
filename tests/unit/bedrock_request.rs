@@ -58,7 +58,7 @@ async fn refused(ir: impl FnOnce(&FakeUpstream) -> ChatRequestIR) {
 	let mut upstream = FakeUpstream::always(Reply::json(json!({}))).await;
 	let ir = ir(&upstream);
 	let result = BedrockAdapter.execute_chat(ir, CancellationToken::new()).await;
-	assert!(matches!(result, Err(omniference::adapter::AdapterError::Invalid(_))), "expected Invalid");
+	assert!(matches!(result, Err(omniference::adapters::AdapterError::Invalid(_))), "expected Invalid");
 	assert!(upstream.requests().is_empty());
 }
 

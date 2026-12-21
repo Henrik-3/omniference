@@ -1,4 +1,4 @@
-use omniference::adapter::InferenceError;
+use omniference::adapters::InferenceError;
 use omniference::router::AdapterRegistry;
 
 #[test]

@@ -49,7 +49,7 @@ mod service_lifecycle {
 mod image_wrappers {
 	use async_trait::async_trait;
 	use omniference::OmniferenceEngine;
-	use omniference::adapter::{AdapterError, ChatAdapter, InferenceError};
+	use omniference::adapters::{AdapterError, ChatAdapter, InferenceError};
 	use omniference::middleware::cost::{CostFinalization, CostSink};
 	use omniference::router::{AdapterRegistry, Router};
 	use omniference::service::OmniferenceService;
@@ -309,7 +309,7 @@ mod provider_registration {
 mod model_discovery {
 	use crate::common;
 	use async_trait::async_trait;
-	use omniference::adapter::{AdapterError, ChatAdapter};
+	use omniference::adapters::{AdapterError, ChatAdapter};
 	use omniference::router::{AdapterRegistry, Router};
 	use omniference::service::OmniferenceService;
 	use omniference::skins::context::SkinContext;
@@ -778,7 +778,7 @@ mod middleware_integration {
 mod cost_order {
 	use async_trait::async_trait;
 	use futures_util::StreamExt;
-	use omniference::adapter::{AdapterError, ChatAdapter};
+	use omniference::adapters::{AdapterError, ChatAdapter};
 	use omniference::middleware::cost::{CostFinalization, CostRecord, CostSink};
 	use omniference::middleware::{ChatStream, Middleware, RequestHandler};
 	use omniference::router::{AdapterRegistry, Router};

@@ -3,7 +3,7 @@
 use crate::common::upstream::{FakeUpstream, Reply};
 use axum::http::StatusCode;
 use omniference::{
-	adapter::AdapterError,
+	adapters::AdapterError,
 	types::{ProviderEndpoint, ProviderKind},
 };
 use std::collections::BTreeMap;
@@ -150,7 +150,7 @@ async fn read_body_limited_rejects_content_length_and_chunked_overflows() {
 	// Content-Length overflow
 	let upstream = FakeUpstream::always(Reply::new(StatusCode::OK, "application/json", "x".repeat(256))).await;
 	let resp = reqwest::Client::builder().no_proxy().build().unwrap().get(upstream.base_url()).send().await.unwrap();
-	let err = omniference::adapter::read_body_limited(resp, 64).await.unwrap_err();
+	let err = omniference::adapters::common::http::read_body_limited(resp, 64).await.unwrap_err();
 	assert!(matches!(err, AdapterError::Http(msg) if msg.contains("exceeded maximum size")));
 
 	// Chunked response without Content-Length overflow
@@ -159,12 +159,12 @@ async fn read_body_limited_rejects_content_length_and_chunked_overflows() {
 	)
 	.await;
 	let resp = reqwest::Client::builder().no_proxy().build().unwrap().get(chunked.base_url()).send().await.unwrap();
-	let err = omniference::adapter::read_body_limited(resp, 64).await.unwrap_err();
+	let err = omniference::adapters::common::http::read_body_limited(resp, 64).await.unwrap_err();
 	assert!(matches!(err, AdapterError::Http(msg) if msg.contains("exceeded maximum size")));
 
 	// Within limit succeeds
 	let resp = reqwest::Client::builder().no_proxy().build().unwrap().get(chunked.base_url()).send().await.unwrap();
-	let bytes = omniference::adapter::read_body_limited(resp, 80).await.unwrap();
+	let bytes = omniference::adapters::common::http::read_body_limited(resp, 80).await.unwrap();
 	assert_eq!(bytes.len(), 80);
 }
 

@@ -71,7 +71,7 @@ async fn shared_credentials_refresh_once_for_concurrent_discovery_and_streams() 
 			elapse(301).await;
 		}
 		let requests = (0..8).map(|_| OpenAIAdapter.discover_models("cloud", &config.endpoint));
-		for result in futures::future::join_all(requests).await {
+		for result in futures_util::future::join_all(requests).await {
 			assert_eq!(result.unwrap().len(), 1);
 		}
 		let chat = prompt(config.clone(), "model", true);
