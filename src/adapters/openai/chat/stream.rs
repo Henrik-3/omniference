@@ -99,7 +99,7 @@ pub(super) fn events(
 					}
 					serde_path_to_error::deserialize::<_, OpenAIChatResponse>(raw_chunk)
 				} else {
-					serde_path_to_error::deserialize::<_, OpenAIChatResponse>(&mut serde_json::Deserializer::from_str(json_str))
+					parse_chat_response(json_str.as_bytes())
 				};
 
 				match parsed {

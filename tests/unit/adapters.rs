@@ -4517,6 +4517,24 @@ mod perf_serialization_and_deserialization {
 	}
 
 	#[tokio::test]
+	async fn chat_json_followed_by_junk_is_refused() {
+		let reply = json!({"choices": [{"index": 0, "message": {"content": "hi"}, "finish_reason": "stop"}]});
+		let junk = json!({"choices": [{"index": 0, "delta": {"content": "junk"}}]});
+		let good = json!({"choices": [{"index": 0, "delta": {"content": "good"}, "finish_reason": "stop"}]});
+		let sse = Reply::sse(format!("data: {junk}<html>\n\ndata: {good}\n\ndata: [DONE]\n\n"));
+		let upstream = FakeUpstream::sequence(vec![Reply::sse(format!("{reply}<html>")), Reply::sse(format!("{reply}\n")), sse]).await;
+		let call = |stream| OpenAIAdapter.execute_chat(ir_for(ProviderKind::OpenAICompat, upstream.base_url(), "m", stream), CancellationToken::new());
+
+		let error = call(false).await.err().expect("junk after the reply").to_string();
+		assert!(error.contains("trailing characters"), "{error}");
+		assert!(call(false).await.is_ok(), "trailing whitespace is fine");
+
+		let events: Vec<StreamEvent> = call(true).await.unwrap().collect().await;
+		let text: String = events.iter().filter_map(|e| if let StreamEvent::TextDelta { content } = e { Some(content.as_str()) } else { None }).collect();
+		assert_eq!(text, "good");
+	}
+
+	#[tokio::test]
 	async fn a_broken_responses_completed_event_is_not_a_finished_reply() {
 		let sse = concat!(
 			"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"x\",\"output_index\":0,\"content_index\":0,\"delta\":\"par\"}\n\n",

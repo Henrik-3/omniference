@@ -176,11 +176,11 @@ impl ChatAdapter for OpenAIAdapter {
 			let mut response: OpenAIChatResponse = if let Some(raw) = raw_response.as_ref() {
 				match final_turn_as_message(raw) {
 					Some(normalized) => serde_path_to_error::deserialize(normalized),
-					None => serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_slice(&body)),
+					None => parse_chat_response(&body),
 				}
 				.map_err(|error| AdapterError::Http(format!("Failed to parse response: {}", error)))?
 			} else {
-				match serde_path_to_error::deserialize::<_, OpenAIChatResponse>(&mut serde_json::Deserializer::from_slice(&body)) {
+				match parse_chat_response(&body) {
 					Ok(parsed) if !parsed.choices.iter().any(|choice| choice.message.is_none()) => parsed,
 					direct => {
 						// Mistral `chat.multi_completion` puts turns under `choices[*].messages` instead of `message`.
@@ -352,6 +352,16 @@ impl OpenAIAdapter {
 		(prompt_tokens_details, completion_tokens_details)
 	}
 
+}
+
+/// Parses one whole JSON document: like `serde_json::from_slice` it refuses anything after it, but errors name their path.
+fn parse_chat_response(json: &[u8]) -> Result<OpenAIChatResponse, serde_path_to_error::Error<serde_json::Error>> {
+	let mut deserializer = serde_json::Deserializer::from_slice(json);
+	let response = serde_path_to_error::deserialize(&mut deserializer)?;
+	match deserializer.end() {
+		Ok(()) => Ok(response),
+		Err(error) => Err(serde_path_to_error::Error::new(serde_path_to_error::Track::new().path(), error)),
+	}
 }
 
 /// Mistral's hosted tools (`chat.multi_completion`) put every turn of a choice in `messages`, server-side tool
