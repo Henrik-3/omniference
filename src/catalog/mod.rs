@@ -20,10 +20,10 @@ pub use schema::{CatalogEntry, ContextTier, Limits, ModelPricing, PRICING_REGION
 
 use crate::types::{DiscoveredModel, Modality, ModelCapabilitiesWithModalities, ProviderConfig};
 use schema::CatalogKey;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::OnceLock};
 use tokio::sync::RwLock;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct CatalogData {
 	modelsdev: HashMap<CatalogKey, CatalogEntry>,
 	modelsdev_v2: HashMap<CatalogKey, CatalogEntry>,
@@ -39,10 +39,10 @@ pub struct Catalog {
 
 impl Catalog {
 	pub fn from_env() -> anyhow::Result<Self> {
-		let mut data = CatalogData::default();
-		insert_modelsdev(&mut data, modelsdev::parse_api_json(snapshot::API_JSON)?, OverrideLayer::ModelsDev);
-		insert_modelsdev(&mut data, modelsdev::parse_v2_json(snapshot::API_V2_JSON)?, OverrideLayer::ModelsDevV2);
-		insert_overrides(&mut data, overrides::load_embedded()?, OverrideLayer::CheckedIn);
+		// Parsing the snapshots takes seconds in debug builds, so every catalog clones one parsed copy.
+		static EMBEDDED: OnceLock<Result<CatalogData, String>> = OnceLock::new();
+		let embedded = EMBEDDED.get_or_init(|| embedded_data().map_err(|error| format!("{error:#}")));
+		let mut data = embedded.clone().map_err(anyhow::Error::msg)?;
 
 		if let Ok(dir) = std::env::var(refresh::ENV_OVERRIDE_DIR) {
 			insert_overrides(&mut data, overrides::load_runtime(std::path::Path::new(&dir))?, OverrideLayer::Runtime);
@@ -339,6 +339,14 @@ impl CatalogData {
 
 fn default_text(modalities: Vec<Modality>) -> Vec<Modality> {
 	if modalities.is_empty() { vec![Modality::Text] } else { modalities }
+}
+
+fn embedded_data() -> anyhow::Result<CatalogData> {
+	let mut data = CatalogData::default();
+	insert_modelsdev(&mut data, modelsdev::parse_api_json(snapshot::API_JSON)?, OverrideLayer::ModelsDev);
+	insert_modelsdev(&mut data, modelsdev::parse_v2_json(snapshot::API_V2_JSON)?, OverrideLayer::ModelsDevV2);
+	insert_overrides(&mut data, overrides::load_embedded()?, OverrideLayer::CheckedIn);
+	Ok(data)
 }
 
 fn insert_modelsdev(data: &mut CatalogData, entries: Vec<(String, String, CatalogEntry)>, layer: OverrideLayer) {

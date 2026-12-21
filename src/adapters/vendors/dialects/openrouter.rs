@@ -18,14 +18,17 @@ fn active_routing(ir: &ChatRequestIR) -> Option<&ProviderRouting> {
 }
 
 /// The client's `provider` object with the request's routing written over its `only`, `order` and
-/// `allow_fallbacks` and without its `ignore`, so a client body cannot route past the host's restriction;
-/// other options stay.
+/// `allow_fallbacks`, so a client body cannot route past the host's restriction; other options stay. Its
+/// `ignore` stays only next to the host's `only`, which it can just narrow; it would undo a mere `order`.
 fn routed_provider(existing: Option<Value>, routing: &ProviderRouting) -> Value {
 	let mut provider = match existing {
 		Some(Value::Object(provider)) => provider,
 		_ => Map::new(),
 	};
-	provider.retain(|key, _| !["order", "only", "allow_fallbacks", "ignore"].iter().any(|name| key.eq_ignore_ascii_case(name)));
+	provider.retain(|key, _| !["order", "only", "allow_fallbacks"].iter().any(|name| key.eq_ignore_ascii_case(name)));
+	if routing.only.is_none() {
+		provider.retain(|key, _| !key.eq_ignore_ascii_case("ignore"));
+	}
 	for (name, value) in [
 		("order", routing.order.as_ref().map(|order| json!(order))),
 		("only", routing.only.as_ref().map(|only| json!(only))),
@@ -103,7 +106,7 @@ impl ResponsesDialect for OpenRouterDialect {
 	/// Adds the OpenRouter request fields the base adapter does not send (reasoning `max_tokens`, `stop` and
 	/// penalties) without overriding the client's own, and filters an `allowed_tools` choice to the allowed
 	/// tools, as the OpenRouter Chat path did. The request's `provider` routing replaces the client's own
-	/// `only`, `order`, `allow_fallbacks` and `ignore`, so a raw body cannot route past the host's restriction.
+	/// `only`, `order` and `allow_fallbacks` (see [`routed_provider`]), so a raw body cannot route past the host's restriction.
 	fn patch_request(&self, request: &mut Value, ir: &ChatRequestIR) -> Result<(), AdapterError> {
 		allowed_tools_to_plain_choice(request);
 		let Some(object) = request.as_object_mut() else {

@@ -11,6 +11,8 @@ use std::time::Duration;
 
 const MAX_MESSAGE_CHARS: usize = 1000;
 const MIN_TOKEN_CHARS: usize = 16;
+/// Shorter keys and header values are placeholders (`x`, `1`, `true`); replacing them would garble error codes.
+const MIN_SECRET_BYTES: usize = 8;
 const DEFAULT_ERROR_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Lightweight secret redactor cloned from a [`ProviderEndpoint`] (and optional Google bearer token)
@@ -21,36 +23,22 @@ pub(crate) struct EndpointRedactor {
 
 impl EndpointRedactor {
 	pub(crate) fn from_endpoint(endpoint: &ProviderEndpoint, response: &reqwest::Response) -> Self {
-		let mut secrets = Vec::new();
-		if let Some(api_key) = endpoint.api_key.as_deref().filter(|key| !key.is_empty()) {
-			secrets.push(api_key.to_string());
-		}
-		for value in endpoint.extra_headers.values() {
-			if !value.is_empty() {
-				secrets.push(value.clone());
-			}
-		}
+		let mut secrets: Vec<String> = endpoint.api_key.iter().chain(endpoint.extra_headers.values()).cloned().collect();
 		if let Some(aws) = &endpoint.options.aws {
-			if !aws.access_key_id.is_empty() {
-				secrets.push(aws.access_key_id.clone());
-			}
-			if !aws.secret_access_key.is_empty() {
-				secrets.push(aws.secret_access_key.clone());
-			}
-			if let Some(token) = aws.session_token.as_deref().filter(|token| !token.is_empty()) {
-				secrets.push(token.to_string());
-			}
+			secrets.extend([aws.access_key_id.clone(), aws.secret_access_key.clone()]);
+			secrets.extend(aws.session_token.clone());
 		}
 		#[cfg(feature = "google-auth")]
-		if let Some(bearer) = response.extensions().get::<crate::google_auth::Bearer>() {
-			if let Some(token) = bearer.token() {
-				if !token.is_empty() {
-					secrets.push(token.to_string());
-				}
-			}
-		}
+		secrets.extend(
+			response
+				.extensions()
+				.get::<crate::google_auth::Bearer>()
+				.and_then(|bearer| bearer.token())
+				.map(str::to_string),
+		);
 		#[cfg(not(feature = "google-auth"))]
 		let _ = response;
+		secrets.retain(|secret| secret.len() >= MIN_SECRET_BYTES);
 		Self { secrets }
 	}
 

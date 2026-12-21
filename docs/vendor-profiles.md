@@ -244,7 +244,7 @@ under `[request.responses]` (`previous_response_id`, `conversation`, `moderation
 `patch_request` adds what the base Responses request lacks (reasoning `max_tokens` from `budget_tokens`,
 `stop`, presence and frequency penalties, never over the client's own) and maps `allowed_tools` like
 Mistral. On all three protocols (Chat `patch_request`, Messages `route`) it writes `provider` routing over the
-client's own `only`, `order` and `allow_fallbacks` and drops its `ignore`; other `provider` options the client sent stay. `replays_reasoning` sends back every signed reasoning format, because OpenRouter routes each
+client's own `only`, `order` and `allow_fallbacks` and drops its `ignore` unless the routing sets `only`, which `ignore` can just narrow; other `provider` options the client sent stay. `replays_reasoning` sends back every signed reasoning format, because OpenRouter routes each
 block to the upstream that produced it; such a block goes out as a `reasoning` item with `format`,
 `signature` and its text as `reasoning_text` content (`summary_text` for summaries). `usage_cost` reads
 `usage.cost`, else `cost_details.upstream_inference_cost`, else the sum of its input and output parts.

@@ -506,7 +506,7 @@ async fn raw_responses_body_cannot_route_past_the_host() {
 		"input": "Hello",
 		"models": ["openai/gpt-5"],
 		"Route": "fallback",
-		"provider": {"only": ["forbidden"], "Order": ["forbidden"], "ignore": ["allowed"], "Ignore": ["allowed"], "sort": "price"},
+		"provider": {"only": ["forbidden"], "Order": ["forbidden"], "ignore": ["unwanted"], "sort": "price"},
 		"Provider": {"only": ["smuggled"], "ignore": ["allowed"]}
 	})));
 	request.provider_routing = Some(ProviderRouting {
@@ -526,7 +526,7 @@ async fn raw_responses_body_cannot_route_past_the_host() {
 	assert!(sent.get("models").is_none());
 	assert!(sent.get("Route").is_none());
 	assert!(sent.get("Provider").is_none());
-	assert_eq!(sent["provider"], json!({"only": ["allowed"], "sort": "price"}));
+	assert_eq!(sent["provider"], json!({"only": ["allowed"], "ignore": ["unwanted"], "sort": "price"}));
 }
 
 #[tokio::test]

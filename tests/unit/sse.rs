@@ -3,7 +3,7 @@ use omniference::sse::SseParser;
 #[test]
 fn parses_complete_event() {
 	let mut parser = SseParser::new();
-	let events = parser.feed("event: message\ndata: hello\n\n");
+	let events = parser.try_feed("event: message\ndata: hello\n\n").unwrap();
 	assert_eq!(events.len(), 1);
 	assert_eq!(events[0].event_type.as_deref(), Some("message"));
 	assert_eq!(events[0].data, "hello");
@@ -12,15 +12,15 @@ fn parses_complete_event() {
 #[test]
 fn buffers_split_events() {
 	let mut parser = SseParser::new();
-	assert!(parser.feed("event: message\ndata: hel").is_empty());
-	let events = parser.feed("lo world\n\n");
+	assert!(parser.try_feed("event: message\ndata: hel").unwrap().is_empty());
+	let events = parser.try_feed("lo world\n\n").unwrap();
 	assert_eq!(events[0].data, "hello world");
 }
 
 #[test]
 fn parses_multiple_events_in_one_chunk() {
 	let mut parser = SseParser::new();
-	let events = parser.feed("data: first\n\ndata: second\n\n");
+	let events = parser.try_feed("data: first\n\ndata: second\n\n").unwrap();
 	assert_eq!(events.len(), 2);
 	assert_eq!(events[0].data, "first");
 	assert_eq!(events[1].data, "second");
@@ -31,24 +31,25 @@ fn buffers_json_split_mid_value() {
 	let mut parser = SseParser::new();
 	assert!(
 		parser
-			.feed("event: response.created\ndata: {\"type\":\"response.created\",\"instructions\":nul")
+			.try_feed("event: response.created\ndata: {\"type\":\"response.created\",\"instructions\":nul")
+			.unwrap()
 			.is_empty()
 	);
-	let events = parser.feed("l,\"status\":\"ok\"}\n\n");
+	let events = parser.try_feed("l,\"status\":\"ok\"}\n\n").unwrap();
 	assert_eq!(events[0].data, "{\"type\":\"response.created\",\"instructions\":null,\"status\":\"ok\"}");
 }
 
 #[test]
 fn parses_done_event() {
 	let mut parser = SseParser::new();
-	let events = parser.feed("data: [DONE]\n\n");
+	let events = parser.try_feed("data: [DONE]\n\n").unwrap();
 	assert_eq!(events[0].data, "[DONE]");
 }
 
 #[test]
 fn parses_crlf_event() {
 	let mut parser = SseParser::new();
-	let events = parser.feed("event: message\r\ndata: hello\r\n\r\n");
+	let events = parser.try_feed("event: message\r\ndata: hello\r\n\r\n").unwrap();
 	assert_eq!(events.len(), 1);
 	assert_eq!(events[0].event_type.as_deref(), Some("message"));
 	assert_eq!(events[0].data, "hello");
@@ -57,7 +58,7 @@ fn parses_crlf_event() {
 #[test]
 fn parses_mixed_event_delimiters_in_order() {
 	let mut parser = SseParser::new();
-	let events = parser.feed("data: first\r\n\r\ndata: second\n\n");
+	let events = parser.try_feed("data: first\r\n\r\ndata: second\n\n").unwrap();
 	assert_eq!(events.len(), 2);
 	assert_eq!(events[0].data, "first");
 	assert_eq!(events[1].data, "second");
@@ -66,7 +67,7 @@ fn parses_mixed_event_delimiters_in_order() {
 #[test]
 fn parses_lone_carriage_return_line_endings() {
 	let mut parser = SseParser::new();
-	let events = parser.feed("event: message\rdata: hello\r\rdata: next\r\r\n");
+	let events = parser.try_feed("event: message\rdata: hello\r\rdata: next\r\r\n").unwrap();
 	assert_eq!(events.len(), 2);
 	assert_eq!(events[0].event_type.as_deref(), Some("message"));
 	assert_eq!(events[0].data, "hello");
@@ -77,15 +78,15 @@ fn parses_lone_carriage_return_line_endings() {
 #[test]
 fn waits_for_line_feed_after_trailing_carriage_return() {
 	let mut parser = SseParser::new();
-	assert!(parser.feed("data: hello\r\n\r").is_empty());
-	let events = parser.feed("\ndata: next\n\n");
+	assert!(parser.try_feed("data: hello\r\n\r").unwrap().is_empty());
+	let events = parser.try_feed("\ndata: next\n\n").unwrap();
 	assert_eq!(events.iter().map(|event| event.data.as_str()).collect::<Vec<_>>(), ["hello", "next"]);
 }
 
 #[test]
 fn joins_multi_line_data_and_ignores_comments_and_unknown_fields() {
 	let mut parser = SseParser::new();
-	let events = parser.feed(": keep-alive\nid: 7\nretry: 100\ndata: first\ndata:second\ndata\n\n");
+	let events = parser.try_feed(": keep-alive\nid: 7\nretry: 100\ndata: first\ndata:second\ndata\n\n").unwrap();
 	assert_eq!(events.len(), 1);
 	assert_eq!(events[0].data, "first\nsecond\n");
 }
@@ -93,14 +94,14 @@ fn joins_multi_line_data_and_ignores_comments_and_unknown_fields() {
 #[test]
 fn strips_only_one_leading_space_from_values() {
 	let mut parser = SseParser::new();
-	let events = parser.feed("data:  padded \n\n");
+	let events = parser.try_feed("data:  padded \n\n").unwrap();
 	assert_eq!(events[0].data, " padded ");
 }
 
 #[test]
 fn event_without_data_resets_event_type() {
 	let mut parser = SseParser::new();
-	let events = parser.feed("event: ping\n\ndata: payload\n\n");
+	let events = parser.try_feed("event: ping\n\ndata: payload\n\n").unwrap();
 	assert_eq!(events.len(), 1);
 	assert_eq!(events[0].event_type, None);
 }
@@ -108,9 +109,9 @@ fn event_without_data_resets_event_type() {
 #[test]
 fn strips_leading_byte_order_mark_split_across_chunks() {
 	let mut parser = SseParser::new();
-	assert!(parser.feed(b"\xEF".as_slice()).is_empty());
-	assert!(parser.feed(b"\xBB".as_slice()).is_empty());
-	let events = parser.feed(b"\xBFevent: message\ndata: hello\n\n".as_slice());
+	assert!(parser.try_feed(b"\xEF".as_slice()).unwrap().is_empty());
+	assert!(parser.try_feed(b"\xBB".as_slice()).unwrap().is_empty());
+	let events = parser.try_feed(b"\xBFevent: message\ndata: hello\n\n".as_slice()).unwrap();
 	assert_eq!(events[0].event_type.as_deref(), Some("message"));
 }
 
@@ -119,8 +120,8 @@ fn reassembles_multi_byte_characters_split_across_chunks() {
 	let payload = "data: Grüße 👋 世界\n\n".as_bytes();
 	for split in 1..payload.len() {
 		let mut parser = SseParser::new();
-		let mut events = parser.feed(&payload[..split]);
-		events.extend(parser.feed(&payload[split..]));
+		let mut events = parser.try_feed(&payload[..split]).unwrap();
+		events.extend(parser.try_feed(&payload[split..]).unwrap());
 		assert_eq!(events.len(), 1, "split at {split}");
 		assert_eq!(events[0].data, "Grüße 👋 世界", "split at {split}");
 	}
@@ -129,9 +130,9 @@ fn reassembles_multi_byte_characters_split_across_chunks() {
 #[test]
 fn reports_incomplete_trailing_event() {
 	let mut parser = SseParser::new();
-	parser.feed("data: complete\n\ndata: partial\n");
+	parser.try_feed("data: complete\n\ndata: partial\n").unwrap();
 	assert!(parser.has_remaining());
-	parser.feed("\n");
+	parser.try_feed("\n").unwrap();
 	assert!(!parser.has_remaining());
 }
 
@@ -161,6 +162,21 @@ fn rejects_event_data_exceeding_max_event_bytes() {
 	assert!(parser.try_feed(b"data: 123456789\n").unwrap().is_empty());
 	let err = parser.try_feed(b"data: overflow\n").unwrap_err();
 	assert_eq!(err, SseError::EventTooLarge { limit: 20 });
+}
+
+#[test]
+fn accepts_a_line_of_exactly_the_limit_and_rejects_one_byte_more() {
+	use omniference::sse::SseError;
+
+	for bom in ["", "\u{FEFF}"] {
+		let mut parser = SseParser::with_max_event_bytes(16);
+		let events = parser.try_feed(format!("{bom}data: 1234567890\n\n")).unwrap();
+		assert_eq!(events[0].data, "1234567890");
+
+		let mut parser = SseParser::with_max_event_bytes(16);
+		let err = parser.try_feed(format!("{bom}data: 12345678901\n\n")).unwrap_err();
+		assert_eq!(err, SseError::LineTooLong { limit: 16 });
+	}
 }
 
 mod properties {
@@ -243,7 +259,7 @@ mod properties {
 		let mut events = Vec::new();
 		let mut start = 0;
 		for cut in cuts.into_iter().chain(std::iter::once(bytes.len())) {
-			events.extend(parser.feed(&bytes[start..cut]));
+			events.extend(parser.try_feed(&bytes[start..cut]).unwrap());
 			start = cut;
 		}
 		assert!(!parser.has_remaining(), "parser kept {:?}", parser.remaining());

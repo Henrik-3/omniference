@@ -190,3 +190,16 @@ async fn stalled_error_body_keeps_status_and_retry_hints() {
 		other => panic!("expected Provider error, got {other:?}"),
 	}
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn placeholder_keys_and_short_header_values_leave_error_codes_intact() {
+	let body = r#"{"error":{"message":"max context exceeded","code":"context_length_exceeded"}}"#;
+	let upstream = FakeUpstream::always(Reply::new(StatusCode::BAD_REQUEST, "application/json", body)).await;
+	let response = reqwest::Client::builder().no_proxy().build().unwrap().get(upstream.base_url()).send().await.unwrap();
+	let mut ep = endpoint(upstream.base_url());
+	ep.api_key = Some("x".to_string());
+	ep.extra_headers.insert("x-flag".to_string(), "1".to_string());
+	let (code, message, _) = provider(omniference::upstream::http_error(response, &ep, "p").await);
+	assert_eq!(code, "context_length_exceeded");
+	assert_eq!(message, "max context exceeded");
+}

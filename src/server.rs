@@ -46,6 +46,7 @@ pub struct ServerSecurityConfig {
 	pub max_body_bytes: usize,
 	/// Requests served at once; further ones get 429. A streamed reply counts until its body ends or the client
 	/// disconnects. `/health` is not counted.
+	// shortcut: a connected client that stops reading keeps its permit, add a write-idle timeout before serving untrusted clients
 	pub max_concurrent_requests: usize,
 	pub request_start_timeout: Duration,
 	/// Body limit for `/images/edits` and `/ocr`, which carry image or document files and so exceed `max_body_bytes`.
@@ -63,7 +64,7 @@ impl Default for ServerSecurityConfig {
 		Self {
 			bearer_token: None,
 			max_body_bytes: 2 * 1024 * 1024,
-			max_concurrent_requests: 64,
+			max_concurrent_requests: 1024,
 			request_start_timeout: Duration::from_secs(300),
 			max_image_body_bytes: 25 * 1024 * 1024,
 			max_audio_body_bytes: 25 * 1024 * 1024,

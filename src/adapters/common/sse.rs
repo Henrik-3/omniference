@@ -11,8 +11,8 @@ pub struct SseEvent {
 
 const BOM: &[u8] = b"\xEF\xBB\xBF";
 
-/// Default maximum byte size for a single SSE line or pending event (16 MiB, matching `EventStreamDecoder`).
-pub const DEFAULT_MAX_EVENT_BYTES: usize = 16 * 1024 * 1024;
+/// Default maximum byte size for a single SSE line or pending event (64 MiB: an event may carry several base64 images).
+pub const DEFAULT_MAX_EVENT_BYTES: usize = 64 * 1024 * 1024;
 
 /// Errors returned when an SSE stream exceeds configured size bounds.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -55,16 +55,8 @@ impl SseParser {
 		}
 	}
 
-	/// Feed a chunk of bytes and return every event completed by it.
-	///
-	/// Oversized lines or events stop parsing; internal callers should prefer [`Self::try_feed`]
-	/// to propagate [`SseError`] explicitly.
-	pub fn feed(&mut self, chunk: impl AsRef<[u8]>) -> Vec<SseEvent> {
-		self.try_feed(chunk).unwrap_or_default()
-	}
-
 	/// Feed a chunk of bytes and return every event completed by it, failing if any line or
-	/// pending event exceeds `max_event_bytes`.
+	/// pending event exceeds `max_event_bytes`. Stop using the parser after an error.
 	pub fn try_feed(&mut self, chunk: impl AsRef<[u8]>) -> Result<Vec<SseEvent>, SseError> {
 		let chunk = chunk.as_ref();
 		let mut events = Vec::new();
@@ -73,20 +65,8 @@ impl SseParser {
 		}
 		let step = self.max_event_bytes.clamp(1, 64 * 1024);
 		for slice in chunk.chunks(step) {
-			let bom_slack = if !self.bom_checked && self.buffer.len() < BOM.len() { BOM.len() } else { 0 };
-			let limit_with_bom = self.max_event_bytes.saturating_add(bom_slack);
-			let mut pending = self.buffer.len();
-			for &byte in slice {
-				if matches!(byte, b'\n' | b'\r') {
-					pending = 0;
-				} else {
-					pending = pending.saturating_add(1);
-					if pending > limit_with_bom {
-						return Err(SseError::LineTooLong { limit: self.max_event_bytes });
-					}
-				}
-			}
-
+			// Everything buffered is already searched, except a trailing `\r` that may start a `\r\n`.
+			let mut search = self.buffer.len().saturating_sub(1);
 			self.buffer.extend_from_slice(slice);
 
 			if !self.bom_checked {
@@ -97,11 +77,12 @@ impl SseParser {
 					self.buffer.drain(..BOM.len());
 				}
 				self.bom_checked = true;
+				search = 0;
 			}
 
 			let mut start = 0;
-			while let Some(offset) = self.buffer[start..].iter().position(|byte| matches!(byte, b'\n' | b'\r')) {
-				let end = start + offset;
+			while let Some(offset) = self.buffer[search..].iter().position(|byte| matches!(byte, b'\n' | b'\r')) {
+				let end = search + offset;
 				let terminator_len = match (self.buffer[end], self.buffer.get(end + 1)) {
 					(b'\r', Some(b'\n')) => 2,
 					(b'\r', None) => break,
@@ -113,6 +94,7 @@ impl SseParser {
 				}
 				let line = String::from_utf8_lossy(&self.buffer[start..end]).into_owned();
 				start = end + terminator_len;
+				search = start;
 				if let Some(event) = self.process_line(&line)? {
 					events.push(event);
 				}
