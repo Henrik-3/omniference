@@ -927,3 +927,109 @@ async fn registration_refuses_an_unknown_pricing_region() {
 	provider.endpoint.options.region = Some("EU".to_string());
 	service.register_provider(provider).await.expect("known regions ignore case");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn replace_modelsdev_v2_json_does_not_starve_concurrent_lookups_or_timers() -> anyhow::Result<()> {
+	use std::sync::Arc;
+	use std::sync::atomic::{AtomicUsize, Ordering};
+	use std::time::Duration;
+
+	let catalog = Arc::new(Catalog::from_env()?);
+	let openai = openai_provider();
+	let baseline = catalog.lookup_serving(&openai, "gpt-5", None, None).await;
+	assert!(baseline.is_some(), "gpt-5 should be present before refresh");
+
+	// Invalid JSON must fail cleanly and leave the existing catalog data untouched.
+	let err = catalog.replace_modelsdev_v2_json("{not valid json").await;
+	assert!(err.is_err());
+	assert_eq!(catalog.lookup_serving(&openai, "gpt-5", None, None).await, baseline);
+
+	let ticks = Arc::new(AtomicUsize::new(0));
+	let lookups = Arc::new(AtomicUsize::new(0));
+	let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+	let tick_counter = Arc::clone(&ticks);
+	let lookup_counter = Arc::clone(&lookups);
+	let stop_flag = Arc::clone(&stop);
+	let reader_catalog = Arc::clone(&catalog);
+	let reader_provider = openai.clone();
+
+	let reader_task = tokio::spawn(async move {
+		while !stop_flag.load(Ordering::Relaxed) {
+			let entry = reader_catalog.lookup_serving(&reader_provider, "gpt-5", None, None).await;
+			assert!(entry.is_some());
+			lookup_counter.fetch_add(1, Ordering::Relaxed);
+			tokio::time::sleep(Duration::from_millis(2)).await;
+			tick_counter.fetch_add(1, Ordering::Relaxed);
+		}
+	});
+
+	// Refresh using the full embedded models.dev v2 snapshot off the worker thread.
+	catalog.replace_modelsdev_v2_json(omniference::catalog::snapshot::API_V2_JSON).await?;
+	stop.store(true, Ordering::Relaxed);
+	reader_task.await?;
+
+	assert!(lookups.load(Ordering::Relaxed) > 0, "concurrent lookups should make progress during refresh");
+	assert!(ticks.load(Ordering::Relaxed) > 0, "timer ticks should make progress on 1-worker runtime during refresh");
+	assert_eq!(catalog.lookup_serving(&openai, "gpt-5", None, None).await, baseline);
+	Ok(())
+}
+
+#[tokio::test]
+async fn pricing_only_lookups_match_full_catalog_lookups() -> anyhow::Result<()> {
+	use omniference::catalog::{ModelPricing, PricingLookup};
+
+	let catalog = Catalog::from_env()?;
+	let openai = openai_provider();
+
+	// 1. Known model with pricing
+	let full = catalog.lookup_serving(&openai, "gpt-5", None, None).await;
+	let pricing = catalog.lookup_serving_pricing(&openai, "gpt-5", None).await;
+	assert_eq!(pricing, PricingLookup::Found(full.as_ref().and_then(|e| e.pricing.clone()).unwrap()));
+	assert_eq!(catalog.effective_pricing(&openai, "gpt-5").await, full.as_ref().and_then(|e| e.pricing.clone()));
+	assert_eq!(catalog.catalog_pricing(&openai, "gpt-5").await, full.as_ref().and_then(|e| e.pricing.clone()));
+
+	// 2. Unknown model
+	assert_eq!(catalog.lookup_serving_pricing(&openai, "totally-unknown-model-xyz", None).await, PricingLookup::UnknownModel);
+	assert_eq!(catalog.effective_pricing(&openai, "totally-unknown-model-xyz").await, None);
+	assert_eq!(catalog.catalog_pricing(&openai, "totally-unknown-model-xyz").await, None);
+
+	// 3. Date-suffixed normalized ID / alias
+	let full_dated = catalog.lookup_serving(&openai, "gpt-5-2025-08-07", None, None).await;
+	let pricing_dated = catalog.lookup_serving_pricing(&openai, "gpt-5-2025-08-07", None).await;
+	assert_eq!(pricing_dated, PricingLookup::Found(full_dated.and_then(|e| e.pricing).unwrap()));
+
+	// 4. Regional multiplier
+	let mut eu_openai = openai.clone();
+	eu_openai.endpoint.options.region = Some("eu".to_string());
+	let full_eu = catalog.lookup_serving(&eu_openai, "gpt-5", None, None).await;
+	let pricing_eu = catalog.lookup_serving_pricing(&eu_openai, "gpt-5", None).await;
+	assert_eq!(pricing_eu, PricingLookup::Found(full_eu.as_ref().and_then(|e| e.pricing.clone()).unwrap()));
+	assert_eq!(catalog.catalog_pricing(&eu_openai, "gpt-5").await, full_eu.and_then(|e| e.pricing));
+
+	// 5. Host pricing override and source_model fallback (host override on source_model must be ignored)
+	let custom_price = ModelPricing {
+		input: 12.5,
+		output: 25.0,
+		..Default::default()
+	};
+	let source_price = catalog.catalog_pricing(&openai, "gpt-5").await.unwrap();
+	catalog.set_pricing_override("openai", "gpt-5", custom_price.clone()).await;
+	assert_eq!(catalog.lookup_serving_pricing(&openai, "gpt-5", None).await, PricingLookup::Found(custom_price.clone()));
+	assert_eq!(catalog.effective_pricing(&openai, "gpt-5").await, Some(custom_price.clone()));
+	assert_eq!(catalog.catalog_pricing(&openai, "gpt-5").await, Some(source_price.clone()));
+
+	let profile_id = "arn:aws:bedrock:eu-west-1:123456789012:application-inference-profile/test-profile";
+	assert_eq!(
+		catalog.lookup_serving_pricing(&openai, profile_id, Some("gpt-5")).await,
+		PricingLookup::Found(source_price)
+	);
+	assert_eq!(
+		catalog.lookup_serving(&openai, profile_id, Some("gpt-5"), None).await.and_then(|e| e.pricing),
+		match catalog.lookup_serving_pricing(&openai, profile_id, Some("gpt-5")).await {
+			PricingLookup::Found(p) => Some(p),
+			_ => None,
+		}
+	);
+	Ok(())
+}

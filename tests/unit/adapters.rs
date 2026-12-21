@@ -4326,3 +4326,156 @@ mod security_hardening_adapters {
 		}
 	}
 }
+
+mod perf_serialization_and_deserialization {
+	use crate::common::upstream::{FakeUpstream, Reply};
+	use futures_util::StreamExt;
+	use omniference::adapter::ChatAdapter;
+	use omniference::adapters::common::extra_body::{merge_extra_body, merge_extra_body_value};
+	use omniference::adapters::{AnthropicAdapter, OpenAIAdapter, OpenAIResponsesAdapter};
+	use omniference::stream::StreamEvent;
+	use omniference::types::{ChatRequestIR, ContentPart, Message, ModelRef, ProviderConfig, ProviderEndpoint, ProviderKind, Role};
+	use serde::Serialize;
+	use serde_json::{Map, json};
+	use std::collections::BTreeMap;
+	use tokio_util::sync::CancellationToken;
+
+	#[derive(Serialize)]
+	struct SampleRequest {
+		model: String,
+		temperature: f32,
+		top_p: f32,
+		messages: Vec<String>,
+	}
+
+	#[test]
+	fn merge_extra_body_preserves_f32_precision_and_skips_reserved_paths() {
+		let req = SampleRequest {
+			model: "gpt-5".to_string(),
+			temperature: 0.3,
+			top_p: 0.9,
+			messages: vec!["hi".to_string()],
+		};
+		let mut extra = Map::new();
+		extra.insert("model".to_string(), json!("hijacked"));
+		extra.insert("custom_flag".to_string(), json!(true));
+		extra.insert("provider".to_string(), json!({"only": ["evil"], "custom": 7}));
+
+		let merged = merge_extra_body(&req, &extra).unwrap();
+		assert_eq!(merged["model"], json!("gpt-5"));
+		assert_eq!(merged["temperature"], json!(0.3));
+		assert_eq!(merged["top_p"], json!(0.9));
+		assert_eq!(merged["custom_flag"], json!(true));
+		assert_eq!(merged["provider"], json!({"custom": 7}));
+
+		// merge_extra_body_value returns payload unchanged when extra is empty.
+		let original = json!({"a": 1, "b": "two"});
+		assert_eq!(merge_extra_body_value(original.clone(), &Map::new()), original);
+	}
+
+	fn ir_for(kind: ProviderKind, base_url: String, model_id: &str, stream: bool) -> ChatRequestIR {
+		ChatRequestIR {
+			model: ModelRef {
+				provider: ProviderConfig {
+					name: "test".to_string(),
+					enabled: true,
+					endpoint: ProviderEndpoint {
+						kind,
+						base_url,
+						api_key: Some("sk-test".to_string()),
+						extra_headers: BTreeMap::new(),
+						timeout: Some(5_000),
+						reported_cost: None,
+						protocols: Vec::new(),
+						paths: Default::default(),
+						chat_protocol: None,
+						options: Default::default(),
+					},
+					catalog_provider_slug: None,
+					profile: None,
+					resolved_profile: None,
+				},
+				model_id: model_id.to_string(),
+				alias: String::new(),
+				source_model: None,
+				input_modalities: Vec::new(),
+				output_modalities: Vec::new(),
+			},
+			messages: vec![Message {
+				role: Role::User,
+				parts: vec![ContentPart::Text("Hello".to_string())],
+				name: None,
+			}],
+			stream,
+			..Default::default()
+		}
+	}
+
+	#[tokio::test]
+	async fn single_pass_openai_chat_extracts_annotations_and_stream_errors() {
+		let sse = concat!(
+			"data: {\"id\":\"chatcmpl-1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\",\"annotations\":[{\"type\":\"url_citation\",\"url_citation\":{\"url\":\"https://example.com\",\"title\":\"Example\"}}]},\"finish_reason\":null}]}\n\n",
+			"data: {\"error\":{\"code\":\"rate_limit\",\"message\":\"slow down\"}}\n\n",
+		);
+		let upstream = FakeUpstream::sequence(vec![Reply::sse(sse)]).await;
+		let ir = ir_for(ProviderKind::OpenAI, upstream.base_url(), "gpt-5", true);
+		let stream = OpenAIAdapter.execute_chat(ir, CancellationToken::new()).await.unwrap();
+		let events: Vec<StreamEvent> = stream.collect().await;
+		assert!(events.iter().any(|e| matches!(e, StreamEvent::TextDelta { content } if content == "hi")));
+		assert!(events.iter().any(|e| matches!(e, StreamEvent::Annotation { annotation } if annotation["url"] == "https://example.com")));
+		assert!(events.iter().any(|e| matches!(e, StreamEvent::Error { code, message } if code == "rate_limit" && message == "slow down")));
+	}
+
+	#[tokio::test]
+	async fn single_pass_responses_extracts_cache_write_tokens_and_service_tier() {
+		let reply = Reply::json(json!({
+			"id": "resp_1",
+			"object": "response",
+			"created_at": 1700000000,
+			"status": "completed",
+			"model": "gpt-5",
+			"service_tier": "priority",
+			"output": [{"type": "message", "id": "msg_1", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": "ok", "annotations": []}]}],
+			"usage": {
+				"input_tokens": 100,
+				"output_tokens": 20,
+				"total_tokens": 120,
+				"input_tokens_details": {"cached_tokens": 10, "cache_write_tokens": 15}
+			}
+		}));
+		let upstream = FakeUpstream::sequence(vec![reply]).await;
+		let ir = ir_for(ProviderKind::OpenAI, upstream.base_url(), "gpt-5", false);
+		let stream = OpenAIResponsesAdapter.execute_chat(ir, CancellationToken::new()).await.unwrap();
+		let events: Vec<StreamEvent> = stream.collect().await;
+		assert!(events.iter().any(|e| matches!(
+			e,
+			StreamEvent::OpenAIMetadata {
+				service_tier: Some(tier),
+				prompt_tokens_details: Some(details),
+				..
+			} if tier == "priority" && details.cache_write_tokens == 15
+		)));
+	}
+
+	#[tokio::test]
+	async fn single_pass_anthropic_extracts_web_search_requests() {
+		let reply = Reply::json(json!({
+			"id": "msg_1",
+			"type": "message",
+			"role": "assistant",
+			"model": "claude-sonnet-4-5",
+			"content": [{"type": "text", "text": "found it"}],
+			"stop_reason": "end_turn",
+			"usage": {
+				"input_tokens": 10,
+				"output_tokens": 5,
+				"server_tool_use": {"web_search_requests": 3}
+			}
+		}));
+		let upstream = FakeUpstream::sequence(vec![reply]).await;
+		let ir = ir_for(ProviderKind::Anthropic, upstream.base_url(), "claude-sonnet-4-5", false);
+		let stream = AnthropicAdapter.execute_chat(ir, CancellationToken::new()).await.unwrap();
+		let events: Vec<StreamEvent> = stream.collect().await;
+		assert!(events.iter().any(|e| matches!(e, StreamEvent::WebSearches { count: 3 })));
+	}
+}

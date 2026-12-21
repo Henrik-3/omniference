@@ -501,6 +501,8 @@ pub struct OpenAIDelta {
 	pub reasoning_content: Option<String>,
 	pub refusal: Option<String>,
 	pub tool_calls: Option<Vec<OpenAIToolCallDelta>>,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub annotations: Vec<serde_json::Value>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub thinking_blocks: Option<Vec<serde_json::Value>>,
 }
@@ -707,6 +709,20 @@ pub enum ServiceTier {
 	Scale,
 	Priority,
 	Fast,
+}
+
+impl ServiceTier {
+	#[must_use]
+	pub fn as_str(&self) -> &'static str {
+		match self {
+			Self::Auto => "auto",
+			Self::Default => "default",
+			Self::Flex => "flex",
+			Self::Scale => "scale",
+			Self::Priority => "priority",
+			Self::Fast => "fast",
+		}
+	}
 }
 
 /// The status of a response generation.
@@ -1338,6 +1354,8 @@ pub mod response_usage {
 	#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 	pub struct InputTokensDetails {
 		pub cached_tokens: i64,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		pub cache_write_tokens: Option<u32>,
 	}
 	#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 	pub struct OutputTokensDetails {
@@ -2572,6 +2590,8 @@ pub struct ResponsesStreamCompletedResponse {
 	pub id: String,
 	#[serde(default)]
 	pub status: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub service_tier: Option<String>,
 	#[serde(default)]
 	pub usage: Option<ResponsesStreamUsage>,
 	#[serde(default)]
@@ -2599,6 +2619,8 @@ pub struct ResponsesStreamUsage {
 pub struct ResponsesStreamInputTokensDetails {
 	#[serde(default, deserialize_with = "null_as_default")]
 	pub cached_tokens: i64,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub cache_write_tokens: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

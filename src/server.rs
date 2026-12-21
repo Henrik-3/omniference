@@ -359,6 +359,10 @@ impl Default for OmniferenceServerBuilder {
 	}
 }
 
+/// Payloads larger than this threshold are deserialized on Tokio's blocking pool so multi-megabyte
+/// JSON requests do not stall async worker threads.
+const BLOCKING_JSON_PARSE_THRESHOLD_BYTES: usize = 64 * 1024;
+
 /// Custom JSON extractor with skin-aware error handling
 pub struct SkinAwareJson<T>(pub T);
 
@@ -385,7 +389,19 @@ where
 			return Err(error_handler.handle_json_error(create_deserialization_error("Request body is empty")));
 		}
 
-		match serde_json::from_slice::<T>(&bytes) {
+		let parsed = if bytes.len() <= BLOCKING_JSON_PARSE_THRESHOLD_BYTES {
+			serde_json::from_slice::<T>(&bytes)
+		} else {
+			match tokio::task::spawn_blocking(move || serde_json::from_slice::<T>(&bytes)).await {
+				Ok(result) => result,
+				Err(error) => {
+					tracing::error!(error = %error, "blocking JSON deserialization task failed");
+					return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response());
+				}
+			}
+		};
+
+		match parsed {
 			Ok(value) => Ok(Self(value)),
 			Err(e) => Err(error_handler.handle_json_error(e)),
 		}

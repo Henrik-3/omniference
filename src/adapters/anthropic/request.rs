@@ -5,11 +5,8 @@ use super::*;
 /// Serializes the body as `system`, `tools`, other fields, `messages`: Vertex AI only hits the prompt cache
 /// reliably in that order, while the map itself sorts keys alphabetically (`messages` before `system`).
 pub(super) fn messages_wire_body(payload: &serde_json::Value) -> Result<Vec<u8>, AdapterError> {
-	fn to_bytes<T: serde::Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, AdapterError> {
-		serde_json::to_vec(value).map_err(|error| AdapterError::invalid(error.to_string()))
-	}
 	let Some(object) = payload.as_object() else {
-		return to_bytes(payload);
+		return serde_json::to_vec(payload).map_err(|error| AdapterError::invalid(error.to_string()));
 	};
 	let mut entries: Vec<_> = object.iter().collect();
 	entries.sort_by_key(|(key, _)| match key.as_str() {
@@ -18,14 +15,15 @@ pub(super) fn messages_wire_body(payload: &serde_json::Value) -> Result<Vec<u8>,
 		"messages" => 3,
 		_ => 2,
 	});
-	let mut out = vec![b'{'];
+	let mut out = Vec::with_capacity(object.len().saturating_mul(64).max(256));
+	out.push(b'{');
 	for (index, (key, value)) in entries.into_iter().enumerate() {
 		if index > 0 {
 			out.push(b',');
 		}
-		out.extend(to_bytes(key)?);
+		serde_json::to_writer(&mut out, key).map_err(|error| AdapterError::invalid(error.to_string()))?;
 		out.push(b':');
-		out.extend(to_bytes(value)?);
+		serde_json::to_writer(&mut out, value).map_err(|error| AdapterError::invalid(error.to_string()))?;
 	}
 	out.push(b'}');
 	Ok(out)

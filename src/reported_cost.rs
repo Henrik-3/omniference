@@ -103,6 +103,12 @@ fn scale_for(path: &str) -> f64 {
 }
 
 impl ReportedCost {
+	/// Whether this configuration can read a cost from a JSON response body.
+	#[must_use]
+	pub(crate) fn reads_body(&self) -> bool {
+		!matches!(self.source, Some(CostSource::Header { .. }))
+	}
+
 	/// Reads the cost from a JSON response body or stream chunk that holds a `usage` object.
 	#[must_use]
 	pub fn read_body(&self, body: &Value) -> Option<CostDetails> {

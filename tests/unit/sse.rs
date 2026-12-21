@@ -287,3 +287,67 @@ mod properties {
 		}
 	}
 }
+
+#[test]
+fn scan_cursor_handles_long_multi_chunk_lines_and_split_carriage_returns() {
+	use omniference::adapters::common::sse::SseEvent;
+	// Long line split across many small chunks with interleaved empty chunks.
+	let mut parser = SseParser::new();
+	let payload = "a".repeat(4096);
+	let mut events = Vec::new();
+	events.extend(parser.feed(b"data: "));
+	for chunk in payload.as_bytes().chunks(17) {
+		events.extend(parser.feed(b""));
+		events.extend(parser.feed(chunk));
+	}
+	assert!(events.is_empty());
+	events.extend(parser.feed(b"\n\n"));
+	assert_eq!(events, vec![SseEvent { event_type: None, data: payload }]);
+	assert!(!parser.has_remaining());
+
+	// Trailing \r split before \n after earlier completed lines in the same chunk.
+	let mut parser = SseParser::new();
+	let mut events = parser.feed(b"data: first\n\ndata: second\r");
+	assert_eq!(
+		events,
+		vec![SseEvent {
+			event_type: None,
+			data: "first".to_string(),
+		}]
+	);
+	events.extend(parser.feed(b""));
+	events.extend(parser.feed(b"\n\r\n"));
+	assert_eq!(
+		events,
+		vec![
+			SseEvent {
+				event_type: None,
+				data: "first".to_string(),
+			},
+			SseEvent {
+				event_type: None,
+				data: "second".to_string(),
+			},
+		]
+	);
+	assert!(!parser.has_remaining());
+
+	// Trailing \r followed by a non-\n byte (standalone CR line ending).
+	let mut parser = SseParser::new();
+	assert!(parser.feed(b"data: lone\r").is_empty());
+	assert!(parser.feed(b"\r").is_empty());
+	let events = parser.feed(b"data: next\n\n");
+	assert_eq!(
+		events,
+		vec![
+			SseEvent {
+				event_type: None,
+				data: "lone".to_string(),
+			},
+			SseEvent {
+				event_type: None,
+				data: "next".to_string(),
+			},
+		]
+	);
+}

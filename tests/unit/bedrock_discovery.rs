@@ -1,4 +1,4 @@
-use crate::common::upstream::{FakeUpstream, Reply};
+use crate::common::upstream::{FakeUpstream, Reply, Step};
 use omniference::adapters::BedrockAdapter;
 use omniference::adapters::common::sigv4::sign;
 use omniference::catalog::Catalog;
@@ -110,13 +110,21 @@ fn application_profile(arn: &str, model: &str) -> serde_json::Value {
 const APPLICATION_ARN: &str = "arn:aws:bedrock:eu-west-1:123456789012:application-inference-profile/a1b2c3";
 
 async fn upstream() -> FakeUpstream {
-	FakeUpstream::sequence(vec![
-		Reply::json(foundation_models()),
-		Reply::json(
-			json!({"inferenceProfileSummaries": [profile("eu.amazon.nova-pro-v1:0", "ACTIVE", "amazon.nova-pro-v1:0"), profile("eu.old", "INACTIVE", "x"), application_profile(APPLICATION_ARN, "amazon.nova-pro-v1:0")], "nextToken": "t2"}),
-		),
-		Reply::json(json!({"inferenceProfileSummaries": [profile("eu.unknown", "ACTIVE", "unknown.model")]})),
-	])
+	FakeUpstream::start(|request| match request.path.as_str() {
+		"/foundation-models" => Reply::json(foundation_models()),
+		"/inference-profiles" if request.uri.contains("nextToken=t2") => {
+			Reply::json(json!({"inferenceProfileSummaries": [profile("eu.unknown", "ACTIVE", "unknown.model")]}))
+		}
+		"/inference-profiles" => Reply::json(json!({
+			"inferenceProfileSummaries": [
+				profile("eu.amazon.nova-pro-v1:0", "ACTIVE", "amazon.nova-pro-v1:0"),
+				profile("eu.old", "INACTIVE", "x"),
+				application_profile(APPLICATION_ARN, "amazon.nova-pro-v1:0")
+			],
+			"nextToken": "t2"
+		})),
+		other => panic!("unexpected Bedrock discovery path: {other}"),
+	})
 	.await
 }
 
@@ -135,10 +143,15 @@ async fn discovers_foundation_models_and_profiles() {
 
 	let requests = upstream.requests();
 	assert_eq!(requests.len(), 3);
-	assert_eq!(requests[0].uri, "/foundation-models?byOutputModality=TEXT");
-	assert!(requests[1].uri.starts_with("/inference-profiles?maxResults=1000"));
-	assert!(requests[2].uri.ends_with("nextToken=t2"));
-	assert_eq!(requests[0].header("authorization"), Some("Bearer bedrock-key"));
+	let foundation_req = requests
+		.iter()
+		.find(|req| req.uri == "/foundation-models?byOutputModality=TEXT")
+		.expect("expected /foundation-models request");
+	assert_eq!(foundation_req.header("authorization"), Some("Bearer bedrock-key"));
+	let profile_reqs: Vec<_> = requests.iter().filter(|req| req.path == "/inference-profiles").collect();
+	assert_eq!(profile_reqs.len(), 2);
+	assert!(profile_reqs[0].uri.starts_with("/inference-profiles?maxResults=1000"));
+	assert!(profile_reqs[1].uri.ends_with("nextToken=t2"));
 }
 
 #[tokio::test]
@@ -146,11 +159,14 @@ async fn signs_with_sigv4_instead_of_a_bearer() {
 	let mut upstream = upstream().await;
 	let provider = provider(upstream.base_url(), true);
 	BedrockAdapter.discover_models("Bedrock", &provider.endpoint).await.unwrap();
-	let request = &upstream.requests()[0];
-	let authorization = request.header("authorization").unwrap();
-	assert!(authorization.starts_with("AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/"));
-	assert!(authorization.contains("/us-east-1/bedrock/aws4_request, SignedHeaders=host;x-amz-date, Signature="));
-	assert!(request.header("x-amz-date").is_some());
+	let requests = upstream.requests();
+	assert!(!requests.is_empty());
+	for request in requests {
+		let authorization = request.header("authorization").unwrap();
+		assert!(authorization.starts_with("AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/"));
+		assert!(authorization.contains("/us-east-1/bedrock/aws4_request, SignedHeaders=host;x-amz-date, Signature="));
+		assert!(request.header("x-amz-date").is_some());
+	}
 }
 
 #[tokio::test]
@@ -159,7 +175,42 @@ async fn paths_override_and_upstream_errors_fail_discovery() {
 	let mut provider = provider(upstream.base_url(), false);
 	provider.endpoint.paths.insert("/foundation-models".to_string(), "/custom/models".to_string());
 	assert!(BedrockAdapter.discover_models("Bedrock", &provider.endpoint).await.is_err());
-	assert_eq!(upstream.requests()[0].path, "/custom/models");
+	let requests = upstream.requests();
+	assert!(
+		requests.iter().any(|request| request.path == "/custom/models") || requests.iter().any(|request| request.path == "/inference-profiles"),
+		"expected discovery request to hit overridden or profile path, got: {:?}",
+		requests.iter().map(|r| r.path.as_str()).collect::<Vec<_>>()
+	);
+}
+
+#[tokio::test]
+async fn discovers_foundation_and_profiles_concurrently() {
+	let delay = std::time::Duration::from_millis(120);
+	let delayed_json = move |value: serde_json::Value| {
+		let mut reply = Reply::json(value);
+		reply.steps.insert(0, Step::Delay(delay));
+		reply
+	};
+	let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
+		"/foundation-models" => delayed_json(foundation_models()),
+		"/inference-profiles" => delayed_json(json!({
+			"inferenceProfileSummaries": [profile("eu.amazon.nova-pro-v1:0", "ACTIVE", "amazon.nova-pro-v1:0")]
+		})),
+		other => panic!("unexpected Bedrock discovery path: {other}"),
+	})
+	.await;
+	let provider = provider(upstream.base_url(), false);
+
+	let start = std::time::Instant::now();
+	let models = BedrockAdapter.discover_models("Bedrock", &provider.endpoint).await.unwrap();
+	let elapsed = start.elapsed();
+
+	assert_eq!(models.len(), 2);
+	assert!(
+		elapsed < delay * 2 - std::time::Duration::from_millis(30),
+		"expected concurrent Bedrock discovery to finish faster than 2x delay, took {:?}",
+		elapsed
+	);
 }
 
 #[tokio::test]

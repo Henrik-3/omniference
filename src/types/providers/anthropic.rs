@@ -275,6 +275,15 @@ pub struct AnthropicUsage {
 	pub cache_creation: Option<AnthropicCacheCreation>,
 	#[serde(default)]
 	pub output_tokens_details: Option<AnthropicOutputTokensDetails>,
+	#[serde(default)]
+	pub server_tool_use: Option<AnthropicServerToolUse>,
+}
+
+/// Server-side tool invocations billed separately from token usage.
+#[derive(Debug, Default, Deserialize, Clone)]
+pub struct AnthropicServerToolUse {
+	#[serde(default)]
+	pub web_search_requests: Option<u32>,
 }
 
 /// Breakdown of `output_tokens`; `thinking_tokens` counts the tokens spent thinking.
@@ -390,6 +399,8 @@ pub struct AnthropicDeltaUsage {
 	pub cache_creation: Option<AnthropicCacheCreation>,
 	#[serde(default)]
 	pub output_tokens_details: Option<AnthropicOutputTokensDetails>,
+	#[serde(default)]
+	pub server_tool_use: Option<AnthropicServerToolUse>,
 }
 
 /// Cache writes by TTL; one-hour writes cost more than five-minute ones.

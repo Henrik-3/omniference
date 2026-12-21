@@ -2,6 +2,20 @@
 
 use super::*;
 
+#[derive(serde::Deserialize)]
+struct StreamErrorProbe {
+	#[serde(default)]
+	error: Option<serde_json::Value>,
+}
+
+fn chunk_may_have_reported_cost(json_str: &str, reported_cost: &crate::reported_cost::ReportedCost) -> bool {
+	match &reported_cost.source {
+		Some(crate::reported_cost::CostSource::Header { .. }) => false,
+		Some(crate::reported_cost::CostSource::Body { path }) => path.split('.').next().is_some_and(|root| json_str.contains(root)),
+		None => json_str.contains("\"usage\"") || json_str.contains("\"x_nanogpt_pricing\""),
+	}
+}
+
 /// Reads a Chat Completions SSE stream into IR events; with `preserve_openai_wire` the raw chunks are relayed too.
 pub(super) fn events(
 	mut resp: reqwest::Response,
@@ -70,20 +84,19 @@ pub(super) fn events(
 					return;
 				}
 
-				if let Ok(raw_chunk) = serde_json::from_str::<serde_json::Value>(json_str) {
-					if preserve_openai_wire {
-						yield StreamEvent::OpenAIChatCompletionChunk {
-							chunk: raw_chunk.clone(),
-						};
-					}
-
+				let parsed = if preserve_openai_wire {
+					let Ok(raw_chunk) = serde_json::from_str::<serde_json::Value>(json_str) else {
+						continue;
+					};
+					yield StreamEvent::OpenAIChatCompletionChunk {
+						chunk: raw_chunk.clone(),
+					};
 					if let Some(error) = raw_chunk.get("error").filter(|error| crate::adapters::common::upstream::is_error_value(error)) {
 						let message = error.get("message").and_then(serde_json::Value::as_str).unwrap_or("upstream stream error").to_string();
 						let code = error.get("code").and_then(crate::types::providers::openai::error_code_text).unwrap_or_else(|| "upstream_error".to_string());
 						yield StreamEvent::Error { code, message };
 						return;
 					}
-
 					if !cost_seen {
 						let cost = reported_cost
 							.as_ref()
@@ -94,17 +107,47 @@ pub(super) fn events(
 							yield StreamEvent::Cost { cost };
 						}
 					}
+					serde_path_to_error::deserialize::<_, OpenAIChatResponse>(raw_chunk)
+				} else {
+					if json_str.contains("\"error\"") {
+						if let Ok(probe) = serde_json::from_str::<StreamErrorProbe>(json_str) {
+							if let Some(error) = probe.error.filter(crate::adapters::common::upstream::is_error_value) {
+								let message = error.get("message").and_then(serde_json::Value::as_str).unwrap_or("upstream stream error").to_string();
+								let code = error.get("code").and_then(crate::types::providers::openai::error_code_text).unwrap_or_else(|| "upstream_error".to_string());
+								yield StreamEvent::Error { code, message };
+								return;
+							}
+						}
+					}
+					let maybe_reported_cost = !cost_seen
+						&& reported_cost
+							.as_ref()
+							.is_some_and(|config| chunk_may_have_reported_cost(json_str, config));
+					let maybe_dialect_cost = !cost_seen && dialect.has_usage_cost() && json_str.contains("\"usage\"");
+					if maybe_reported_cost || maybe_dialect_cost {
+						let Ok(raw_chunk) = serde_json::from_str::<serde_json::Value>(json_str) else {
+							continue;
+						};
+						let cost = reported_cost
+							.as_ref()
+							.and_then(|config| config.read_body(&raw_chunk))
+							.or_else(|| raw_chunk.get("usage").and_then(|usage| dialect.usage_cost(usage)));
+						if let Some(cost) = cost {
+							cost_seen = true;
+							yield StreamEvent::Cost { cost };
+						}
+						serde_path_to_error::deserialize::<_, OpenAIChatResponse>(raw_chunk)
+					} else {
+						serde_path_to_error::deserialize::<_, OpenAIChatResponse>(&mut serde_json::Deserializer::from_str(json_str))
+					}
+				};
 
-					let annotations = raw_chunk
-						.pointer("/choices/0/delta/annotations")
-						.and_then(serde_json::Value::as_array)
-						.map(|annotations| crate::stream::chat_annotations(annotations))
-						.unwrap_or_default();
-					match serde_path_to_error::deserialize::<_, OpenAIChatResponse>(raw_chunk) {
-						Ok(mut response) => {
-							response.usage = response.usage.map(OpenAIUsage::with_derived_total);
-							if let Some(choice) = response.choices.first() {
-								if let Some(delta) = &choice.delta {
+				match parsed {
+					Ok(mut response) => {
+						response.usage = response.usage.map(OpenAIUsage::with_derived_total);
+						if let Some(choice) = response.choices.first() {
+							if let Some(delta) = &choice.delta {
+								let annotations = crate::stream::chat_annotations(&delta.annotations);
 									let mut details_have_text = false;
 									if let Some(blocks) = &delta.thinking_blocks {
 										details_have_text = blocks
@@ -248,7 +291,6 @@ pub(super) fn events(
 							tracing::warn!(error = %error, "openai_compat: ignoring stream chunk with unparsable chat completion");
 						}
 					}
-				}
 			}
 		}
 

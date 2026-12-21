@@ -42,6 +42,11 @@ pub trait ChatDialect: Send + Sync {
 	fn usage_cost(&self, _usage: &Value) -> Option<CostDetails> {
 		None
 	}
+
+	/// Whether [`Self::usage_cost`] inspects the raw `usage` JSON object.
+	fn has_usage_cost(&self) -> bool {
+		false
+	}
 }
 
 pub trait ResponsesDialect: Send + Sync {
@@ -59,6 +64,11 @@ pub trait ResponsesDialect: Send + Sync {
 	/// Provider-reported cost in the `usage` object of a finished response.
 	fn usage_cost(&self, _usage: &Value) -> Option<CostDetails> {
 		None
+	}
+
+	/// Whether [`Self::usage_cost`] inspects the raw `usage` JSON object.
+	fn has_usage_cost(&self) -> bool {
+		false
 	}
 
 	/// Whether `patch_request` sends a reasoning token budget. The Responses API has none, so the base refuses budgets.

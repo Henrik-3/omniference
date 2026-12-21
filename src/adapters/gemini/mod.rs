@@ -155,10 +155,15 @@ impl ChatAdapter for GeminiAdapter {
 	}
 
 	async fn execute_chat(&self, ir: ChatRequestIR, cancel: CancellationToken) -> Result<Box<dyn futures_util::Stream<Item = StreamEvent> + Send + Unpin>, AdapterError> {
-		let payload = crate::adapters::common::extra_body::merge_extra_body(&self.build_interaction_request(&ir)?, &ir.extra_body)?;
+		let interaction_request = self.build_interaction_request(&ir)?;
 		let endpoint = &ir.model.provider.endpoint;
 		let client = crate::adapters::common::http::shared_http_client().clone();
-		let mut request = client.post(endpoint.url("/v1/interactions")).json(&payload);
+		let mut request = if ir.extra_body.is_empty() {
+			client.post(endpoint.url("/v1/interactions")).json(&interaction_request)
+		} else {
+			let payload = crate::adapters::common::extra_body::merge_extra_body(&interaction_request, &ir.extra_body)?;
+			client.post(endpoint.url("/v1/interactions")).json(&payload)
+		};
 		request = Self::configure_request(request, endpoint);
 		let timeout = crate::adapters::common::http::endpoint_timeout(endpoint);
 		let response = crate::adapters::common::http::send_with_timeout(request, &ir.model.provider.endpoint, ir.stream).await?;

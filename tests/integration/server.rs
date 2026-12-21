@@ -928,3 +928,207 @@ mod anthropic_skin {
 		assert_eq!(error["error"]["type"], "request_too_large");
 	}
 }
+
+#[cfg(test)]
+mod json_offload_and_responses_skin {
+	use crate::common::upstream::{FakeUpstream, Reply};
+	use axum::body::Body;
+	use axum::http::{Request, StatusCode};
+	use omniference::server::{OmniferenceServer, OmniferenceServerBuilder, ServerSecurityConfig};
+	use omniference::types::{Protocol, ProviderConfig, ProviderEndpoint, ProviderKind};
+	use serde_json::{Value, json};
+	use std::collections::BTreeMap;
+	use std::sync::Arc;
+	use std::sync::atomic::{AtomicUsize, Ordering};
+	use std::time::Duration;
+	use tower::ServiceExt;
+
+	async fn responses_server(reply: impl Fn() -> Reply + Send + Sync + 'static) -> (OmniferenceServer, FakeUpstream) {
+		let upstream = FakeUpstream::start(move |req| {
+			if req.path == "/v1/models" {
+				Reply::json(json!({"data": [{"id": "gpt-5"}]}))
+			} else {
+				reply()
+			}
+		})
+		.await;
+		let server = OmniferenceServerBuilder::new()
+			.with_security_config(ServerSecurityConfig {
+				max_body_bytes: 8 * 1024 * 1024,
+				..ServerSecurityConfig::default()
+			})
+			.with_provider(ProviderConfig {
+				name: "openai".to_string(),
+				enabled: true,
+				endpoint: ProviderEndpoint {
+					kind: ProviderKind::OpenAI,
+					base_url: upstream.base_url(),
+					api_key: Some("sk-test".to_string()),
+					extra_headers: BTreeMap::new(),
+					timeout: Some(5_000),
+					reported_cost: None,
+					protocols: Vec::new(),
+					paths: Default::default(),
+					chat_protocol: Some(Protocol::Responses),
+					options: Default::default(),
+				},
+				catalog_provider_slug: None,
+				profile: None,
+				resolved_profile: None,
+			})
+			.await
+			.unwrap()
+			.build();
+		server.service().discover_models().await.unwrap();
+		(server, upstream)
+	}
+
+	async fn send(server: &mut OmniferenceServer, request: Request<Body>) -> (StatusCode, Value) {
+		let response = server.app().oneshot(request).await.unwrap();
+		let status = response.status();
+		let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+		(status, serde_json::from_slice(&body).unwrap())
+	}
+
+	#[tokio::test]
+	async fn responses_skin_rejects_file_id_input_image_and_handles_empty_client_tool_names() {
+		// 1. Non-Responses provider (takes_raw = false): input_image without image_url is rejected with 400.
+		let chat_upstream = FakeUpstream::start(|req| {
+			if req.path == "/v1/models" {
+				Reply::json(json!({"data": [{"id": "gpt-5"}]}))
+			} else {
+				Reply::json(json!({"id": "c1", "object": "chat.completion", "created": 1, "model": "gpt-5", "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}]}))
+			}
+		})
+		.await;
+		let mut chat_server = OmniferenceServerBuilder::new()
+			.with_provider(ProviderConfig {
+				name: "chatonly".to_string(),
+				enabled: true,
+				endpoint: ProviderEndpoint {
+					kind: ProviderKind::OpenAICompat,
+					base_url: chat_upstream.base_url(),
+					api_key: Some("sk-test".to_string()),
+					extra_headers: BTreeMap::new(),
+					timeout: Some(5_000),
+					reported_cost: None,
+					protocols: Vec::new(),
+					paths: Default::default(),
+					chat_protocol: None,
+					options: Default::default(),
+				},
+				catalog_provider_slug: None,
+				profile: None,
+				resolved_profile: None,
+			})
+			.await
+			.unwrap()
+			.build();
+		chat_server.service().discover_models().await.unwrap();
+
+		let bad_image = json!({
+			"model": "chatonly/gpt-5",
+			"input": [{"role": "user", "content": [{"type": "input_image", "file_id": "file-123"}]}]
+		});
+		let req = Request::builder()
+			.method("POST")
+			.uri("/api/openai/v1/responses")
+			.header("content-type", "application/json")
+			.body(Body::from(bad_image.to_string()))
+			.unwrap();
+		let (status, error) = send(&mut chat_server, req).await;
+		assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+
+		// 2. Responses provider (takes_raw = true) with no client tools skips tool rehydration Value round-trip.
+		let (mut server, _upstream) = responses_server(|| {
+			Reply::json(json!({
+				"id": "resp_ok",
+				"object": "response",
+				"created_at": 1700000000,
+				"status": "completed",
+				"model": "gpt-5",
+				"output": [{"type": "message", "id": "msg_1", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": "hello", "annotations": []}]}],
+				"usage": {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7}
+			}))
+		})
+		.await;
+
+		let ok_req = Request::builder()
+			.method("POST")
+			.uri("/api/openai/v1/responses")
+			.header("content-type", "application/json")
+			.body(Body::from(json!({"model": "openai/gpt-5", "input": "hi"}).to_string()))
+			.unwrap();
+		let (status, body) = send(&mut server, ok_req).await;
+		assert_eq!(status, StatusCode::OK, "{body}");
+		assert_eq!(body["output"][0]["content"][0]["text"], "hello");
+	}
+
+	#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+	async fn large_json_bodies_parse_off_thread_and_preserve_error_formatting() {
+		let (mut server, _upstream) = responses_server(|| {
+			Reply::json(json!({
+				"id": "resp_big",
+				"object": "response",
+				"created_at": 1700000000,
+				"status": "completed",
+				"model": "gpt-5",
+				"output": [{"type": "message", "id": "msg_1", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": "big ok", "annotations": []}]}],
+				"usage": {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7}
+			}))
+		})
+		.await;
+
+		// Invalid JSON above 64 KiB on OpenAI route returns OpenAI-formatted 400.
+		let invalid_large = format!("{{\"model\":\"openai/gpt-5\",\"input\":\"{}\"", "x".repeat(80 * 1024));
+		let bad_openai = Request::builder()
+			.method("POST")
+			.uri("/api/openai/v1/responses")
+			.header("content-type", "application/json")
+			.body(Body::from(invalid_large.clone()))
+			.unwrap();
+		let (status, err) = send(&mut server, bad_openai).await;
+		assert_eq!(status, StatusCode::BAD_REQUEST);
+		assert_eq!(err["error"]["type"], "invalid_request_error");
+
+		// Invalid JSON above 64 KiB on Anthropic route returns Anthropic-formatted 400.
+		let bad_anthropic = Request::builder()
+			.method("POST")
+			.uri("/api/anthropic/v1/messages")
+			.header("content-type", "application/json")
+			.body(Body::from(invalid_large))
+			.unwrap();
+		let (status, err) = send(&mut server, bad_anthropic).await;
+		assert_eq!(status, StatusCode::BAD_REQUEST);
+		assert_eq!(err["type"], "error");
+		assert_eq!(err["error"]["type"], "invalid_request_error");
+
+		// Valid multi-megabyte JSON payload (> 64 KiB) parses off-thread without starving a concurrent task.
+		let large_input = "a".repeat(2 * 1024 * 1024);
+		let large_body = json!({"model": "openai/gpt-5", "input": large_input}).to_string();
+		let ticks = Arc::new(AtomicUsize::new(0));
+		let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+		let tick_counter = Arc::clone(&ticks);
+		let stop_flag = Arc::clone(&stop);
+		let ticker = tokio::spawn(async move {
+			while !stop_flag.load(Ordering::Relaxed) {
+				tick_counter.fetch_add(1, Ordering::Relaxed);
+				tokio::time::sleep(Duration::from_millis(1)).await;
+			}
+		});
+
+		let ok_large = Request::builder()
+			.method("POST")
+			.uri("/api/openai/v1/responses")
+			.header("content-type", "application/json")
+			.body(Body::from(large_body))
+			.unwrap();
+		let (status, body) = send(&mut server, ok_large).await;
+		stop.store(true, Ordering::Relaxed);
+		ticker.await.unwrap();
+
+		assert_eq!(status, StatusCode::OK, "{body}");
+		assert_eq!(body["output"][0]["content"][0]["text"], "big ok");
+		assert!(ticks.load(Ordering::Relaxed) > 0, "concurrent task should run while large JSON parses off-thread");
+	}
+}

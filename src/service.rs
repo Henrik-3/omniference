@@ -384,7 +384,7 @@ impl OmniferenceService {
 		};
 		UnitUsageRecorder {
 			sink: self.cost_sink.clone(),
-			pricing: self.catalog.lookup(provider, native, None).await.and_then(|entry| entry.pricing),
+			pricing: self.catalog.effective_pricing(provider, native).await,
 			provider: provider.name.clone(),
 			model: model.to_string(),
 			started_at: std::time::SystemTime::now(),
@@ -454,17 +454,29 @@ impl OmniferenceService {
 		let models = if let Some(entries) = configured {
 			entries.iter().map(|entry| configured_model(provider, entry)).collect()
 		} else {
-			let mut models = adapter.discover_models(&provider.name, &provider.endpoint).await.map_err(|error| DiscoveryFailure {
+			let cortecs_future = async {
+				if provider.vendor_slug() == Some("cortecs") {
+					let endpoint = &provider.endpoint;
+					Some(crate::catalog::fetch_cortecs_models(&endpoint.base_url, endpoint.api_key.as_deref(), &endpoint.extra_headers, endpoint.timeout).await)
+				} else {
+					None
+				}
+			};
+			let (primary_result, image_result, cortecs_result) = tokio::join!(
+				adapter.discover_models(&provider.name, &provider.endpoint),
+				adapter.discover_image_models(&provider.name, &provider.endpoint),
+				cortecs_future,
+			);
+			let mut models = primary_result.map_err(|error| DiscoveryFailure {
 				provider_name: provider.name.clone(),
 				message: error.to_string(),
 			})?;
-			match adapter.discover_image_models(&provider.name, &provider.endpoint).await {
+			match image_result {
 				Ok(image_models) => merge_discovered_models(&mut models, image_models),
 				Err(error) => tracing::warn!(provider = %provider.name, error = %error, "image-model discovery failed"),
 			}
-			if provider.vendor_slug() == Some("cortecs") {
-				let endpoint = &provider.endpoint;
-				match crate::catalog::fetch_cortecs_models(&endpoint.base_url, endpoint.api_key.as_deref(), &endpoint.extra_headers, endpoint.timeout).await {
+			if let Some(cortecs_result) = cortecs_result {
+				match cortecs_result {
 					Ok(listed) => merge_discovered_models(&mut models, listed.iter().map(|model| model.to_discovered(&provider.name)).collect()),
 					Err(error) => tracing::warn!(provider = %provider.name, error = %error, "cortecs model discovery failed"),
 				}
@@ -505,6 +517,11 @@ fn warn_discovery_failures(failures: &[DiscoveryFailure]) {
 	}
 }
 
+enum BareModelIndexEntry {
+	Unique(String),
+	Ambiguous,
+}
+
 /// Manages provider configurations and discovered models
 pub struct ProviderManager {
 	providers: HashMap<String, ProviderConfig>,
@@ -515,6 +532,7 @@ pub struct ProviderManager {
 	pending_registrations: HashMap<String, u64>,
 	next_registration_sequence: u64,
 	discovered_models: HashMap<String, DiscoveredModel>,
+	bare_id_index: HashMap<String, BareModelIndexEntry>,
 }
 
 impl Default for ProviderManager {
@@ -534,6 +552,19 @@ impl ProviderManager {
 			pending_registrations: HashMap::new(),
 			next_registration_sequence: 0,
 			discovered_models: HashMap::new(),
+			bare_id_index: HashMap::new(),
+		}
+	}
+
+	fn rebuild_bare_id_index(&mut self) {
+		self.bare_id_index.clear();
+		for qualified_id in self.discovered_models.keys() {
+			if let Some((_, native_id)) = qualified_id.split_once('/') {
+				self.bare_id_index
+					.entry(native_id.to_string())
+					.and_modify(|entry| *entry = BareModelIndexEntry::Ambiguous)
+					.or_insert_with(|| BareModelIndexEntry::Unique(qualified_id.clone()));
+			}
 		}
 	}
 
@@ -543,6 +574,7 @@ impl ProviderManager {
 		let provider_key = normalize_provider_name(&provider_name);
 		self.pending_registrations.remove(&provider_key);
 		self.discovered_models.retain(|_, model| !model.provider_name.eq_ignore_ascii_case(&provider_name));
+		self.rebuild_bare_id_index();
 		self.last_committed_discoveries.remove(&provider_key);
 		self.provider_generations.insert(provider_key.clone(), self.next_generation);
 		self.providers.insert(provider_key, provider);
@@ -622,6 +654,7 @@ impl ProviderManager {
 		for model in models {
 			self.discovered_models.insert(model.id.clone(), model.clone());
 		}
+		self.rebuild_bare_id_index();
 		self.last_committed_discoveries.insert(provider_key, discovery_sequence);
 		true
 	}
@@ -632,12 +665,10 @@ impl ProviderManager {
 			return Some(model);
 		}
 
-		let mut matches = self
-			.discovered_models
-			.values()
-			.filter(|model| model.id.split_once('/').is_some_and(|(_, native_id)| native_id == model_id));
-		let model = matches.next()?;
-		matches.next().is_none().then_some(model)
+		match self.bare_id_index.get(model_id) {
+			Some(BareModelIndexEntry::Unique(qualified_id)) => self.discovered_models.get(qualified_id),
+			Some(BareModelIndexEntry::Ambiguous) | None => None,
+		}
 	}
 
 	pub fn list_models(&self) -> Vec<&DiscoveredModel> {
@@ -655,10 +686,7 @@ impl ProviderManager {
 	/// Resolves `model` like [`Self::get_model`] and builds the [`ModelRef`] requests for it are routed with.
 	pub fn resolve_model(&self, model: &str) -> Option<(DiscoveredModel, ModelRef)> {
 		let discovered = self.get_model(model)?.clone();
-		let provider = self
-			.list_providers()
-			.into_iter()
-			.find(|provider| provider.name.eq_ignore_ascii_case(&discovered.provider_name))?;
+		let provider = self.get_provider(&discovered.provider_name)?;
 		let provider_prefix = format!("{}/", discovered.provider_name.to_lowercase());
 		let local = discovered.id.strip_prefix(&provider_prefix).unwrap_or(&discovered.id);
 		let model_id = match &provider.endpoint.options.models {

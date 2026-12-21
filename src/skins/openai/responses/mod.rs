@@ -5,7 +5,6 @@ mod stream;
 pub(crate) mod tools;
 
 use crate::skins::common::context::{SkinContext, SkinRequestMetadata};
-use crate::skins::Skin;
 use crate::types::providers::openai::{
 	Annotation, ResponseIncludable, response_reasoning_item,
 };
@@ -134,17 +133,20 @@ impl OpenAIResponsesSkin {
 			Err(response) => return response,
 		};
 		let takes_raw = crate::skins::openai::responses::tools::takes_raw_responses(&model_ref.provider.endpoint);
-		let mut chat_request = raw_request.clone();
-		let namespaced = if takes_raw {
-			Default::default()
-		} else {
-			crate::skins::openai::responses::tools::flatten_namespaces(&mut chat_request)
-		};
-		let typed_request = serde_json::from_value::<OpenAIResponsesRequestPayload>(chat_request);
-		let parse_error = typed_request.as_ref().err().map(ToString::to_string);
-		let typed_request = typed_request.ok();
 		let stream = raw_request.get("stream").and_then(serde_json::Value::as_bool).unwrap_or(false);
 		let max_output_tokens = raw_request.get("max_output_tokens").and_then(serde_json::Value::as_i64);
+		let (typed_request, parse_error, namespaced, raw_for_ir, has_file_id_img) = if takes_raw {
+			let typed = <OpenAIResponsesRequestPayload as serde::Deserialize>::deserialize(&raw_request);
+			let parse_error = typed.as_ref().err().map(ToString::to_string);
+			(typed.ok(), parse_error, Default::default(), Some(raw_request), false)
+		} else {
+			let mut raw_request = raw_request;
+			let has_file_id_img = request::has_file_id_image(&raw_request["input"]);
+			let namespaced = crate::skins::openai::responses::tools::flatten_namespaces(&mut raw_request);
+			let typed = serde_json::from_value::<OpenAIResponsesRequestPayload>(raw_request);
+			let parse_error = typed.as_ref().err().map(ToString::to_string);
+			(typed.ok(), parse_error, namespaced, None, has_file_id_img)
+		};
 		let response_settings = (!stream).then(|| {
 			typed_request
 				.as_ref()
@@ -175,11 +177,8 @@ impl OpenAIResponsesSkin {
 
 		let model_alias = model_ref.alias.clone();
 		let mut ir = match typed_request {
-			Some(request) => match OpenAIResponsesSkin::external_to_ir(request, model_ref) {
-				Ok(mut ir) => {
-					ir.openai_responses_request = Some(Box::new(raw_request));
-					ir
-				}
+			Some(request) => match request::external_to_ir_with_raw(request, model_ref, raw_for_ir, has_file_id_img) {
+				Ok(ir) => ir,
 				Err(error) => return ctx.handle_inference_error(&crate::adapters::InferenceError::InvalidRequest(error.to_string())),
 			},
 			None if !takes_raw => {
@@ -194,7 +193,7 @@ impl OpenAIResponsesSkin {
 					..Default::default()
 				};
 				ir.metadata.insert("request_id".to_string(), Uuid::new_v4().to_string());
-				ir.openai_responses_request = Some(Box::new(raw_request));
+				ir.openai_responses_request = raw_for_ir.map(Box::new);
 				ir
 			}
 		};
@@ -452,7 +451,10 @@ impl OpenAIResponsesSkin {
 				truncation: response_settings.truncation,
 				usage: Some(ResponseUsage {
 					input_tokens,
-					input_tokens_details: response_usage::InputTokensDetails { cached_tokens },
+					input_tokens_details: response_usage::InputTokensDetails {
+						cached_tokens,
+						cache_write_tokens: None,
+					},
 					output_tokens,
 					output_tokens_details: response_usage::OutputTokensDetails { reasoning_tokens },
 					total_tokens: i64::from(input_tokens) + i64::from(output_tokens),
@@ -460,9 +462,13 @@ impl OpenAIResponsesSkin {
 				user: None,
 			};
 
-			let mut body = serde_json::to_value(&response).unwrap_or_default();
-			client_tools.restore_output(&mut body);
-			axum::Json(body).into_response()
+			if client_tools.is_empty() {
+				axum::Json(response).into_response()
+			} else {
+				let mut body = serde_json::to_value(&response).unwrap_or_default();
+				client_tools.restore_output(&mut body);
+				axum::Json(body).into_response()
+			}
 		}
 	}
 }

@@ -8,9 +8,19 @@ pub(super) enum Wire {
 	EventStream,
 }
 
+enum IncomingPayload {
+	Str(String),
+	Bytes(Vec<u8>),
+}
+
 enum Incoming {
-	Event(Option<String>, serde_json::Value),
+	Event(Option<String>, IncomingPayload),
 	Exception(StreamEvent),
+}
+
+#[derive(serde::Deserialize)]
+struct BedrockChunkWrapper {
+	bytes: String,
 }
 
 fn bedrock_chunk(message: &crate::adapters::common::event_stream::EventStreamMessage) -> Option<Incoming> {
@@ -18,11 +28,9 @@ fn bedrock_chunk(message: &crate::adapters::common::event_stream::EventStreamMes
 	if let Some(event) = crate::adapters::common::event_stream::error_event(message) {
 		return Some(Incoming::Exception(event));
 	}
-	let wrapper: serde_json::Value = serde_json::from_slice(&message.payload).ok()?;
-	let bytes = base64::engine::general_purpose::STANDARD.decode(wrapper.get("bytes")?.as_str()?).ok()?;
-	let data: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-	let name = data.get("type").and_then(serde_json::Value::as_str).map(str::to_string);
-	Some(Incoming::Event(name, data))
+	let wrapper: BedrockChunkWrapper = serde_json::from_slice(&message.payload).ok()?;
+	let bytes = base64::engine::general_purpose::STANDARD.decode(&wrapper.bytes).ok()?;
+	Some(Incoming::Event(None, IncomingPayload::Bytes(bytes)))
 }
 
 /// Reads Anthropic's stream into IR events; with `preserve_anthropic_wire` the raw events are relayed too.
@@ -72,7 +80,7 @@ pub(super) fn events(
 					.try_feed(&chunk)
 					.map_err(|error| AdapterError::http(error.to_string()))?
 					.into_iter()
-					.filter_map(|event| Some(Incoming::Event(event.event_type, serde_json::from_str(&event.data).ok()?)))
+					.map(|event| Incoming::Event(event.event_type, IncomingPayload::Str(event.data)))
 					.collect(),
 				Wire::EventStream => decoder
 					.feed(&chunk)
@@ -83,21 +91,38 @@ pub(super) fn events(
 			};
 
 			for item in incoming {
-				let (event_type, raw_event) = match item {
-					Incoming::Event(event_type, raw_event) => (event_type, raw_event),
+				let (event_type, payload) = match item {
+					Incoming::Event(event_type, payload) => (event_type, payload),
 					Incoming::Exception(event) => {
 						yield event;
 						return;
 					}
 				};
-				web_searches = web_search_requests(&raw_event).unwrap_or(web_searches);
-				let parsed = AnthropicStreamEvent::deserialize(&raw_event);
-				if preserve_anthropic_wire {
+				let parsed = if preserve_anthropic_wire {
+					let raw_event: serde_json::Value = match payload {
+						IncomingPayload::Str(data) => match serde_json::from_str(&data) {
+							Ok(raw) => raw,
+							Err(_) => continue,
+						},
+						IncomingPayload::Bytes(bytes) => match serde_json::from_slice(&bytes) {
+							Ok(raw) => raw,
+							Err(_) => continue,
+						},
+					};
+					let event_type = event_type.or_else(|| raw_event.get("type").and_then(serde_json::Value::as_str).map(str::to_string));
+					web_searches = web_search_requests(&raw_event).unwrap_or(web_searches);
+					let parsed = AnthropicStreamEvent::deserialize(&raw_event);
 					yield StreamEvent::AnthropicEvent {
 						event: event_type,
 						data: raw_event,
 					};
-				}
+					parsed
+				} else {
+					match payload {
+						IncomingPayload::Str(data) => serde_json::from_str::<AnthropicStreamEvent>(&data),
+						IncomingPayload::Bytes(bytes) => serde_json::from_slice::<AnthropicStreamEvent>(&bytes),
+					}
+				};
 
 				if let Ok(event) = parsed {
 					match event {
@@ -108,6 +133,9 @@ pub(super) fn events(
 								cache_write_tokens = usage.cache_creation_input_tokens;
 								cache_write_1h_tokens = usage.cache_creation.map_or(0, |creation| creation.ephemeral_1h_input_tokens);
 								thinking_tokens = AnthropicOutputTokensDetails::thinking(usage.output_tokens_details.as_ref());
+								if let Some(count) = usage.server_tool_use.as_ref().and_then(|tool_use| tool_use.web_search_requests) {
+									web_searches = count;
+								}
 							}
 						}
 						AnthropicStreamEvent::ContentBlockStart { index, content_block } => {
@@ -196,6 +224,9 @@ pub(super) fn events(
 								cache_write_1h_tokens = u.cache_creation.map_or(cache_write_1h_tokens, |creation| creation.ephemeral_1h_input_tokens);
 								if u.output_tokens_details.is_some() {
 									thinking_tokens = AnthropicOutputTokensDetails::thinking(u.output_tokens_details.as_ref());
+								}
+								if let Some(count) = u.server_tool_use.as_ref().and_then(|tool_use| tool_use.web_search_requests) {
+									web_searches = count;
 								}
 							}
 						}

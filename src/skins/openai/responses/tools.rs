@@ -123,6 +123,10 @@ impl ClientToolNames {
 		self.custom.contains(name)
 	}
 
+	pub(super) fn is_empty(&self) -> bool {
+		self.custom.is_empty() && self.namespaced.is_empty()
+	}
+
 	fn named(&self, mut item: Value, name: &str) -> Value {
 		match self.namespaced.get(name) {
 			Some((namespace, member)) => {

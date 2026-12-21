@@ -11,7 +11,7 @@ use super::*;
 use crate::skins::openai::{OPENAI_ERROR_HANDLER, anthropic_cache_from_extra};
 
 /// An `input_image` that names only a `file_id` has no IR form, so it would be dropped.
-fn has_file_id_image(value: &serde_json::Value) -> bool {
+pub(super) fn has_file_id_image(value: &serde_json::Value) -> bool {
 	match value {
 		serde_json::Value::Array(items) => items.iter().any(has_file_id_image),
 		serde_json::Value::Object(object) => {
@@ -197,12 +197,31 @@ impl Skin for OpenAIResponsesSkin {
 
 	fn external_to_ir(req: Self::Request, model: ModelRef) -> anyhow::Result<crate::ChatRequestIR> {
 		let original_request = serde_json::to_value(&req)?;
-		let adapter_kind = model.provider.endpoint.chat_adapter_kind();
-		let takes_raw = crate::skins::openai::responses::tools::takes_raw_responses(&model.provider.endpoint);
-		if !takes_raw && has_file_id_image(&original_request["input"]) {
-			anyhow::bail!("`input_image` without `image_url` is only supported on OpenAI and OpenRouter providers");
-		}
-		let mut messages: Vec<Message> = Vec::new();
+		let has_file_id_img = has_file_id_image(&original_request["input"]);
+		external_to_ir_with_raw(req, model, Some(original_request), has_file_id_img)
+	}
+
+	fn error_handler() -> &'static dyn SkinErrorHandler {
+		&OPENAI_ERROR_HANDLER
+	}
+
+	fn skin_id() -> &'static str {
+		"openai-responses"
+	}
+}
+
+pub(super) fn external_to_ir_with_raw(
+	req: OpenAIResponsesRequestPayload,
+	model: ModelRef,
+	raw_request: Option<serde_json::Value>,
+	has_file_id_img: bool,
+) -> anyhow::Result<crate::ChatRequestIR> {
+	let adapter_kind = model.provider.endpoint.chat_adapter_kind();
+	let takes_raw = crate::skins::openai::responses::tools::takes_raw_responses(&model.provider.endpoint);
+	if !takes_raw && has_file_id_img {
+		anyhow::bail!("`input_image` without `image_url` is only supported on OpenAI and OpenRouter providers");
+	}
+	let mut messages: Vec<Message> = Vec::new();
 
 		if let Some(instructions) = &req.instructions {
 			messages.push(Message {
@@ -495,18 +514,9 @@ impl Skin for OpenAIResponsesSkin {
 			anthropic_cache,
 			safety_identifier: req.safety_identifier,
 			openai_chat_request: None,
-			openai_responses_request: Some(Box::new(original_request)),
+			openai_responses_request: raw_request.map(Box::new),
 			anthropic_messages_request: None,
 			provider_routing: None,
 			extra_body: serde_json::Map::new(),
 		})
-	}
-
-	fn error_handler() -> &'static dyn SkinErrorHandler {
-		&OPENAI_ERROR_HANDLER
-	}
-
-	fn skin_id() -> &'static str {
-		"openai-responses"
-	}
 }
