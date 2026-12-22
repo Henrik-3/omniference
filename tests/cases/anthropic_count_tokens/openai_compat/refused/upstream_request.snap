@@ -1,0 +1,8 @@
+---
+source: tests/unit/case_matrix.rs
+description: anthropic_count_tokens/openai_compat/refused
+input_file: tests/cases/anthropic_count_tokens/openai_compat/refused/client_request.json
+---
+{
+  "requests": []
+}

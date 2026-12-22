@@ -1,0 +1,13 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_input_tokens/openai_responses/conversation
+input_file: tests/cases/openai_input_tokens/openai_responses/conversation/client_request.json
+---
+{
+  "body": {
+    "input_tokens": 61,
+    "object": "response.input_tokens"
+  },
+  "content_type": "application/json",
+  "status": 200
+}

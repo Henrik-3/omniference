@@ -403,24 +403,13 @@ impl ByteStreamResponse {
 	}
 }
 
-/// Request IR for Anthropic `POST /v1/messages/count_tokens`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CountTokensRequestIR {
-	pub model: ModelRef,
-	pub body: serde_json::Value,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub anthropic_version: Option<String>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub anthropic_beta: Option<String>,
-	#[serde(default)]
-	pub metadata: BTreeMap<String, String>,
-}
-
-/// Response for Anthropic `POST /v1/messages/count_tokens`.
+/// The input tokens of a chat request, counted by the provider's own counter.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CountTokensResponse {
 	pub input_tokens: u32,
-	pub raw: serde_json::Value,
+	/// The provider's reply, when the client's own body was forwarded and the reply is in the client's protocol.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub raw: Option<serde_json::Value>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub request_id: Option<String>,
 }

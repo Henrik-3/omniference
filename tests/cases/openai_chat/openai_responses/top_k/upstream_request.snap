@@ -1,0 +1,8 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_chat/openai_responses/top_k
+input_file: tests/cases/openai_chat/openai_responses/top_k/client_request.json
+---
+{
+  "requests": []
+}

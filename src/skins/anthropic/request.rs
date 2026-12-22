@@ -221,13 +221,8 @@ pub(super) fn convert_reasoning(thinking: Option<&Value>, output_config: Option<
 				.and_then(|budget| u32::try_from(budget).ok()),
 			summary: None,
 		}),
-		Some("adaptive") => Some(ReasoningConfig {
-			effort: Some(effort.unwrap_or_else(|| "medium".to_string())),
-			budget_tokens: None,
-			summary: None,
-		}),
-		Some("disabled") => None,
-		None => effort.map(|effort| ReasoningConfig {
+		// Adaptive thinking without an effort is the provider's default: clients send it to models that take no effort.
+		Some("adaptive") | None => effort.map(|effort| ReasoningConfig {
 			effort: Some(effort),
 			budget_tokens: None,
 			summary: None,

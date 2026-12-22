@@ -215,6 +215,14 @@ impl ProviderEndpoint {
 		format!("{}/{}", self.base_url.trim_end_matches('/'), path)
 	}
 
+	/// The URL of a route below another one (`/v1/messages` + `/count_tokens`): its own entry in [`Self::paths`],
+	/// else below the parent's URL, so an endpoint that moves the parent moves both.
+	#[must_use]
+	pub fn url_below(&self, parent: &str, rest: &str) -> String {
+		let path = format!("{parent}{rest}");
+		if self.paths.contains_key(&path) { self.url(&path) } else { format!("{}{rest}", self.url(parent)) }
+	}
+
 	/// The chat protocol chat requests are converted to: [`Self::chat_protocol`] when set, else the kind's.
 	#[must_use]
 	pub fn main_chat_protocol(&self) -> Option<Protocol> {

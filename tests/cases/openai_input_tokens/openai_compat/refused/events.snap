@@ -1,0 +1,9 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_input_tokens/openai_compat/refused
+input_file: tests/cases/openai_input_tokens/openai_compat/refused/client_request.json
+---
+{
+  "failed_at": "execute",
+  "message": "invalid request: token counting is not supported by this provider"
+}

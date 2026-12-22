@@ -1,14 +1,14 @@
 //! Unit tests for competitor parity features:
-//! - Cross-provider reasoning `budget_tokens <-> effort` mapping (Task 6)
-//! - Anthropic skin `cache_control` parsing (Task 7)
-//! - Anthropic skin URL document source, adaptive effort default, bare `output_config.effort`, and `is_error` (Task 11)
+//! - Cross-provider reasoning `budget_tokens <-> effort` mapping
+//! - Anthropic skin `cache_control` parsing
+//! - Anthropic skin URL document source, adaptive thinking, bare `output_config.effort`, and `is_error`
 
 use omniference::adapters::common::reasoning::{
 	budget_tokens_bucket, budget_tokens_to_effort, effort_to_budget_tokens, is_strict_reasoning_budget,
 };
 use omniference::skins::{Skin, anthropic::AnthropicMessagesSkin};
 use omniference::types::{
-	AnthropicCacheTtl, ChatRequestIR, ContentPart, Modality, ModelRef, ProviderConfig,
+	AnthropicCacheTtl, ChatRequestIR, ContentPart, Modality, ModelCapabilities, ModelRef, ProviderConfig,
 	ProviderEndpoint, ProviderKind, ReasoningBudget, Role,
 };
 use serde_json::json;
@@ -72,6 +72,21 @@ fn budget_tokens_buckets_and_effort_mapping() {
 }
 
 #[test]
+fn a_thinking_budget_never_turns_thinking_off() {
+	let allowed = &["none", "minimal", "low", "medium", "high", "xhigh"];
+	let mut model = make_model(ProviderKind::OpenAI, "gpt-5.4");
+	model.capabilities = vec![
+		ModelCapabilities::ReasoningEffortNone,
+		ModelCapabilities::ReasoningEffortLow,
+		ModelCapabilities::ReasoningEffortMedium,
+	];
+	assert_eq!(budget_tokens_to_effort(1024, &model, allowed, &[]).as_deref(), Some("low"));
+	assert_eq!(budget_tokens_to_effort(0, &model, allowed, &[]).as_deref(), Some("none"));
+	model.capabilities = vec![ModelCapabilities::ReasoningEffortNone, ModelCapabilities::ReasoningEffortHigh];
+	assert_eq!(budget_tokens_to_effort(1024, &model, allowed, &[]).as_deref(), Some("high"));
+}
+
+#[test]
 fn effort_to_budget_tokens_clamps_to_model_and_max_tokens() {
 	let mut model = make_model(ProviderKind::Bedrock, "anthropic.claude-sonnet-4-5");
 	model.reasoning_budget = Some(ReasoningBudget { min_tokens: Some(1024), max_tokens: Some(16_000) });
@@ -83,8 +98,8 @@ fn effort_to_budget_tokens_clamps_to_model_and_max_tokens() {
 	assert_eq!(effort_to_budget_tokens("high", &model, Some(32_000)).unwrap(), Some(16_000));
 	// Clamped below max_tokens (max_tokens - 1) when max_tokens is smaller
 	assert_eq!(effort_to_budget_tokens("high", &model, Some(4096)).unwrap(), Some(4095));
-	// Clamps to min_tokens when max_tokens <= min_tokens, and rejects unknown effort
-	assert_eq!(effort_to_budget_tokens("low", &model, Some(1024)).unwrap(), Some(1024));
+	// A budget must stay below max_tokens, so there is none for max_tokens <= min_tokens
+	assert!(effort_to_budget_tokens("low", &model, Some(1024)).is_err());
 	assert!(effort_to_budget_tokens("ultra", &model, Some(4096)).is_err());
 }
 
@@ -214,8 +229,8 @@ fn anthropic_skin_accepts_url_document_adaptive_effort_and_tool_is_error() {
 	});
 
 	let ir = AnthropicMessagesSkin::external_to_ir(body, model.clone()).expect("valid request");
-	// Effort-less adaptive thinking defaults to medium
-	assert_eq!(ir.reasoning.as_ref().and_then(|r| r.effort.as_deref()), Some("medium"));
+	// Adaptive thinking without an effort leaves the depth to the provider
+	assert!(ir.reasoning.is_none());
 	// URL document becomes File part with file_id set to the URL
 	assert!(matches!(
 		&ir.messages[0].parts[0],

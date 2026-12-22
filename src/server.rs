@@ -126,22 +126,17 @@ impl OmniferenceServer {
 			config: self.security.clone(),
 			permits: Arc::new(Semaphore::new(self.security.max_concurrent_requests.max(1))),
 		};
-		let messages_limit = DefaultBodyLimit::max(self.security.max_messages_body_bytes);
 		let mut routes = Router::new()
 			.route("/health", get(|| async { StatusCode::OK }))
-			.nest("/v1", openai_v1_router(&self.security))
+			.nest(
+				"/v1",
+				openai_routes(&self.security)
+					.merge(anthropic_routes(&self.security))
+					.route("/models", get(root_models)),
+			)
 			.nest("/api/openai/v1", openai_v1_router(&self.security))
 			.nest("/api/openai-compatible/v1", openai_v1_router(&self.security))
-			.nest("/api/anthropic/v1", anthropic_v1_router(&self.security))
-			// Mount Anthropic Messages endpoints directly under `/v1` without duplicating `GET /v1/models`.
-			.route(
-				"/v1/messages",
-				post(crate::skins::AnthropicMessagesSkin::handle_messages).layer(messages_limit),
-			)
-			.route(
-				"/v1/messages/count_tokens",
-				post(crate::skins::AnthropicMessagesSkin::handle_count_tokens).layer(messages_limit),
-			);
+			.nest("/api/anthropic/v1", anthropic_v1_router(&self.security));
 		for custom_routes in &self.skin_routes {
 			routes = routes.merge(custom_routes.clone());
 		}
@@ -258,7 +253,7 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 }
 
 async fn enforce_security(State(state): State<SecurityState>, request: Request<axum::body::Body>, next: Next) -> Response {
-	let anthropic = is_anthropic_path(request.uri().path());
+	let anthropic = is_anthropic_path(request.uri().path()) || (request.uri().path() == "/v1/models" && is_anthropic_client(request.headers()));
 	let reject = |status: StatusCode, message: &str, error_type: &str, code: &str| {
 		if anthropic {
 			(status, axum::Json(crate::skins::anthropic::anthropic_error_body(error_type, message))).into_response()
@@ -400,12 +395,16 @@ async fn skin_aware_error_handler(req: axum::extract::Request) -> impl axum::res
 
 /// Composable OpenAI `/v1` skin router for embedding under any prefix (e.g., `/v1` or `/api/openai/v1`).
 pub fn openai_v1_router(security: &ServerSecurityConfig) -> Router<crate::skins::common::context::SkinContext> {
+	openai_routes(security).route("/models", get(crate::skins::openai::OpenAIChatSkin::handle_models))
+}
+
+fn openai_routes(security: &ServerSecurityConfig) -> Router<crate::skins::common::context::SkinContext> {
 	let image_limit = DefaultBodyLimit::max(security.max_image_body_bytes);
 	let audio_limit = DefaultBodyLimit::max(security.max_audio_body_bytes);
 	Router::new()
 		.route("/chat/completions", post(crate::skins::openai::OpenAIChatSkin::handle_chat))
 		.route("/responses", post(crate::skins::openai::OpenAIResponsesSkin::handle_responses))
-		.route("/models", get(crate::skins::openai::OpenAIChatSkin::handle_models))
+		.route("/responses/input_tokens", post(crate::skins::openai::OpenAIResponsesSkin::handle_input_tokens))
 		.route("/embeddings", post(crate::skins::OpenAIEmbeddingsSkin::handle_embeddings))
 		.route("/rerank", post(crate::skins::OpenAIRerankSkin::handle_rerank))
 		.route("/ocr", post(crate::skins::OpenAIOcrSkin::handle_ocr).layer(image_limit))
@@ -426,6 +425,10 @@ pub fn openai_v1_router(security: &ServerSecurityConfig) -> Router<crate::skins:
 
 /// Composable Anthropic `/v1` skin router for embedding under any prefix (e.g., `/api/anthropic/v1`).
 pub fn anthropic_v1_router(security: &ServerSecurityConfig) -> Router<crate::skins::common::context::SkinContext> {
+	anthropic_routes(security).route("/models", get(crate::skins::AnthropicMessagesSkin::handle_models))
+}
+
+fn anthropic_routes(security: &ServerSecurityConfig) -> Router<crate::skins::common::context::SkinContext> {
 	let messages_limit = DefaultBodyLimit::max(security.max_messages_body_bytes);
 	Router::new()
 		.route("/messages", post(crate::skins::AnthropicMessagesSkin::handle_messages).layer(messages_limit))
@@ -433,7 +436,23 @@ pub fn anthropic_v1_router(security: &ServerSecurityConfig) -> Router<crate::ski
 			"/messages/count_tokens",
 			post(crate::skins::AnthropicMessagesSkin::handle_count_tokens).layer(messages_limit),
 		)
-		.route("/models", get(crate::skins::AnthropicMessagesSkin::handle_models))
+}
+
+/// `/v1/models` is a route of both APIs, told apart by the headers only Anthropic clients send.
+fn is_anthropic_client(headers: &axum::http::HeaderMap) -> bool {
+	headers.contains_key("x-api-key") || headers.contains_key("anthropic-version")
+}
+
+async fn root_models(
+	context: State<crate::skins::common::context::SkinContext>,
+	query: axum::extract::Query<crate::skins::openai::chat::ModelsQuery>,
+	headers: axum::http::HeaderMap,
+) -> Response {
+	if is_anthropic_client(&headers) {
+		crate::skins::AnthropicMessagesSkin::handle_models(context).await
+	} else {
+		crate::skins::openai::OpenAIChatSkin::handle_models(context, query).await
+	}
 }
 
 /// Whether `path` targets the Anthropic Messages skin (including root `/v1/messages` and nested `/messages`).

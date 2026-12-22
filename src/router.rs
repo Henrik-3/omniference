@@ -97,28 +97,32 @@ impl Router {
 		ir: crate::types::ChatRequestIR,
 		cancel: tokio_util::sync::CancellationToken,
 	) -> Result<impl futures_util::Stream<Item = crate::stream::StreamEvent> + Send + Unpin, crate::adapters::AdapterError> {
-		let kind = ir.model.provider.endpoint.kind.clone();
-		let adapter = match self.native_adapter(&ir)? {
-			Some(adapter) => adapter,
-			None => match self.registry.for_provider(&ir.model.provider.name) {
-				Some(adapter) => adapter,
-				None => {
-					Self::check_overridden_routing(&ir)?;
-					self.registry
-						.get(&ir.model.provider.endpoint.chat_adapter_kind())
-						.ok_or_else(|| crate::adapters::AdapterError::internal(format!("no adapter for provider {} ({:?})", ir.model.provider.name, kind)))?
-				}
-			},
-		};
+		let adapter = self.chat_adapter(&ir)?;
 
 		tracing::info!(
 			request_id = %ir.metadata.get("request_id").unwrap_or(&"unknown".to_string()),
 			model_alias = %ir.model.alias,
-			provider_kind = ?kind,
+			provider_kind = ?ir.model.provider.endpoint.kind,
 			"Routing chat request"
 		);
 
 		adapter.execute_chat(ir, cancel).await
+	}
+
+	/// The adapter that sends the chat request `ir`: the one of its own protocol when the endpoint lists it, a host's
+	/// own adapter for the provider, else the one of the endpoint's main chat protocol.
+	fn chat_adapter(&self, ir: &ChatRequestIR) -> Result<Arc<dyn ChatAdapter>, crate::adapters::AdapterError> {
+		if let Some(adapter) = self.native_adapter(ir)? {
+			return Ok(adapter);
+		}
+		let provider = &ir.model.provider;
+		if let Some(adapter) = self.registry.for_provider(&provider.name) {
+			return Ok(adapter);
+		}
+		Self::check_overridden_routing(ir)?;
+		self.registry
+			.get(&provider.endpoint.chat_adapter_kind())
+			.ok_or_else(|| crate::adapters::AdapterError::internal(format!("no adapter for provider {} ({:?})", provider.name, provider.endpoint.kind)))
 	}
 
 	/// An endpoint whose [`crate::types::ProviderEndpoint::chat_protocol`] replaces its kind's sends chat through that
@@ -207,29 +211,9 @@ impl Router {
 		adapter.execute_speech(request).await.map_err(Into::into)
 	}
 
-	/// Routes Anthropic `/v1/messages/count_tokens`: forwards natively to `AnthropicAdapter` for
-	/// endpoints that speak `Protocol::Messages` (excluding Bedrock), and falls back to the
-	/// adapter's deterministic local token estimator otherwise.
-	pub async fn route_count_tokens(&self, mut request: crate::types::CountTokensRequestIR) -> Result<crate::types::CountTokensResponse, anyhow::Error> {
-		let endpoint = &request.model.provider.endpoint;
-		let native_messages = endpoint.speaks(Protocol::Messages) && endpoint.kind != ProviderKind::Bedrock;
-		let adapter = if native_messages {
-			if let Some(adapter) = self.registry.for_provider(&request.model.provider.name) {
-				adapter
-			} else {
-				self.registry
-					.get(&ProviderKind::Anthropic)
-					.ok_or_else(|| crate::adapters::AdapterError::internal("no Anthropic adapter registered for count_tokens"))?
-			}
-		} else {
-			let request_id = request.metadata.get("request_id").map(String::as_str);
-			match self.resolve_for(&request.model, "count_tokens", request_id) {
-				Ok(adapter) => adapter,
-				Err(_) => return crate::adapters::estimate_anthropic_input_tokens(request.body).await.map_err(Into::into),
-			}
-		};
-		request.model.model_id = adapter.upstream_model_id(&request.model);
-		adapter.execute_count_tokens(request).await.map_err(Into::into)
+	/// Counts a chat request through the adapter that would send it.
+	pub async fn route_count_tokens(&self, ir: ChatRequestIR) -> Result<crate::types::CountTokensResponse, anyhow::Error> {
+		self.chat_adapter(&ir)?.execute_count_tokens(ir).await.map_err(Into::into)
 	}
 
 	/// The adapter of a route other than chat and decisions: a host's own adapter for the provider decides itself, a

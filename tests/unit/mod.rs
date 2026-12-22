@@ -6,6 +6,7 @@
 pub mod adapters;
 pub mod bedrock_discovery;
 pub mod bedrock_invoke;
+pub mod bedrock_media;
 pub mod bedrock_request;
 pub mod bedrock_stream;
 pub mod agent_compatibility;
@@ -18,6 +19,7 @@ pub mod cost;
 pub mod date_suffixed_models;
 pub mod gateway_protocol;
 pub mod library;
+pub mod messages_renderer;
 pub mod middleware;
 pub mod native_protocols;
 pub mod openrouter_adapter;

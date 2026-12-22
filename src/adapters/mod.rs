@@ -72,10 +72,10 @@ pub trait ChatAdapter: Send + Sync {
 		Err(AdapterError::invalid("ocr is not supported by this provider"))
 	}
 
-	/// Counts input tokens for an Anthropic Messages payload. Providers without a native
-	/// `/v1/messages/count_tokens` endpoint fall back to deterministic local estimation.
-	async fn execute_count_tokens(&self, request: crate::types::CountTokensRequestIR) -> Result<crate::types::CountTokensResponse, AdapterError> {
-		estimate_anthropic_input_tokens(request.body).await
+	/// Counts the input tokens of a chat request with the provider's own counter. A provider without one refuses:
+	/// an estimate would look like a real count.
+	async fn execute_count_tokens(&self, _ir: ChatRequestIR) -> Result<crate::types::CountTokensResponse, AdapterError> {
+		Err(AdapterError::invalid("token counting is not supported by this provider"))
 	}
 
 	async fn discover_image_models(&self, _provider_name: &str, _endpoint: &crate::types::ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
@@ -372,113 +372,5 @@ impl AdapterError {
 
 	pub fn internal<S: Into<String>>(msg: S) -> Self {
 		AdapterError::Internal(msg.into())
-	}
-}
-
-/// Deterministic local token estimator for Anthropic `/v1/messages/count_tokens` on providers
-/// without native token counting. Runs on Tokio's blocking pool so large payloads do not stall
-/// async worker threads.
-pub async fn estimate_anthropic_input_tokens(body: serde_json::Value) -> Result<crate::types::CountTokensResponse, AdapterError> {
-	tokio::task::spawn_blocking(move || estimate_anthropic_input_tokens_sync(&body))
-		.await
-		.map_err(|error| AdapterError::internal(format!("token estimation task failed: {error}")))?
-}
-
-fn estimate_anthropic_input_tokens_sync(body: &serde_json::Value) -> Result<crate::types::CountTokensResponse, AdapterError> {
-	let Some(object) = body.as_object() else {
-		return Err(AdapterError::invalid("count_tokens request body must be a JSON object"));
-	};
-	let Some(messages) = object.get("messages").and_then(serde_json::Value::as_array) else {
-		return Err(AdapterError::invalid("messages: Field required"));
-	};
-
-	let mut total: u64 = 0;
-	if let Some(system) = object.get("system") {
-		total = total.saturating_add(estimate_system_tokens(system));
-	}
-	if let Some(tools) = object.get("tools").and_then(serde_json::Value::as_array) {
-		for tool in tools {
-			total = total.saturating_add(16);
-			total = total.saturating_add(estimate_json_tokens(tool));
-		}
-	}
-	for message in messages {
-		total = total.saturating_add(4);
-		if let Some(role) = message.get("role").and_then(serde_json::Value::as_str) {
-			total = total.saturating_add(estimate_text_tokens(role));
-		}
-		if let Some(content) = message.get("content") {
-			total = total.saturating_add(estimate_content_tokens(content));
-		}
-	}
-
-	let input_tokens = u32::try_from(total.max(1)).unwrap_or(u32::MAX);
-	Ok(crate::types::CountTokensResponse {
-		input_tokens,
-		raw: serde_json::json!({ "input_tokens": input_tokens }),
-		request_id: None,
-	})
-}
-
-fn estimate_text_tokens(text: &str) -> u64 {
-	let chars = text.chars().count() as u64;
-	chars.div_ceil(4)
-}
-
-fn estimate_system_tokens(system: &serde_json::Value) -> u64 {
-	match system {
-		serde_json::Value::String(text) => estimate_text_tokens(text).saturating_add(4),
-		serde_json::Value::Array(blocks) => blocks.iter().fold(4u64, |acc, block| acc.saturating_add(estimate_block_tokens(block))),
-		_ => 0,
-	}
-}
-
-fn estimate_content_tokens(content: &serde_json::Value) -> u64 {
-	match content {
-		serde_json::Value::String(text) => estimate_text_tokens(text),
-		serde_json::Value::Array(blocks) => blocks.iter().fold(0u64, |acc, block| acc.saturating_add(estimate_block_tokens(block))),
-		other => estimate_json_tokens(other),
-	}
-}
-
-fn estimate_block_tokens(block: &serde_json::Value) -> u64 {
-	match block.get("type").and_then(serde_json::Value::as_str) {
-		Some("text") => block.get("text").and_then(serde_json::Value::as_str).map_or(0, estimate_text_tokens),
-		Some("thinking") => block.get("thinking").and_then(serde_json::Value::as_str).map_or(0, estimate_text_tokens),
-		Some("image") => 1600,
-		Some("document") => {
-			let source = block.get("source");
-			match source.and_then(|s| s.get("type")).and_then(serde_json::Value::as_str) {
-				Some("text") => source.and_then(|s| s.get("data")).and_then(serde_json::Value::as_str).map_or(0, estimate_text_tokens),
-				Some("base64") => {
-					let bytes = source.and_then(|s| s.get("data")).and_then(serde_json::Value::as_str).map_or(0, str::len) as u64;
-					(bytes / 200).clamp(512, 8192)
-				}
-				_ => 1024,
-			}
-		}
-		Some("tool_use") => {
-			let name = block.get("name").and_then(serde_json::Value::as_str).map_or(0, estimate_text_tokens);
-			let input = block.get("input").map_or(0, estimate_json_tokens);
-			8u64.saturating_add(name).saturating_add(input)
-		}
-		Some("tool_result") => {
-			let inner = block.get("content").map_or(0, estimate_content_tokens);
-			4u64.saturating_add(inner)
-		}
-		_ => estimate_json_tokens(block),
-	}
-}
-
-fn estimate_json_tokens(value: &serde_json::Value) -> u64 {
-	match value {
-		serde_json::Value::Null => 1,
-		serde_json::Value::Bool(_) => 1,
-		serde_json::Value::Number(num) => estimate_text_tokens(&num.to_string()),
-		serde_json::Value::String(text) => estimate_text_tokens(text),
-		serde_json::Value::Array(items) => items.iter().fold(1u64, |acc, item| acc.saturating_add(estimate_json_tokens(item))),
-		serde_json::Value::Object(map) => map.iter().fold(2u64, |acc, (k, v)| {
-			acc.saturating_add(estimate_text_tokens(k)).saturating_add(estimate_json_tokens(v))
-		}),
 	}
 }

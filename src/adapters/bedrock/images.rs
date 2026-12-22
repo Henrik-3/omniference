@@ -47,6 +47,9 @@ fn parse_size(size: &str) -> Result<(u32, u32), AdapterError> {
 fn decode_base64_images(entries: &[Value], media_type: &str) -> Result<Vec<ImageOutput>, AdapterError> {
 	let mut out = Vec::with_capacity(entries.len());
 	for entry in entries {
+		if entry.as_str() == Some("") {
+			continue;
+		}
 		let encoded = entry
 			.as_str()
 			.ok_or_else(|| AdapterError::http("Bedrock image response contains non-string image entry"))?;
@@ -58,10 +61,26 @@ fn decode_base64_images(entries: &[Value], media_type: &str) -> Result<Vec<Image
 			media_type: media_type.to_string(),
 		});
 	}
-	if out.is_empty() {
-		return Err(AdapterError::http("Bedrock image response did not contain any images"));
-	}
 	Ok(out)
+}
+
+/// Every image was filtered: a provider 400, so the client gets the reason.
+fn blocked(reason: &str) -> AdapterError {
+	AdapterError::Provider {
+		code: "content_policy_violation".to_string(),
+		message: reason.to_string(),
+		http_status: Some(400),
+		error_type: Some("invalid_request_error".to_string()),
+		param: None,
+		hints: Default::default(),
+	}
+}
+
+fn stability_finish_reason(reply: &Value) -> Option<&str> {
+	reply
+		.get("finish_reasons")
+		.and_then(Value::as_array)
+		.and_then(|reasons| reasons.iter().find_map(|reason| reason.as_str().filter(|reason| !reason.is_empty())))
 }
 
 pub(super) async fn execute(adapter: &BedrockAdapter, request: ImageRequestIR) -> Result<ImageResponse, AdapterError> {
@@ -126,14 +145,22 @@ pub(super) async fn execute(adapter: &BedrockAdapter, request: ImageRequestIR) -
 				body["imageGenerationConfig"] = Value::Object(config);
 			}
 			let (reply, _) = invoke_model(&request.model.provider, &upstream_id, &body).await?;
-			if let Some(error) = reply.get("error").and_then(Value::as_str).filter(|msg| !msg.is_empty()) {
-				return Err(AdapterError::http(format!("Bedrock image generation error: {error}")));
+			let entries = reply.get("images").and_then(Value::as_array);
+			let decoded = match entries {
+				Some(entries) => decode_base64_images(entries, "image/png")?,
+				None => Vec::new(),
+			};
+			if decoded.is_empty() {
+				if let Some(error) = reply.get("error").and_then(Value::as_str).filter(|msg| !msg.is_empty()) {
+					return Err(blocked(error));
+				}
+				return Err(if entries.is_some() {
+					AdapterError::http("Bedrock image response did not contain any images")
+				} else {
+					AdapterError::http("Bedrock image response did not contain `images`")
+				});
 			}
-			let entries = reply
-				.get("images")
-				.and_then(Value::as_array)
-				.ok_or_else(|| AdapterError::http("Bedrock image response did not contain `images`"))?;
-			decode_base64_images(entries, "image/png")?
+			decoded
 		}
 		BedrockImageFamily::Stability => {
 			if request.options.n.is_some_and(|n| n > 1) {
@@ -173,14 +200,25 @@ pub(super) async fn execute(adapter: &BedrockAdapter, request: ImageRequestIR) -
 				body["aspect_ratio"] = json!(aspect_ratio);
 			}
 			let (reply, _) = invoke_model(&request.model.provider, &upstream_id, &body).await?;
-			if let Some(entries) = reply.get("images").and_then(Value::as_array) {
-				decode_base64_images(entries, media_type)?
+			let entries: Vec<Value> = if let Some(images) = reply.get("images").and_then(Value::as_array) {
+				images.clone()
 			} else if let Some(artifacts) = reply.get("artifacts").and_then(Value::as_array) {
-				let entries: Vec<Value> = artifacts.iter().filter_map(|item| item.get("base64").cloned()).collect();
-				decode_base64_images(&entries, media_type)?
+				artifacts.iter().filter_map(|item| item.get("base64").cloned()).collect()
 			} else {
-				return Err(AdapterError::http("Stability AI Bedrock response did not contain `images`"));
+				Vec::new()
+			};
+			let decoded = decode_base64_images(&entries, media_type)?;
+			if decoded.is_empty() {
+				if let Some(reason) = stability_finish_reason(&reply) {
+					return Err(blocked(reason));
+				}
+				return Err(AdapterError::http(if reply.get("images").is_some() || reply.get("artifacts").is_some() {
+					"Bedrock image response did not contain any images"
+				} else {
+					"Stability AI Bedrock response did not contain `images`"
+				}));
 			}
+			decoded
 		}
 	};
 

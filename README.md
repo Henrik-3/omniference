@@ -32,7 +32,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-omniference = "0.17.0"
+omniference = "0.18.0"
 ```
 
 ### Usage Examples
@@ -223,8 +223,9 @@ When running as a server, Omniference exposes standard `/v1/*` routes alongside 
   - `POST /v1/chat/completions` - OpenAI Chat Completions
   - `POST /v1/responses` - OpenAI Responses API
   - `POST /v1/messages` - Anthropic Messages API
-  - `POST /v1/messages/count_tokens` - Anthropic token counting (forwarded natively to Anthropic, estimated locally for other providers)
-  - `GET /v1/models` - List available models
+  - `POST /v1/messages/count_tokens` - Token counting for Messages requests, with the provider's own counter (Anthropic, Claude on Vertex AI and Bedrock, Gemini, OpenAI; 400 for providers without one)
+  - `POST /v1/responses/input_tokens` - The same for Responses requests
+  - `GET /v1/models` - List available models (in the Anthropic shape for requests with `x-api-key` or `anthropic-version`)
   - `POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/images/edits`, `POST /v1/audio/transcriptions`, `POST /v1/audio/translations`, `POST /v1/audio/speech`, `POST /v1/rerank`, `POST /v1/ocr`, `POST /v1/decisions`, `POST /v1/systemone`
 - **Prefixed `/api/*` routes**:
   - `POST /api/openai/v1/chat/completions`, `POST /api/openai/v1/responses`, `GET /api/openai/v1/models` (plus embeddings, images, audio, rerank, OCR, decisions, systemone)

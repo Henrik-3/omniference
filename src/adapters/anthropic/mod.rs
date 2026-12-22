@@ -8,6 +8,7 @@ use crate::{
 	types::*,
 };
 use async_trait::async_trait;
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use futures_util::StreamExt;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -23,19 +24,23 @@ const DEFAULT_MAX_TOKENS: u32 = 64_000;
 /// Beta that allows `tool_addition` blocks in mid-conversation system messages.
 const MID_CONVERSATION_TOOL_CHANGES_BETA: &str = "mid-conversation-tool-changes-2026-07-01";
 
-// ChatAdapter Implementation
-// ============================================================================
+/// The fields of a Messages request that count as input; the count endpoint refuses the others.
+const COUNTED_FIELDS: [&str; 7] = ["model", "messages", "system", "tools", "tool_choice", "thinking", "output_config"];
 
-#[async_trait]
-impl ChatAdapter for AnthropicAdapter {
-	fn provider_kind(&self) -> ProviderKind {
-		ProviderKind::Anthropic
-	}
+/// A Messages request body, finished but for the endpoint's own wire form, and the client's headers.
+struct MessagesCall {
+	payload: serde_json::Value,
+	version: Option<String>,
+	beta: Option<String>,
+	/// The body is the client's own.
+	preserved: bool,
+}
 
-	async fn execute_chat(&self, mut ir: ChatRequestIR, cancel: CancellationToken) -> Result<Box<dyn futures_util::Stream<Item = StreamEvent> + Send + Unpin>, AdapterError> {
+impl AnthropicAdapter {
+	fn messages_call(&self, ir: &mut ChatRequestIR) -> Result<MessagesCall, AdapterError> {
 		let vendor = ir.model.provider.resolved_profile.clone();
 		let wire = ir.anthropic_messages_request.take();
-		let preserve_anthropic_wire = wire.is_some();
+		let preserved = wire.is_some();
 		let (version, mut beta) = wire.as_ref().map(|wire| (wire.version.clone(), wire.beta.clone())).unwrap_or_default();
 		let mut payload = match wire {
 			Some(wire) => {
@@ -52,12 +57,12 @@ impl ChatAdapter for AnthropicAdapter {
 				crate::adapters::common::extra_body::merge_extra_body_value(body, &ir.extra_body)
 			}
 			None => {
-				let mut anthropic_request = self.build_anthropic_request(&ir)?;
+				let mut anthropic_request = self.build_anthropic_request(ir)?;
 				if anthropic_request.messages.iter().any(|message| message.role == "system") {
 					beta = Some(MID_CONVERSATION_TOOL_CHANGES_BETA.to_string());
 				}
 				if let Some(vendor) = &vendor {
-					vendor.messages_dialect().patch_request(&mut anthropic_request, &ir)?;
+					vendor.messages_dialect().patch_request(&mut anthropic_request, ir)?;
 				}
 				let mut payload = crate::adapters::common::extra_body::merge_extra_body(&anthropic_request, &ir.extra_body)?;
 				crate::adapters::common::tools::forward_tool_strict(&mut payload, &ir.tools);
@@ -72,25 +77,69 @@ impl ChatAdapter for AnthropicAdapter {
 				payload
 			}
 		};
-		let prediction = if let Some(vendor) = &vendor {
-			vendor.messages_dialect().route(&mut payload, &ir)?;
+		if let Some(vendor) = &vendor {
+			vendor.messages_dialect().route(&mut payload, ir)?;
 			vendor.rules_for(Protocol::Messages).apply(&mut payload, vendor.vendor_name())?;
-			vendor.messages_dialect().prepare_prediction(&mut payload, &ir)?
-		} else {
-			None
+		}
+		Ok(MessagesCall {
+			payload,
+			version,
+			beta,
+			preserved,
+		})
+	}
+}
+
+/// Turns a Messages body into the one Bedrock InvokeModel takes: model and stream go into the URL, betas into the body.
+fn invoke_model_body(payload: &mut serde_json::Value, beta: Option<&str>) -> Result<(), AdapterError> {
+	let object = payload.as_object_mut().ok_or_else(|| AdapterError::internal("expected a Messages object"))?;
+	object.remove("model");
+	object.remove("stream");
+	object.insert("anthropic_version".to_string(), serde_json::Value::from(BEDROCK_ANTHROPIC_VERSION));
+	let betas: Vec<&str> = beta.unwrap_or_default().split(',').map(str::trim).filter(|beta| !beta.is_empty()).collect();
+	if !betas.is_empty() {
+		object.insert("anthropic_beta".to_string(), serde_json::json!(betas));
+	}
+	Ok(())
+}
+
+/// Routers that also speak Messages take their usual bearer key; only Anthropic itself reads `x-api-key`.
+fn with_api_key(request: reqwest::RequestBuilder, endpoint: &ProviderEndpoint, prediction: bool) -> reqwest::RequestBuilder {
+	let Some(api_key) = &endpoint.api_key else {
+		return request;
+	};
+	match endpoint.kind {
+		ProviderKind::Anthropic if !prediction => request.header("x-api-key", api_key),
+		ProviderKind::Bedrock if endpoint.options.aws.is_some() => request,
+		_ => request.bearer_auth(api_key),
+	}
+}
+
+// ChatAdapter Implementation
+// ============================================================================
+
+#[async_trait]
+impl ChatAdapter for AnthropicAdapter {
+	fn provider_kind(&self) -> ProviderKind {
+		ProviderKind::Anthropic
+	}
+
+	async fn execute_chat(&self, mut ir: ChatRequestIR, cancel: CancellationToken) -> Result<Box<dyn futures_util::Stream<Item = StreamEvent> + Send + Unpin>, AdapterError> {
+		let MessagesCall {
+			mut payload,
+			version,
+			beta,
+			preserved: preserve_anthropic_wire,
+		} = self.messages_call(&mut ir)?;
+		let prediction = match &ir.model.provider.resolved_profile {
+			Some(vendor) => vendor.messages_dialect().prepare_prediction(&mut payload, &ir)?,
+			None => None,
 		};
 
 		let client = crate::adapters::common::http::shared_http_client().clone();
 		let bedrock = ir.model.provider.endpoint.kind == ProviderKind::Bedrock;
 		let mut request = if bedrock {
-			let object = payload.as_object_mut().ok_or_else(|| AdapterError::internal("expected a Messages object"))?;
-			object.remove("model");
-			object.remove("stream");
-			object.insert("anthropic_version".to_string(), serde_json::Value::from(BEDROCK_ANTHROPIC_VERSION));
-			let betas: Vec<&str> = beta.as_deref().unwrap_or_default().split(',').map(str::trim).filter(|beta| !beta.is_empty()).collect();
-			if !betas.is_empty() {
-				object.insert("anthropic_beta".to_string(), serde_json::json!(betas));
-			}
+			invoke_model_body(&mut payload, beta.as_deref())?;
 			let action = if ir.stream { "invoke-with-response-stream" } else { "invoke" };
 			let model_id = crate::adapters::bedrock::path_segment(&self.upstream_model_id(&ir.model));
 			client.post(ir.model.provider.endpoint.url(&format!("/model/{model_id}/{action}")))
@@ -111,14 +160,7 @@ impl ChatAdapter for AnthropicAdapter {
 
 		let timeout = crate::adapters::common::http::endpoint_timeout(&ir.model.provider.endpoint);
 
-		if let Some(api_key) = &ir.model.provider.endpoint.api_key {
-			// Routers that also speak Messages take their usual bearer key; only Anthropic itself reads `x-api-key`.
-			request = match ir.model.provider.endpoint.kind {
-				ProviderKind::Anthropic if prediction.is_none() => request.header("x-api-key", api_key),
-				ProviderKind::Bedrock if ir.model.provider.endpoint.options.aws.is_some() => request,
-				_ => request.bearer_auth(api_key),
-			};
-		}
+		request = with_api_key(request, &ir.model.provider.endpoint, prediction.is_some());
 
 		request = crate::adapters::common::http::vendor_and_endpoint_headers(request, &ir.model.provider);
 		// Once the body is written, the request's other copies are freed here instead of staying for the whole reply.
@@ -284,56 +326,51 @@ impl ChatAdapter for AnthropicAdapter {
 		Ok(discovered_models)
 	}
 
-	async fn execute_count_tokens(&self, request: crate::types::CountTokensRequestIR) -> Result<crate::types::CountTokensResponse, AdapterError> {
-		let endpoint = &request.model.provider.endpoint;
-		if !endpoint.speaks(Protocol::Messages) || endpoint.kind == ProviderKind::Bedrock {
-			return crate::adapters::estimate_anthropic_input_tokens(request.body).await;
-		}
-		let vendor = request.model.provider.resolved_profile.clone();
-		let mut payload = request.body;
-		{
-			let object = payload
-				.as_object_mut()
-				.ok_or_else(|| AdapterError::invalid("Anthropic count_tokens request body must be a JSON object"))?;
-			object.retain(|key, _| !crate::adapters::common::extra_body::selects_other_models(key));
-			object.insert(
-				"model".to_string(),
-				serde_json::Value::String(self.upstream_model_id(&request.model)),
-			);
-		}
-		if let Some(vendor) = &vendor {
-			vendor.rules_for(Protocol::Messages).apply(&mut payload, vendor.vendor_name())?;
+	async fn execute_count_tokens(&self, mut ir: ChatRequestIR) -> Result<CountTokensResponse, AdapterError> {
+		let MessagesCall {
+			mut payload,
+			version,
+			beta,
+			preserved,
+		} = self.messages_call(&mut ir)?;
+		let provider = &ir.model.provider;
+		let endpoint = &provider.endpoint;
+		if endpoint.kind == ProviderKind::Bedrock {
+			invoke_model_body(&mut payload, beta.as_deref())?;
+			// InvokeModel bodies need `max_tokens`, which a count request does not carry.
+			if payload.get("max_tokens").is_none() {
+				payload["max_tokens"] = serde_json::Value::from(DEFAULT_MAX_TOKENS);
+			}
+			let body = BASE64.encode(request::messages_wire_body(&payload)?);
+			let input = serde_json::json!({"invokeModel": {"body": body}});
+			return crate::adapters::bedrock::count_tokens(&ir.model, &self.upstream_model_id(&ir.model), input).await;
 		}
 
+		if let Some(object) = payload.as_object_mut() {
+			object.remove("stream");
+			if !preserved {
+				object.retain(|key, _| COUNTED_FIELDS.contains(&key.as_str()));
+			}
+		}
+		let prediction = provider
+			.resolved_profile
+			.as_ref()
+			.and_then(|vendor| vendor.messages_dialect().count_tokens_url(&mut payload, endpoint));
 		let client = crate::adapters::common::http::shared_http_client();
-		let mut call = client
-			.post(endpoint.url("/v1/messages/count_tokens"))
-			.header("content-type", "application/json")
-			.header("anthropic-version", request.anthropic_version.as_deref().unwrap_or(ANTHROPIC_VERSION));
-		if let Some(beta) = request.anthropic_beta.as_deref() {
+		let mut call = match &prediction {
+			Some(url) => client.post(url),
+			None => client
+				.post(endpoint.url_below(Protocol::Messages.path(), "/count_tokens"))
+				.header("anthropic-version", version.as_deref().unwrap_or(ANTHROPIC_VERSION)),
+		}
+		.header("content-type", "application/json")
+		.body(request::messages_wire_body(&payload)?);
+		if let Some(beta) = beta.as_deref() {
 			call = call.header("anthropic-beta", beta);
 		}
-		if let Some(api_key) = &endpoint.api_key {
-			call = match endpoint.kind {
-				ProviderKind::Anthropic => call.header("x-api-key", api_key),
-				_ => call.bearer_auth(api_key),
-			};
-		}
-		call = crate::adapters::common::http::vendor_and_endpoint_headers(call, &request.model.provider);
-		call = call.body(request::messages_wire_body(&payload)?);
-
-		let resp = crate::adapters::common::http::send_with_timeout(call, endpoint, false).await?;
-		if !resp.status().is_success() {
-			return Err(crate::adapters::common::upstream::http_error(resp, endpoint, &request.model.provider.name).await);
-		}
-		let request_id = resp.headers().get("request-id").and_then(|value| value.to_str().ok()).map(str::to_string);
-		let raw: serde_json::Value = crate::adapters::common::http::read_json_limited(resp, "Failed to parse count_tokens response").await?;
-		let input_tokens = raw
-			.get("input_tokens")
-			.and_then(serde_json::Value::as_u64)
-			.and_then(|tokens| u32::try_from(tokens).ok())
-			.ok_or_else(|| AdapterError::http("count_tokens response is missing integer `input_tokens`"))?;
-		Ok(crate::types::CountTokensResponse { input_tokens, raw, request_id })
+		call = with_api_key(call, endpoint, prediction.is_some());
+		call = crate::adapters::common::http::vendor_and_endpoint_headers(call, provider);
+		crate::adapters::common::http::send_count(call, provider, "input_tokens", preserved).await
 	}
 }
 

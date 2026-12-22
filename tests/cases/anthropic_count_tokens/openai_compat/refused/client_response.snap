@@ -1,0 +1,16 @@
+---
+source: tests/unit/case_matrix.rs
+description: anthropic_count_tokens/openai_compat/refused
+input_file: tests/cases/anthropic_count_tokens/openai_compat/refused/client_request.json
+---
+{
+  "body": {
+    "error": {
+      "message": "The inference request is invalid",
+      "type": "invalid_request_error"
+    },
+    "type": "error"
+  },
+  "content_type": "application/json",
+  "status": 400
+}

@@ -181,6 +181,7 @@ impl OpenAIResponsesAdapter {
 
 		let mut input_items: Vec<ResponseInputItem> = Vec::new();
 		for msg in &ir.messages {
+			let msg = crate::adapters::common::tools::tool_error_as_text(msg);
 			match msg.role {
 				Role::Assistant => {
 					for part in &msg.parts {
@@ -227,7 +228,7 @@ impl OpenAIResponsesAdapter {
 						_ => raw_name,
 					};
 					let output = if msg.parts.iter().all(|part| matches!(part, ContentPart::Text(_))) {
-						let mut text: String = msg
+						let text: String = msg
 							.parts
 							.iter()
 							.filter_map(|part| match part {
@@ -235,12 +236,9 @@ impl OpenAIResponsesAdapter {
 								_ => None,
 							})
 							.collect();
-						if msg.is_error == Some(true) {
-							text = format!("Error: {text}");
-						}
 						InputMessageContent::Text(text)
 					} else {
-						let mut parts: Vec<ResponseInputContentPart> = msg
+						let parts: Vec<ResponseInputContentPart> = msg
 							.parts
 							.iter()
 							.filter_map(|part| match part {
@@ -254,13 +252,6 @@ impl OpenAIResponsesAdapter {
 								_ => None,
 							})
 							.collect();
-						if msg.is_error == Some(true) {
-							if let Some(ResponseInputContentPart::InputText(first_text)) = parts.iter_mut().find(|p| matches!(p, ResponseInputContentPart::InputText(_))) {
-								first_text.text = format!("Error: {}", first_text.text);
-							} else {
-								parts.insert(0, ResponseInputContentPart::InputText(ResponseInputText { text: "Error: ".to_string() }));
-							}
-						}
 						InputMessageContent::Parts(parts)
 					};
 					input_items.push(ResponseInputItem::FunctionCallOutput(FunctionCallOutput {
@@ -451,9 +442,6 @@ impl OpenAIResponsesAdapter {
 		if ir.sampling.logit_bias.as_ref().is_some_and(|bias| !bias.is_empty()) {
 			unsupported.push("logit_bias");
 		}
-		if ir.sampling.top_k.is_some() {
-			unsupported.push("top_k");
-		}
 		if ir.audio_output.is_some() {
 			unsupported.push("audio_output");
 		}
@@ -463,7 +451,10 @@ impl OpenAIResponsesAdapter {
 		if ir.prediction.is_some() {
 			unsupported.push("prediction");
 		}
-		if !dialect.takes_stop_and_penalties() {
+		if !dialect.takes_extra_sampling() {
+			if ir.sampling.top_k.is_some() {
+				unsupported.push("top_k");
+			}
 			if !ir.sampling.stop.is_empty() {
 				unsupported.push("stop");
 			}

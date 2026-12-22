@@ -1,9 +1,9 @@
 //! IR → Converse request body (the model ID goes into the URL, not the body).
 
 use super::*;
-use crate::adapters::common::tools::{anthropic_tool_id, shorten_to_64, tool_input_object};
+use crate::adapters::common::tools::{anthropic_tool_id, shorten_to_64, tool_error_as_text, tool_input_object};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::{borrow::Cow, collections::HashSet};
 
 fn cache_point() -> Value {
 	json!({"cachePoint": {"type": "default"}})
@@ -12,7 +12,11 @@ fn cache_point() -> Value {
 pub(super) fn converse_request(ir: &ChatRequestIR, model_id: &str) -> Result<Value, AdapterError> {
 	reject_unsupported(ir)?;
 	crate::adapters::common::tools::reject_tool_references(ir, "Bedrock Converse")?;
+	let family_id = ir.model.source_model.as_deref().unwrap_or(model_id);
 	let cache = match &ir.anthropic_cache {
+		// `cache_control` markers of a Messages client are hints it sends to every model, and Converse refuses
+		// cache points (and the 1h TTL) on models without explicit caching.
+		Some(config) if config.enabled && ir.anthropic_messages_request.is_some() => is_claude_or_nova(family_id),
 		Some(config) if config.enabled => {
 			if config.ttl == Some(AnthropicCacheTtl::OneHour) {
 				return Err(AdapterError::invalid("Bedrock Converse cache points do not support the 1h TTL"));
@@ -39,7 +43,7 @@ pub(super) fn converse_request(ir: &ChatRequestIR, model_id: &str) -> Result<Val
 			}
 			Role::User => ("user", content_blocks(&message.parts)?),
 			Role::Assistant => ("assistant", assistant_blocks(&message.parts)?),
-			Role::Tool => ("user", vec![tool_result(message)?]),
+			Role::Tool => ("user", vec![tool_result(message, tool_config.is_some() && is_claude_or_nova(family_id))?]),
 		};
 		// Converse refuses tool blocks without a toolConfig, and declaring stand-in tools would let the model call tools the client did not offer.
 		let blocks = if tool_config.is_none() { tool_blocks_as_text(blocks) } else { blocks };
@@ -109,7 +113,7 @@ pub(super) fn converse_request(ir: &ChatRequestIR, model_id: &str) -> Result<Val
 			json!({"textFormat": {"type": "json_schema", "structure": {"jsonSchema": json_schema}}}),
 		);
 	}
-	if let Some(fields) = reasoning_fields(ir, ir.model.source_model.as_deref().unwrap_or(model_id))? {
+	if let Some(fields) = reasoning_fields(ir, family_id)? {
 		body.insert("additionalModelRequestFields".into(), fields);
 	}
 	Ok(Value::Object(body))
@@ -241,7 +245,13 @@ fn assistant_blocks(parts: &[ContentPart]) -> Result<Vec<Value>, AdapterError> {
 	Ok(blocks)
 }
 
-fn tool_result(message: &Message) -> Result<Value, AdapterError> {
+/// The families AWS documents Converse cache points and `toolResult.status` for.
+fn is_claude_or_nova(model_id: &str) -> bool {
+	model_id.contains("anthropic.") || model_id.contains("amazon.nova")
+}
+
+fn tool_result(message: &Message, takes_status: bool) -> Result<Value, AdapterError> {
+	let message = if takes_status { Cow::Borrowed(message) } else { tool_error_as_text(message) };
 	let mut content = Vec::with_capacity(message.parts.len());
 	for part in &message.parts {
 		content.extend(media_block(part)?);
@@ -253,7 +263,7 @@ fn tool_result(message: &Message) -> Result<Value, AdapterError> {
 		"toolUseId": shorten_to_64(&anthropic_tool_id(message.name.as_deref().unwrap_or_default())),
 		"content": content,
 	});
-	if let Some(is_error) = message.is_error {
+	if let Some(is_error) = message.is_error.filter(|_| takes_status) {
 		result["status"] = json!(if is_error { "error" } else { "success" });
 	}
 	Ok(json!({"toolResult": result}))
@@ -358,13 +368,10 @@ fn reasoning_fields(ir: &ChatRequestIR, model_id: &str) -> Result<Option<Value>,
 		if let Some(budget_tokens) = reasoning.budget_tokens {
 			return Ok(Some(json!({"thinking": {"type": "enabled", "budget_tokens": budget_tokens}})));
 		}
-		if let Some(effort) = reasoning.effort.as_deref() {
-			return Ok(
-				crate::adapters::common::reasoning::effort_to_budget_tokens(effort, &ir.model, ir.sampling.max_tokens)?
-					.map(|budget_tokens| json!({"thinking": {"type": "enabled", "budget_tokens": budget_tokens}})),
-			);
-		}
-		return Ok(None);
+		return match reasoning.effort.as_deref() {
+			Some(effort) => claude_effort(effort, ir, model_id),
+			None => Ok(None),
+		};
 	}
 	let strict_error = format!(
 		"Bedrock Converse takes reasoning token budgets only for Claude, not `{model_id}`; use a reasoning effort"
@@ -417,6 +424,26 @@ fn reasoning_fields(ir: &ChatRequestIR, model_id: &str) -> Result<Option<Value>,
 		)));
 	}
 	Ok(None)
+}
+
+/// Claude takes an effort as a token budget where the catalog lists a budget range, else as adaptive thinking
+/// (Claude 4.7 and later refuse budgets).
+fn claude_effort(effort: &str, ir: &ChatRequestIR, model_id: &str) -> Result<Option<Value>, AdapterError> {
+	let Some(level) = crate::adapters::common::reasoning::claude_effort_level(effort)? else {
+		return Ok(None);
+	};
+	if ir.model.reasoning_budget.is_some() {
+		return Ok(
+			crate::adapters::common::reasoning::effort_to_budget_tokens(effort, &ir.model, ir.sampling.max_tokens)?
+				.map(|budget_tokens| json!({"thinking": {"type": "enabled", "budget_tokens": budget_tokens}})),
+		);
+	}
+	if crate::adapters::common::reasoning::model_catalog_efforts(&ir.model).is_empty() {
+		return Err(AdapterError::invalid(format!(
+			"no reasoning effort is known for `{model_id}` on Bedrock Converse; use a reasoning token budget"
+		)));
+	}
+	Ok(Some(json!({"thinking": {"type": "adaptive"}, "output_config": {"effort": level}})))
 }
 
 fn nova_reasoning(effort: &str, sampling: &Sampling) -> Result<Value, AdapterError> {

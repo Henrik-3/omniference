@@ -1,0 +1,98 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_input_tokens/gemini/conversation
+input_file: tests/cases/openai_input_tokens/gemini/conversation/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "generateContentRequest": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "text": "Weather where this was taken?"
+                },
+                {
+                  "inlineData": {
+                    "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+                    "mimeType": "image/png"
+                  }
+                }
+              ],
+              "role": "user"
+            },
+            {
+              "parts": [
+                {
+                  "text": "Checking."
+                },
+                {
+                  "functionCall": {
+                    "args": {
+                      "city": "Berlin"
+                    },
+                    "id": "call_1",
+                    "name": "get_weather"
+                  }
+                }
+              ],
+              "role": "model"
+            },
+            {
+              "parts": [
+                {
+                  "functionResponse": {
+                    "id": "call_1",
+                    "name": "get_weather",
+                    "response": {
+                      "result": "14 degrees"
+                    }
+                  }
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "models/gemini-3-flash",
+          "systemInstruction": {
+            "parts": [
+              {
+                "text": "Answer briefly."
+              }
+            ]
+          },
+          "tools": [
+            {
+              "functionDeclarations": [
+                {
+                  "description": "Get the weather",
+                  "name": "get_weather",
+                  "parametersJsonSchema": {
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ],
+                    "type": "object"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "headers": {
+        "accept": "*/*",
+        "content-type": "application/json",
+        "x-goog-api-key": "[REDACTED]"
+      },
+      "method": "POST",
+      "uri": "/v1beta/models/gemini-3-flash:countTokens"
+    }
+  ]
+}

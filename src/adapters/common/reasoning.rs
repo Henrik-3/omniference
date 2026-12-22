@@ -85,11 +85,13 @@ pub fn model_catalog_efforts(model: &ModelRef) -> Vec<&'static str> {
 }
 
 /// Clamps `target` to the closest effort in `allowed` according to [`EFFORT_LADDER`].
-/// Ties prefer the lower tier so translation does not exceed the requested budget.
+/// Ties prefer the lower tier so translation does not exceed the requested budget; `none` turns thinking off,
+/// so it only ever stands for a budget of 0.
 fn clamp_to_allowed(target: &str, allowed: &[&str]) -> Option<String> {
 	let target_rank = effort_rank(target)?;
 	allowed
 		.iter()
+		.filter(|tier| **tier != "none" || target == "none")
 		.filter_map(|tier| Some((*tier, effort_rank(tier)?)))
 		.min_by_key(|(_, rank)| (rank.abs_diff(target_rank), *rank))
 		.map(|(tier, _)| tier.to_string())
@@ -142,9 +144,22 @@ pub fn resolve_effort_for_target(
 		.ok_or_else(|| AdapterError::invalid(strict_error))
 }
 
+/// The `output_config.effort` Claude takes for an effort; `None` for `none`, which is no thinking.
+pub(crate) fn claude_effort_level(effort: &str) -> Result<Option<&str>, AdapterError> {
+	match effort {
+		"none" => Ok(None),
+		"minimal" => Ok(Some("low")),
+		"low" | "medium" | "high" | "xhigh" | "max" => Ok(Some(effort)),
+		_ => Err(AdapterError::invalid(format!(
+			"unsupported reasoning effort for Anthropic: `{effort}` (expected none, minimal, low, medium, high, xhigh, max)"
+		))),
+	}
+}
+
 /// Reverse-maps an effort tier to a deterministic `budget_tokens` value for budget-only targets
 /// (such as Bedrock Converse Claude), bounded by the model catalog `reasoning_budget` range and
-/// `sampling.max_tokens` when present.
+/// `sampling.max_tokens` when present. A budget must stay below `max_tokens`, so a `max_tokens` that
+/// leaves no room for the smallest budget is refused.
 pub fn effort_to_budget_tokens(effort: &str, model: &ModelRef, max_tokens: Option<u32>) -> Result<Option<u32>, AdapterError> {
 	let base: u32 = match effort {
 		"none" => return Ok(None),
@@ -162,11 +177,10 @@ pub fn effort_to_budget_tokens(effort: &str, model: &ModelRef, max_tokens: Optio
 	let min_budget = model.reasoning_budget.as_ref().and_then(|range| range.min_tokens).unwrap_or(1024).max(1024);
 	let mut max_budget = model.reasoning_budget.as_ref().and_then(|range| range.max_tokens).unwrap_or(u32::MAX);
 	if let Some(limit) = max_tokens {
-		let cap = limit.saturating_sub(1).max(min_budget);
-		max_budget = max_budget.min(cap);
+		max_budget = max_budget.min(limit.saturating_sub(1));
 	}
 	if max_budget < min_budget {
-		max_budget = min_budget;
+		return Err(AdapterError::invalid(format!("reasoning needs max_tokens above {min_budget}")));
 	}
 	Ok(Some(base.clamp(min_budget, max_budget)))
 }

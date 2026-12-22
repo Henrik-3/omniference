@@ -342,8 +342,32 @@ async fn reasoning_the_model_cannot_take_is_invalid() {
 		ir
 	})
 	.await;
-	// Claude translates effort -> budget_tokens; Nova translates budget_tokens -> effort (clamping high -> medium when max_tokens is set).
-	let claude_body = sent(reasoning("anthropic.claude:0", Some("high"), None)).await;
+	// Claude takes an effort as a budget or as adaptive thinking, whichever its catalog entry lists; without one it is refused.
+	refused(reasoning("anthropic.claude:0", Some("high"), None)).await;
+	let adaptive = sent(|u| {
+		let mut ir = reasoning("anthropic.claude-opus-4-7", Some("high"), None)(u);
+		ir.model.capabilities = vec![ModelCapabilities::ReasoningEffortHigh];
+		ir
+	})
+	.await;
+	assert_eq!(
+		adaptive["additionalModelRequestFields"],
+		json!({"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}})
+	);
+	refused(|u| {
+		let mut ir = reasoning("anthropic.claude:0", Some("low"), None)(u);
+		ir.model.reasoning_budget = Some(ReasoningBudget { min_tokens: Some(1024), max_tokens: None });
+		ir.sampling.max_tokens = Some(1024);
+		ir
+	})
+	.await;
+	// Nova translates budget_tokens -> effort (clamping high -> medium when max_tokens is set).
+	let claude_body = sent(|u| {
+		let mut ir = reasoning("anthropic.claude:0", Some("high"), None)(u);
+		ir.model.reasoning_budget = Some(ReasoningBudget { min_tokens: Some(1024), max_tokens: None });
+		ir
+	})
+	.await;
 	assert_eq!(
 		claude_body["additionalModelRequestFields"],
 		json!({"thinking": {"type": "enabled", "budget_tokens": 16384}})

@@ -244,6 +244,8 @@ impl Skin for OpenAIChatSkin {
 		}
 
 		let anthropic_cache = anthropic_cache_from_extra(&req.extra)?;
+		// vLLM clients send -1 for no limit.
+		let top_k = req.extra.get("top_k").and_then(serde_json::Value::as_u64).and_then(|value| u32::try_from(value).ok());
 
 		// Tools mapping
 		let mut tools: Vec<ToolSpec> = req
@@ -319,7 +321,7 @@ impl Skin for OpenAIChatSkin {
 			sampling: Sampling {
 				temperature: req.temperature,
 				top_p: req.top_p,
-				top_k: None,
+				top_k,
 				max_tokens: req.max_completion_tokens.or(req.max_tokens),
 				stop: match req.stop {
 					Some(OpenAIStop::Single(s)) => vec![s],

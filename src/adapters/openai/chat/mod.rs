@@ -75,13 +75,13 @@ openai_chat_adapter!(OpenAIAdapter, ProviderKind::OpenAICompat, {
 			dialect.patch_request(&mut openai_request, &ir)?;
 			let has_vendor_rules = vendor.as_deref().is_some_and(|v| !v.rules_for(Protocol::Chat).is_empty());
 			let request = if ir.extra_body.is_empty() && !has_vendor_rules {
-				shared::build_post_request(&ir.model.provider, Protocol::Chat.path(), &openai_request)
+				shared::build_post_request(&ir.model.provider, ir.model.provider.endpoint.url(Protocol::Chat.path()), &openai_request)
 			} else {
 				let mut payload = crate::adapters::common::extra_body::merge_extra_body(&openai_request, &ir.extra_body)?;
 				if let Some(vendor) = &vendor {
 					vendor.rules_for(Protocol::Chat).apply(&mut payload, vendor.vendor_name())?;
 				}
-				shared::build_post_request(&ir.model.provider, Protocol::Chat.path(), &payload)
+				shared::build_post_request(&ir.model.provider, ir.model.provider.endpoint.url(Protocol::Chat.path()), &payload)
 			};
 			(request, ir.model)
 		};
@@ -92,7 +92,6 @@ openai_chat_adapter!(OpenAIAdapter, ProviderKind::OpenAICompat, {
 			reported_cost,
 			header_cost,
 			upstream_request_id,
-			rate_limit_headers,
 		} = shared::send_chat_request(request, &model, streaming).await?;
 
 		let redactor = crate::adapters::common::upstream::EndpointRedactor::from_endpoint(&model.provider.endpoint, &resp);
@@ -107,7 +106,6 @@ openai_chat_adapter!(OpenAIAdapter, ProviderKind::OpenAICompat, {
 				header_cost,
 				declared_tools,
 				upstream_request_id,
-				rate_limit_headers,
 			);
 			Ok(shared::wrap_event_stream(s, shortened_names, redactor, "stream_error"))
 		} else {
@@ -161,9 +159,6 @@ openai_chat_adapter!(OpenAIAdapter, ProviderKind::OpenAICompat, {
 			let s = async_stream::try_stream! {
 				if let Some(id) = upstream_request_id {
 					yield StreamEvent::UpstreamRequestId { id };
-				}
-				if !rate_limit_headers.is_empty() {
-					yield StreamEvent::UpstreamRateLimits { headers: rate_limit_headers };
 				}
 				if let Some(cost) = cost {
 					yield StreamEvent::Cost { cost };

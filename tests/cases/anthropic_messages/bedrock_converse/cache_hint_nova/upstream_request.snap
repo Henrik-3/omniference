@@ -1,0 +1,48 @@
+---
+source: tests/unit/case_matrix.rs
+description: anthropic_messages/bedrock_converse/cache_hint_nova
+input_file: tests/cases/anthropic_messages/bedrock_converse/cache_hint_nova/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "inferenceConfig": {
+          "maxTokens": 64
+        },
+        "messages": [
+          {
+            "content": [
+              {
+                "text": "hi"
+              },
+              {
+                "cachePoint": {
+                  "type": "default"
+                }
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "system": [
+          {
+            "text": "sys"
+          },
+          {
+            "cachePoint": {
+              "type": "default"
+            }
+          }
+        ]
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/model/amazon.nova-pro-v1%3A0/converse"
+    }
+  ]
+}

@@ -46,10 +46,15 @@ impl OpenAIAdapter {
 			}
 			return Ok(request);
 		}
+		let has_file_url = |part: &ContentPart| matches!(part, ContentPart::File { file_id: Some(id), .. } if id.contains("://"));
+		if ir.messages.iter().flat_map(|message| &message.parts).any(has_file_url) {
+			return Err(AdapterError::invalid("OpenAI Chat Completions does not take files by URL; send the file data"));
+		}
 
 		let messages: Vec<OpenAIMessage> = crate::adapters::common::tools::hoist_tool_media(&ir.messages)
 			.iter()
 			.map(|msg| {
+				let msg = crate::adapters::common::tools::tool_error_as_text(msg);
 				let mut text_content = String::new();
 				let mut has_multipart = false;
 				let mut content_parts: Vec<OpenAIContentPart> = Vec::new();
@@ -159,29 +164,6 @@ impl OpenAIAdapter {
 							});
 						}
 						ContentPart::Reasoning(_) | ContentPart::ToolReference { .. } => {}
-					}
-				}
-
-				if msg.role == Role::Tool && msg.is_error == Some(true) {
-					if has_multipart {
-						if let Some(first_text) = content_parts.iter_mut().find_map(|p| (p.kind == "text").then_some(&mut p.text)).and_then(Option::as_mut) {
-							*first_text = format!("Error: {first_text}");
-						} else {
-							content_parts.insert(
-								0,
-								OpenAIContentPart {
-									kind: "text".to_string(),
-									text: Some("Error: ".to_string()),
-									image_url: None,
-									audio: None,
-									input_audio: None,
-									file: None,
-									extra: Default::default(),
-								},
-							);
-						}
-					} else {
-						text_content = format!("Error: {text_content}");
 					}
 				}
 

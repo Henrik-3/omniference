@@ -76,8 +76,8 @@ pub trait ResponsesDialect: Send + Sync {
 		false
 	}
 
-	/// Whether `patch_request` forwards `stop`, `presence_penalty`, and `frequency_penalty`.
-	fn takes_stop_and_penalties(&self) -> bool {
+	/// Whether `patch_request` forwards `stop`, `presence_penalty`, `frequency_penalty` and `top_k`.
+	fn takes_extra_sampling(&self) -> bool {
 		false
 	}
 }
@@ -87,6 +87,11 @@ pub trait MessagesDialect: Send + Sync {
 	/// A prediction URL replaces the Messages URL and its version header.
 	fn prepare_prediction(&self, _body: &mut Value, _ir: &ChatRequestIR) -> Result<Option<String>, AdapterError> {
 		Ok(None)
+	}
+
+	/// The token count URL of a prediction API, and its version written into the body; the model stays in the body.
+	fn count_tokens_url(&self, _body: &mut Value, _endpoint: &crate::types::ProviderEndpoint) -> Option<String> {
+		None
 	}
 
 	/// Changes the typed request after the base adapter built it, before `extra_body` and the profile request rules.

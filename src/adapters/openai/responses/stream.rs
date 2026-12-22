@@ -29,16 +29,12 @@ pub(super) fn events(
 	reported_cost: Option<crate::reported_cost::ReportedCost>,
 	header_cost: Option<CostDetails>,
 	upstream_request_id: Option<String>,
-	rate_limit_headers: BTreeMap<String, String>,
 ) -> impl futures_util::Stream<Item = Result<StreamEvent, AdapterError>> {
 	async_stream::try_stream! {
 		use crate::types::providers::openai::ResponsesStreamEvent;
 
 		if let Some(id) = upstream_request_id {
 			yield StreamEvent::UpstreamRequestId { id };
-		}
-		if !rate_limit_headers.is_empty() {
-			yield StreamEvent::UpstreamRateLimits { headers: rate_limit_headers };
 		}
 
 		let mut tool_calls_buffer: HashMap<String, (String, String)> = HashMap::new();

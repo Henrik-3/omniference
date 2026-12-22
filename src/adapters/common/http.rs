@@ -57,6 +57,35 @@ pub(crate) async fn send_json<T: serde::de::DeserializeOwned>(
 	read_json_limited(response, &format!("Failed to parse {context}")).await
 }
 
+/// Sends a token count request and reads the count from `field` of the reply, which is relayed when `relay` is set.
+pub(crate) async fn send_count(
+	request: reqwest::RequestBuilder,
+	provider: &crate::types::ProviderConfig,
+	field: &str,
+	relay: bool,
+) -> Result<crate::types::CountTokensResponse, AdapterError> {
+	let endpoint = &provider.endpoint;
+	let response = send_with_timeout(request, endpoint, false).await?;
+	if !response.status().is_success() {
+		return Err(crate::adapters::common::upstream::http_error(response, endpoint, &provider.name).await);
+	}
+	let request_id = ["request-id", "x-request-id", "x-amzn-requestid"]
+		.iter()
+		.find_map(|name| response.headers().get(*name)?.to_str().ok())
+		.map(str::to_string);
+	let reply: serde_json::Value = read_json_limited(response, "Failed to parse token count").await?;
+	let input_tokens = reply
+		.get(field)
+		.and_then(serde_json::Value::as_u64)
+		.and_then(|count| u32::try_from(count).ok())
+		.ok_or_else(|| AdapterError::http(format!("token count reply has no integer `{field}`")))?;
+	Ok(crate::types::CountTokensResponse {
+		input_tokens,
+		raw: relay.then_some(reply),
+		request_id,
+	})
+}
+
 async fn send(request: reqwest::RequestBuilder, timeout: Option<std::time::Duration>, streaming: bool) -> Result<reqwest::Response, AdapterError> {
 	if streaming {
 		let result = match timeout {

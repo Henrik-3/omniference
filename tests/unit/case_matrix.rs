@@ -82,7 +82,10 @@ pub(super) struct Inbound {
 	pub(super) scenarios: &'static [&'static str],
 }
 
-pub(super) const INBOUNDS: [Inbound; 12] = [
+/// The providers with a token counter of their own.
+const COUNTING_PROVIDERS: [&str; 4] = ["openai_responses", "anthropic", "gemini", "bedrock_converse"];
+
+pub(super) const INBOUNDS: [Inbound; 14] = [
 	Inbound {
 		name: "openai_chat",
 		route: "/api/openai-compatible/v1/chat/completions",
@@ -100,6 +103,18 @@ pub(super) const INBOUNDS: [Inbound; 12] = [
 		route: "/api/anthropic/v1/messages",
 		providers: &PROVIDERS,
 		scenarios: &ANTHROPIC_SCENARIOS,
+	},
+	Inbound {
+		name: "anthropic_count_tokens",
+		route: "/api/anthropic/v1/messages/count_tokens",
+		providers: &COUNTING_PROVIDERS,
+		scenarios: &["conversation"],
+	},
+	Inbound {
+		name: "openai_input_tokens",
+		route: "/api/openai/v1/responses/input_tokens",
+		providers: &COUNTING_PROVIDERS,
+		scenarios: &["conversation"],
 	},
 	Inbound {
 		name: "openai_embeddings",
@@ -877,6 +892,17 @@ async fn run_operation_direct(case: &Case, body: &Value, kind: ProviderKind, bas
 	};
 	let object = body.as_object().cloned().ok_or("client_request.json must be an object")?;
 	match case.inbound.as_str() {
+		"anthropic_count_tokens" | "openai_input_tokens" => {
+			let ir = if case.inbound == "anthropic_count_tokens" {
+				to_ir::<AnthropicMessagesSkin>(body, model)?
+			} else {
+				let mut body = body.clone();
+				OpenAIResponsesSkin::prepare_for_provider(&mut body, &model.provider.endpoint);
+				to_ir::<OpenAIResponsesSkin>(&body, model)?
+			};
+			let count = adapter.execute_count_tokens(ir).await.map_err(|error| error.to_string())?;
+			Ok(json!({"input_tokens": count.input_tokens, "raw_relayed": count.raw.is_some()}))
+		}
 		"openai_embeddings" => {
 			let request = OpenAIEmbeddingsSkin::external_to_ir(object, model).map_err(|error| format!("external_to_ir: {error}"))?;
 			let response = adapter.execute_embeddings(request).await.map_err(|error| error.to_string())?;

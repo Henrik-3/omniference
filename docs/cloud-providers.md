@@ -21,7 +21,7 @@ endpoint.options.aws = Some(AwsCredentials {
 });
 ```
 
-The credentials need `bedrock:ListFoundationModels`, `bedrock:ListInferenceProfiles`, `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream`. Pricing resolves through the `amazon-bedrock` catalog slug. An explicit `models` list replaces discovery; set `chat_protocol = "messages"` on its Claude entries. Discovery also lists application inference profiles, by ARN, each with the foundation model it serves as `source_model`. Converse picks the model-specific reasoning field from that model, so an explicit entry for a profile sets `id` to the ARN and `source_model` to e.g. `amazon.nova-2-lite-v1:0`. Role assumption through the AWS SDK is not supported yet.
+The credentials need `bedrock:ListFoundationModels`, `bedrock:ListInferenceProfiles`, `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream`, plus `bedrock:CountTokens` for [token counting](https://docs.aws.amazon.com/bedrock/latest/userguide/count-tokens.html), which AWS offers for some models only. Pricing resolves through the `amazon-bedrock` catalog slug. An explicit `models` list replaces discovery; set `chat_protocol = "messages"` on its Claude entries. Discovery also lists application inference profiles, by ARN, each with the foundation model it serves as `source_model`. Converse picks the model-specific reasoning field from that model, so an explicit entry for a profile sets `id` to the ARN and `source_model` to e.g. `amazon.nova-2-lite-v1:0`. Role assumption through the AWS SDK is not supported yet.
 
 ## Claude on Amazon Bedrock Mantle
 
@@ -41,7 +41,7 @@ endpoint.chat_protocol = Some(Protocol::Messages);
 endpoint.paths.insert("/v1/messages".into(), "/anthropic/v1/messages".into());
 ```
 
-The gateway sends bearer auth on both routes. Use a [Bedrock API key](https://platform.claude.com/docs/en/build-with-claude/claude-in-amazon-bedrock) authorized for listing models and invoking Claude in the selected region. This configuration does not sign requests with SigV4. Mantle discovery can include models that cannot serve Messages. Limit this provider to Claude at the host level.
+The gateway sends bearer auth on both routes. Use a [Bedrock API key](https://platform.claude.com/docs/en/build-with-claude/claude-in-amazon-bedrock) authorized for listing models and invoking Claude in the selected region. This configuration does not sign requests with SigV4. Mantle discovery can include models that cannot serve Messages. Limit this provider to Claude at the host level. Token counts go to `/anthropic/v1/messages/count_tokens`, below the moved Messages path; AWS documents the key for that route as `x-api-key`, and bearer auth on it is unverified.
 
 For [Sonnet 5](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5.html), AWS lists Mantle in Ireland (`eu-west-1`), with model ID `anthropic.claude-sonnet-5`. The `eu.anthropic.*` cross-region IDs belong to Bedrock Runtime. The model card does not list Paris (`eu-west-3`) for this Mantle model. Check the model card and discovery before overriding `LIVE_BASE_BEDROCK_CLAUDE` or `LIVE_MODEL_BEDROCK_CLAUDE`.
 

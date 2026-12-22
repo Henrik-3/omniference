@@ -11,7 +11,6 @@ use axum::{extract::State, response::IntoResponse};
 
 use futures_util::StreamExt;
 
-use std::collections::BTreeMap;
 use uuid::Uuid;
 
 /// Skin for OpenAI Chat Completions API (/v1/chat/completions)
@@ -104,12 +103,12 @@ impl OpenAIChatSkin {
 				Ok(stream) => stream,
 				Err(error) => return ctx.handle_inference_error(&error),
 			};
-			let (upstream_request_id, rate_limit_headers, stream) = crate::skins::openai::headers::peek_upstream_headers(stream).await;
+			let (upstream_request_id, stream) = crate::skins::common::peek_request_id(stream).await;
 			let created = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
 			let sse_stream = stream::sse_stream(stream, request_id.clone(), model_alias, created, include_usage, expect_logprobs);
 
 			let mut response = axum::response::Sse::new(sse_stream).keep_alive(axum::response::sse::KeepAlive::new()).into_response();
-			crate::skins::openai::headers::attach_openai_response_headers(&mut response, upstream_request_id.as_deref(), &request_id, &rate_limit_headers);
+			crate::skins::openai::headers::attach_request_id(&mut response, upstream_request_id.as_deref(), &request_id);
 			response
 		} else {
 			type OpenAIMetadataTuple = (Option<String>, Option<String>, Option<PromptTokensDetails>, Option<CompletionTokensDetails>);
@@ -127,7 +126,6 @@ impl OpenAIChatSkin {
 				reasoning_blocks: Vec<ReasoningBlock>,
 				annotations: Vec<serde_json::Value>,
 				upstream_request_id: Option<String>,
-				rate_limit_headers: BTreeMap<String, String>,
 			}
 
 			#[allow(clippy::result_large_err, reason = "the error is the HTTP response handlers return as is")]
@@ -149,16 +147,12 @@ impl OpenAIChatSkin {
 				let mut openai_metadata = None;
 				let mut finish_reason = None;
 				let mut upstream_request_id = None;
-				let mut rate_limit_headers = BTreeMap::new();
 				while let Some(ev) = stream.next().await {
 					match ev {
 						StreamEvent::UpstreamRequestId { id } => {
 							if !id.is_empty() {
 								upstream_request_id = Some(id);
 							}
-						}
-						StreamEvent::UpstreamRateLimits { headers } => {
-							rate_limit_headers.extend(headers);
 						}
 						StreamEvent::TextDelta { content } => final_content.push_str(&content),
 						StreamEvent::RefusalDelta { content } => refusal.push_str(&content),
@@ -219,7 +213,6 @@ impl OpenAIChatSkin {
 					reasoning_blocks,
 					annotations,
 					upstream_request_id,
-					rate_limit_headers,
 				})
 			}
 
@@ -231,7 +224,6 @@ impl OpenAIChatSkin {
 			let mut prompt_tokens_details = None;
 			let mut completion_tokens_details = None;
 			let mut upstream_request_id = None;
-			let mut rate_limit_headers = BTreeMap::new();
 			let runs = if ir.openai_chat_request.is_some() { 1 } else { n };
 
 			// A copy is made only for each further run, so a single run sends the request without one.
@@ -256,20 +248,16 @@ impl OpenAIChatSkin {
 						reasoning_blocks,
 						annotations,
 						upstream_request_id: run_upstream_id,
-						rate_limit_headers: run_rate_limits,
 					}) => {
 						if run_upstream_id.is_some() {
 							upstream_request_id = run_upstream_id;
-						}
-						if !run_rate_limits.is_empty() {
-							rate_limit_headers = run_rate_limits;
 						}
 						if let Some(raw_response) = raw_response {
 							if let Some(error) = crate::skins::openai::errors::upstream_payload_error(&raw_response) {
 								return ctx.handle_inference_error(&error);
 							}
 							let mut response = axum::Json(raw_response).into_response();
-							crate::skins::openai::headers::attach_openai_response_headers(&mut response, upstream_request_id.as_deref(), &request_id, &rate_limit_headers);
+							crate::skins::openai::headers::attach_request_id(&mut response, upstream_request_id.as_deref(), &request_id);
 							return response;
 						}
 						if let Some((inp, out)) = usage {
@@ -344,7 +332,7 @@ impl OpenAIChatSkin {
 			};
 
 			let mut http_response = axum::Json(response).into_response();
-			crate::skins::openai::headers::attach_openai_response_headers(&mut http_response, upstream_request_id.as_deref(), &request_id, &rate_limit_headers);
+			crate::skins::openai::headers::attach_request_id(&mut http_response, upstream_request_id.as_deref(), &request_id);
 			http_response
 		}
 	}

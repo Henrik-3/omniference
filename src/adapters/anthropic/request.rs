@@ -366,15 +366,8 @@ impl AnthropicAdapter {
 		let Some(effort) = reasoning.and_then(|config| config.effort.as_deref()) else {
 			return Ok((client_max_tokens.unwrap_or(DEFAULT_MAX_TOKENS), None, None));
 		};
-		let effort = match effort {
-			"none" => return Ok((client_max_tokens.unwrap_or(DEFAULT_MAX_TOKENS), None, None)),
-			"minimal" => "low",
-			"low" | "medium" | "high" | "xhigh" | "max" => effort,
-			_ => {
-				return Err(AdapterError::invalid(format!(
-					"unsupported reasoning effort for Anthropic: `{effort}` (expected none, minimal, low, medium, high, xhigh, max)"
-				)));
-			}
+		let Some(effort) = crate::adapters::common::reasoning::claude_effort_level(effort)? else {
+			return Ok((client_max_tokens.unwrap_or(DEFAULT_MAX_TOKENS), None, None));
 		};
 		Ok((
 			client_max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),

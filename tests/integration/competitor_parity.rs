@@ -1,14 +1,14 @@
 //! Integration tests for competitor parity features:
-//! - Anthropic `count_tokens` endpoint (Task 2)
-//! - OpenAI Chat & Responses header forwarding (Task 3)
-//! - Standard `/v1/*` routes & composable routers (Task 4)
-//! - Bedrock embeddings, images, and multi-modality discovery (Task 5)
-//! - Cross-provider `budget_tokens <-> effort` wire verification (Task 6)
-//! - Anthropic adapter `top_k`, `parallel_tool_calls`, and unsupported-field validation (Task 8)
-//! - OpenAI Responses `prompt_cache_key`, `safety_identifier`, and validation (Task 9)
-//! - Anthropic skin streaming `input_json_delta` & parallel FIFO tool queuing (Task 10)
-//! - `Message::is_error` cross-provider wire propagation (Task 11)
-//! - OpenAI Chat streaming logprobs pairing & non-streaming multi-part merging (Task 12)
+//! - Anthropic `count_tokens` endpoint
+//! - OpenAI Chat & Responses header forwarding
+//! - Standard `/v1/*` routes & composable routers
+//! - Bedrock embeddings, images, and multi-modality discovery
+//! - Cross-provider `budget_tokens <-> effort` wire verification
+//! - Anthropic adapter `top_k`, `parallel_tool_calls`, and unsupported-field validation
+//! - OpenAI Responses `prompt_cache_key`, `safety_identifier`, and validation
+//! - Anthropic skin streaming `input_json_delta` & parallel FIFO tool queuing
+//! - `Message::is_error` cross-provider wire propagation
+//! - OpenAI Chat streaming logprobs pairing & non-streaming multi-part merging
 
 use crate::common::upstream::{FakeUpstream, Reply};
 use async_trait::async_trait;
@@ -110,7 +110,7 @@ impl CostSink for CountingCostSink {
 }
 
 // ============================================================================
-// Task 2: Anthropic `count_tokens` endpoint (native forward, local fallback, zero spend)
+// Anthropic `count_tokens` endpoint (native counters, zero spend)
 // ============================================================================
 
 #[tokio::test]
@@ -169,45 +169,63 @@ async fn count_tokens_forwards_natively_to_anthropic_and_records_no_spend() {
 }
 
 #[tokio::test]
-async fn count_tokens_falls_back_locally_for_non_anthropic_provider() {
-	let mut upstream = FakeUpstream::sequence(vec![openai_models_reply("gpt-4o")]).await;
+async fn count_tokens_follows_a_moved_messages_path() {
+	for (paths, expected) in [
+		(vec![("/v1/messages", "/anthropic/v1/messages")], "/anthropic/v1/messages/count_tokens"),
+		(vec![("/v1/messages", "/m"), ("/v1/messages/count_tokens", "/counts")], "/counts"),
+	] {
+		let mut upstream = FakeUpstream::sequence(vec![Reply::json(json!({ "input_tokens": 7 }))]).await;
+		let mut provider = provider_config("mantle", ProviderKind::Anthropic, upstream.base_url());
+		provider.endpoint.paths = paths.into_iter().map(|(from, to)| (from.to_string(), to.to_string())).collect();
+		let ir = ChatRequestIR {
+			model: model_ref(provider, "claude"),
+			messages: vec![Message {
+				role: Role::User,
+				parts: vec![ContentPart::Text("hi".to_string())],
+				name: None,
+				is_error: None,
+			}],
+			..Default::default()
+		};
+		assert_eq!(AnthropicAdapter.execute_count_tokens(ir).await.unwrap().input_tokens, 7);
+		assert_eq!(upstream.requests()[0].path, expected);
+	}
+}
 
-	let mut server = OmniferenceServer::new();
-	server
-		.add_provider(provider_config("openai", ProviderKind::OpenAICompat, upstream.base_url()))
-		.await
-		.unwrap();
-	server.service().discover_models().await.unwrap();
+#[tokio::test]
+async fn bedrock_counts_claude_on_the_foundation_model_behind_a_profile() {
+	use base64::Engine as _;
+	let mut upstream = FakeUpstream::sequence(vec![Reply::json(json!({ "inputTokens": 9 }))]).await;
+	let mut provider = provider_config("aws", ProviderKind::Bedrock, upstream.base_url());
+	provider.endpoint.chat_protocol = Some(omniference::types::Protocol::Messages);
+	let mut model = model_ref(provider, "eu.anthropic.claude-sonnet-4-5-20250929-v1:0");
+	model.source_model = Some("anthropic.claude-sonnet-4-5-20250929-v1:0".to_string());
+	let body = json!({ "model": "x", "messages": [{ "role": "user", "content": "hi" }] });
+	let ir = <omniference::skins::AnthropicMessagesSkin as omniference::skins::Skin>::external_to_ir(body, model).unwrap();
 
-	let app = server.app();
-	let req = Request::builder()
-		.method("POST")
-		.uri("/api/anthropic/v1/messages/count_tokens")
-		.header("content-type", "application/json")
-		.body(Body::from(
-			json!({
-				"model": "openai/gpt-4o",
-				"system": "You are a concise assistant.",
-				"messages": [{ "role": "user", "content": "Count the tokens in this prompt please." }]
-			})
-			.to_string(),
-		))
-		.unwrap();
-
-	let resp = app.oneshot(req).await.unwrap();
-	assert_eq!(resp.status(), StatusCode::OK);
-	let body: Value = serde_json::from_slice(&to_bytes(resp.into_body(), 1024 * 1024).await.unwrap()).unwrap();
-	assert!(body["input_tokens"].as_u64().unwrap_or(0) > 0);
-	// Upstream only saw discovery, never count_tokens
-	assert_eq!(upstream.requests().len(), 1);
+	let count = AnthropicAdapter.execute_count_tokens(ir).await.unwrap();
+	assert_eq!(count.input_tokens, 9);
+	assert!(count.raw.is_none(), "AWS answers in its own shape");
+	let request = &upstream.requests()[0];
+	assert_eq!(request.path, "/model/anthropic.claude-sonnet-4-5-20250929-v1%3A0/count-tokens");
+	let body = request.json["input"]["invokeModel"]["body"].as_str().unwrap();
+	let body: Value = serde_json::from_slice(&base64::engine::general_purpose::STANDARD.decode(body).unwrap()).unwrap();
+	assert_eq!(
+		body,
+		json!({
+			"anthropic_version": "bedrock-2023-05-31",
+			"max_tokens": 64000,
+			"messages": [{ "role": "user", "content": "hi" }]
+		})
+	);
 }
 
 // ============================================================================
-// Task 3: OpenAI Chat & Responses header forwarding
+// OpenAI Chat & Responses header forwarding
 // ============================================================================
 
 #[tokio::test]
-async fn openai_chat_and_responses_forward_request_id_and_allowlisted_ratelimit_headers() {
+async fn openai_chat_and_responses_relay_the_request_id_but_no_rate_limits() {
 	let chat_reply = Reply::json(json!({
 		"id": "chatcmpl-1",
 		"object": "chat.completion",
@@ -285,9 +303,9 @@ async fn openai_chat_and_responses_forward_request_id_and_allowlisted_ratelimit_
 	let resp1 = app.clone().oneshot(req1).await.unwrap();
 	assert_eq!(resp1.status(), StatusCode::OK);
 	assert_eq!(resp1.headers().get("x-request-id").unwrap(), "req_upstream_chat_1");
-	assert_eq!(resp1.headers().get("x-ratelimit-limit-requests").unwrap(), "1000");
-	assert_eq!(resp1.headers().get("x-ratelimit-remaining-tokens").unwrap(), "99900");
-	assert_eq!(resp1.headers().get("retry-after").unwrap(), "2");
+	assert!(resp1.headers().get("x-ratelimit-limit-requests").is_none());
+	assert!(resp1.headers().get("x-ratelimit-remaining-tokens").is_none());
+	assert!(resp1.headers().get("retry-after").is_none());
 	assert!(resp1.headers().get("x-secret-internal").is_none());
 
 	// 2. Responses API (OpenAI Responses adapter)
@@ -306,12 +324,12 @@ async fn openai_chat_and_responses_forward_request_id_and_allowlisted_ratelimit_
 	let resp2 = app.oneshot(req2).await.unwrap();
 	assert_eq!(resp2.status(), StatusCode::OK);
 	assert_eq!(resp2.headers().get("x-request-id").unwrap(), "req_upstream_resp_1");
-	assert_eq!(resp2.headers().get("x-ratelimit-remaining-requests").unwrap(), "42");
+	assert!(resp2.headers().get("x-ratelimit-remaining-requests").is_none());
 	assert!(resp2.headers().get("x-unlisted-header").is_none());
 }
 
 // ============================================================================
-// Task 4: Standard `/v1/*` routes, `/api/openai/v1/chat/completions`, composable routers & auth
+// Standard `/v1/*` routes, `/api/openai/v1/chat/completions`, composable routers & auth
 // ============================================================================
 
 #[tokio::test]
@@ -345,6 +363,20 @@ async fn standard_v1_routes_and_composable_routers_work_with_auth_and_error_enve
 		.await
 		.unwrap();
 	assert_eq!(authed.status(), StatusCode::OK);
+	let list: Value = serde_json::from_slice(&to_bytes(authed.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+	assert_eq!(list["object"], "list");
+
+	// Anthropic clients share /v1/models: their key header is accepted and they get their own list and error shapes
+	for (key, status) in [("secret-token", StatusCode::OK), ("wrong", StatusCode::UNAUTHORIZED)] {
+		let response = app
+			.clone()
+			.oneshot(Request::builder().uri("/v1/models?limit=1000").header("x-api-key", key).body(Body::empty()).unwrap())
+			.await
+			.unwrap();
+		assert_eq!(response.status(), status);
+		let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+		assert!(body.get("has_more").is_some() || body["type"] == "error", "{body}");
+	}
 
 	// /v1/messages accepts x-api-key and returns Anthropic error envelope on unknown model
 	let msg_resp = app
@@ -415,7 +447,7 @@ async fn standard_v1_routes_and_composable_routers_work_with_auth_and_error_enve
 }
 
 // ============================================================================
-// Task 5: Bedrock embeddings, images, and multi-modality discovery
+// Bedrock embeddings, images, and multi-modality discovery
 // ============================================================================
 
 #[tokio::test]
@@ -558,7 +590,11 @@ async fn bedrock_images_nova_stability_and_validation() {
 
 #[tokio::test]
 async fn bedrock_discovery_includes_embedding_and_image_models() {
-	let upstream = FakeUpstream::sequence(vec![
+	// Discovery asks both control-plane routes at once, so replies go by path.
+	let upstream = FakeUpstream::start(|request| {
+		if request.path != "/foundation-models" {
+			return Reply::json(json!({ "inferenceProfileSummaries": [] }));
+		}
 		Reply::json(json!({
 			"modelSummaries": [
 				{
@@ -580,9 +616,8 @@ async fn bedrock_discovery_includes_embedding_and_image_models() {
 					"modelLifecycle": { "status": "ACTIVE" }
 				}
 			]
-		})),
-		Reply::json(json!({ "inferenceProfileSummaries": [] })),
-	])
+		}))
+	})
 	.await;
 
 	let adapter = BedrockAdapter;
@@ -600,7 +635,7 @@ async fn bedrock_discovery_includes_embedding_and_image_models() {
 }
 
 // ============================================================================
-// Task 8: Anthropic adapter `top_k`, `parallel_tool_calls`, and unsupported-field rejection
+// Anthropic adapter `top_k`, `parallel_tool_calls`, and unsupported-field rejection
 // ============================================================================
 
 #[tokio::test]
@@ -686,7 +721,7 @@ async fn anthropic_adapter_forwards_top_k_and_disable_parallel_tool_use_and_reje
 }
 
 // ============================================================================
-// Task 9: OpenAI Responses `prompt_cache_key`, `safety_identifier`, and validation
+// OpenAI Responses `prompt_cache_key`, `safety_identifier`, and validation
 // ============================================================================
 
 #[tokio::test]
@@ -750,7 +785,7 @@ async fn openai_responses_adapter_wires_cache_key_safety_id_and_rejects_unsuppor
 }
 
 // ============================================================================
-// Task 11: `Message::is_error` cross-provider wire propagation
+// `Message::is_error` cross-provider wire propagation
 // ============================================================================
 
 #[tokio::test]
@@ -861,7 +896,7 @@ async fn tool_result_is_error_propagates_across_anthropic_openai_and_gemini() {
 }
 
 // ============================================================================
-// Task 10: Anthropic skin streaming `input_json_delta` incremental chunks
+// Anthropic skin streaming `input_json_delta` incremental chunks
 // ============================================================================
 
 #[tokio::test]
@@ -922,7 +957,7 @@ async fn anthropic_skin_streams_tool_arguments_incrementally_as_input_json_delta
 }
 
 // ============================================================================
-// Task 6: Cross-provider `budget_tokens` translation on OpenAI Chat
+// Cross-provider `budget_tokens` translation on OpenAI Chat
 // ============================================================================
 
 #[tokio::test]
@@ -967,7 +1002,7 @@ async fn budget_tokens_translates_to_effort_on_openai_chat() {
 }
 
 // ============================================================================
-// Task 12: OpenAI Chat streaming logprobs pairing & non-streaming multi-part merging
+// OpenAI Chat streaming logprobs pairing & non-streaming multi-part merging
 // ============================================================================
 
 struct LogprobsTestAdapter;

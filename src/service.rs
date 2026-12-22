@@ -302,8 +302,9 @@ impl OmniferenceService {
 		.await
 	}
 
-	/// Counts input tokens for an Anthropic Messages payload without recording billable inference spend.
-	pub async fn count_tokens(&self, request: crate::types::CountTokensRequestIR) -> Result<crate::types::CountTokensResponse, crate::adapters::InferenceError> {
+	/// Counts the input tokens of a chat request with the provider's own counter. Counting is free, so nothing is
+	/// recorded, and middleware does not run.
+	pub async fn count_tokens(&self, request: crate::types::ChatRequestIR) -> Result<crate::types::CountTokensResponse, crate::adapters::InferenceError> {
 		self.router
 			.route_count_tokens(request)
 			.await

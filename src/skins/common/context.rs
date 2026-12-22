@@ -155,7 +155,7 @@ impl SkinContext {
 		}
 	}
 
-	pub async fn count_tokens(&self, request: crate::types::CountTokensRequestIR) -> Result<crate::types::CountTokensResponse, crate::adapters::InferenceError> {
+	pub async fn count_tokens(&self, request: crate::types::ChatRequestIR) -> Result<crate::types::CountTokensResponse, crate::adapters::InferenceError> {
 		match &self.operations {
 			Operations::Service(service) => service.count_tokens(request).await,
 			Operations::Router(router) => router.route_count_tokens(request).await.map_err(crate::adapters::InferenceError::from_handler_error),

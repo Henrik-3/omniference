@@ -1,0 +1,12 @@
+---
+source: tests/unit/case_matrix.rs
+description: anthropic_count_tokens/bedrock_converse/conversation
+input_file: tests/cases/anthropic_count_tokens/bedrock_converse/conversation/client_request.json
+---
+{
+  "body": {
+    "input_tokens": 455
+  },
+  "content_type": "application/json",
+  "status": 200
+}

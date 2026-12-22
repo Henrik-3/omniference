@@ -7,8 +7,7 @@ use crate::adapters::{
 	common::http::{provider_request, send_with_timeout, shared_http_client},
 };
 use crate::catalog::UsageBreakdown;
-use crate::types::{Embedding, EmbeddingInput, EmbeddingRequestIR, EmbeddingResponse, EmbeddingVector};
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use crate::types::{Embedding, EmbeddingInput, EmbeddingRequestIR, EmbeddingResponse};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -79,11 +78,7 @@ pub(super) async fn embeddings(adapter: &GeminiAdapter, request: EmbeddingReques
 		.enumerate()
 		.map(|(index, item)| Embedding {
 			index: index as u32,
-			embedding: if base64 {
-				EmbeddingVector::Base64(encode_floats(&item.values))
-			} else {
-				EmbeddingVector::Float(item.values)
-			},
+			embedding: crate::adapters::common::embedding_vector(item.values, base64),
 		})
 		.collect();
 	let raw = json!({
@@ -102,10 +97,4 @@ pub(super) async fn embeddings(adapter: &GeminiAdapter, request: EmbeddingReques
 		provider_cost: None,
 		raw,
 	})
-}
-
-/// OpenAI's `base64` encoding: the little-endian bytes of the float32 values.
-fn encode_floats(values: &[f32]) -> String {
-	let bytes: Vec<u8> = values.iter().flat_map(|value| value.to_le_bytes()).collect();
-	BASE64.encode(bytes)
 }

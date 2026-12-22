@@ -42,14 +42,10 @@ pub(super) fn events(
 	header_cost: Option<CostDetails>,
 	declared_tools: std::collections::HashSet<String>,
 	upstream_request_id: Option<String>,
-	rate_limit_headers: BTreeMap<String, String>,
 ) -> impl futures_util::Stream<Item = Result<StreamEvent, AdapterError>> {
 	async_stream::try_stream! {
 		if let Some(id) = upstream_request_id {
 			yield StreamEvent::UpstreamRequestId { id };
-		}
-		if !rate_limit_headers.is_empty() {
-			yield StreamEvent::UpstreamRateLimits { headers: rate_limit_headers };
 		}
 		let mut tool_calls_buffer: BTreeMap<u32, OpenAIToolCall> = BTreeMap::new();
 		let mut started_tool_calls = std::collections::BTreeSet::<u32>::new();

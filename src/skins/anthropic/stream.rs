@@ -38,6 +38,13 @@ struct QueuedTool {
 	ended: Option<String>,
 }
 
+enum Queued {
+	Tool(QueuedTool),
+	Text(String),
+	Thinking(String),
+	Reasoning(ReasoningBlock),
+}
+
 /// Renders neutral stream events as the Anthropic Messages event protocol.
 pub(super) struct MessageRenderer {
 	id: String,
@@ -47,8 +54,8 @@ pub(super) struct MessageRenderer {
 	open: Option<OpenBlock>,
 	/// The currently open `tool_use` block, streamed incrementally as deltas arrive.
 	active_tool: Option<ActiveTool>,
-	/// Parallel tool calls started while another `tool_use` block is open, drained FIFO.
-	queued_tools: std::collections::VecDeque<QueuedTool>,
+	/// Tool calls and output held while the open `tool_use` block is incomplete, drained FIFO.
+	queued: std::collections::VecDeque<Queued>,
 	/// A thinking block streamed from deltas has not been matched with its `ReasoningBlock` yet.
 	thinking_unmatched: bool,
 	tool_used: bool,
@@ -68,7 +75,7 @@ impl MessageRenderer {
 			index: 0,
 			open: None,
 			active_tool: None,
-			queued_tools: std::collections::VecDeque::new(),
+			queued: std::collections::VecDeque::new(),
 			thinking_unmatched: false,
 			tool_used: false,
 			finish: None,
@@ -210,26 +217,21 @@ impl MessageRenderer {
 		let Some(active) = self.active_tool.as_mut() else {
 			return;
 		};
+		active.buffered.push_str(chunk);
 		let emit = match active.mode {
 			ToolStreamMode::Streaming => Some(chunk.to_string()),
-			ToolStreamMode::Buffering => {
-				active.buffered.push_str(chunk);
-				None
-			}
-			ToolStreamMode::Undecided => {
-				active.buffered.push_str(chunk);
-				match active.buffered.chars().find(|ch| !ch.is_whitespace()) {
-					Some('{') => {
-						active.mode = ToolStreamMode::Streaming;
-						Some(std::mem::take(&mut active.buffered))
-					}
-					Some(_) => {
-						active.mode = ToolStreamMode::Buffering;
-						None
-					}
-					None => None,
+			ToolStreamMode::Buffering => None,
+			ToolStreamMode::Undecided => match active.buffered.chars().find(|ch| !ch.is_whitespace()) {
+				Some('{') => {
+					active.mode = ToolStreamMode::Streaming;
+					Some(active.buffered.clone())
 				}
-			}
+				Some(_) => {
+					active.mode = ToolStreamMode::Buffering;
+					None
+				}
+				None => None,
+			},
 		};
 		if let Some(partial_json) = emit {
 			self.delta(out, json!({"type": "input_json_delta", "partial_json": partial_json}));
@@ -248,15 +250,81 @@ impl MessageRenderer {
 		}
 	}
 
-	fn drain_queued_tools(&mut self, out: &mut Vec<(&'static str, Value)>) {
+	fn is_active_arguments_complete(active: &ActiveTool) -> bool {
+		matches!(active.mode, ToolStreamMode::Streaming) && serde_json::from_str::<Value>(&active.buffered).is_ok_and(|value| value.is_object())
+	}
+
+	fn release_complete_tool(&mut self, out: &mut Vec<(&'static str, Value)>) {
+		while self.active_tool.as_ref().is_some_and(Self::is_active_arguments_complete) {
+			self.close_block(out);
+			self.drain_queued(out);
+		}
+	}
+
+	fn enqueue(&mut self, item: Queued) {
+		match (self.queued.back_mut(), item) {
+			(Some(Queued::Text(previous)), Queued::Text(more)) => previous.push_str(&more),
+			(Some(Queued::Thinking(previous)), Queued::Thinking(more)) => previous.push_str(&more),
+			(_, item) => self.queued.push_back(item),
+		}
+	}
+
+	fn queued_tool_mut(&mut self, id: &str) -> Option<&mut QueuedTool> {
+		self.queued.iter_mut().find_map(|item| match item {
+			Queued::Tool(tool) if tool.id == id => Some(tool),
+			_ => None,
+		})
+	}
+
+	fn push_text(&mut self, out: &mut Vec<(&'static str, Value)>, text: String) {
+		if text.is_empty() {
+			return;
+		}
+		self.release_complete_tool(out);
+		if self.active_tool.is_some() {
+			self.enqueue(Queued::Text(text));
+		} else {
+			self.text(out, text);
+		}
+	}
+
+	fn push_thinking(&mut self, out: &mut Vec<(&'static str, Value)>, text: String) {
+		if text.is_empty() {
+			return;
+		}
+		self.release_complete_tool(out);
+		if self.active_tool.is_some() {
+			self.enqueue(Queued::Thinking(text));
+		} else {
+			self.thinking(out, text);
+		}
+	}
+
+	fn push_reasoning_block(&mut self, out: &mut Vec<(&'static str, Value)>, block: ReasoningBlock) {
+		self.release_complete_tool(out);
+		if self.active_tool.is_some() {
+			self.enqueue(Queued::Reasoning(block));
+		} else {
+			self.reasoning_block(out, block);
+		}
+	}
+
+	fn drain_queued(&mut self, out: &mut Vec<(&'static str, Value)>) {
 		while self.active_tool.is_none() {
-			let Some(queued) = self.queued_tools.pop_front() else {
+			let Some(item) = self.queued.pop_front() else {
 				break;
 			};
-			if let Some(ended_args) = queued.ended {
-				self.tool_block(out, queued.id, queued.name, ended_args);
-			} else {
-				self.open_active_tool(out, queued.id, queued.name, queued.buffered);
+			match item {
+				Queued::Tool(queued) => {
+					if let Some(ended_args) = queued.ended {
+						self.tool_block(out, queued.id, queued.name, ended_args);
+					} else {
+						self.open_active_tool(out, queued.id, queued.name, queued.buffered);
+					}
+				}
+				Queued::Text(text) => self.text(out, text),
+				Queued::Thinking(text) => self.thinking(out, text),
+				Queued::Reasoning(block) => self.reasoning_block(out, block),
 			}
 		}
 	}
@@ -271,9 +339,16 @@ impl MessageRenderer {
 			}
 			self.close_block(out);
 		}
-		while let Some(queued) = self.queued_tools.pop_front() {
-			let args = queued.ended.unwrap_or(queued.buffered);
-			self.tool_block(out, queued.id, queued.name, args);
+		while let Some(item) = self.queued.pop_front() {
+			match item {
+				Queued::Tool(queued) => {
+					let args = queued.ended.unwrap_or(queued.buffered);
+					self.tool_block(out, queued.id, queued.name, args);
+				}
+				Queued::Text(text) => self.text(out, text),
+				Queued::Thinking(text) => self.thinking(out, text),
+				Queued::Reasoning(block) => self.reasoning_block(out, block),
+			}
 		}
 		self.close_block(out);
 		out.push((
@@ -298,32 +373,33 @@ impl MessageRenderer {
 		}
 		self.start(&mut out);
 		match event {
-			StreamEvent::TextDelta { content } => self.text(&mut out, content),
+			StreamEvent::TextDelta { content } => self.push_text(&mut out, content),
 			StreamEvent::RefusalDelta { content } => {
 				self.finish.get_or_insert(FinishReason::ContentFilter);
-				self.text(&mut out, content)
+				self.push_text(&mut out, content)
 			}
-			StreamEvent::FinalMessage { content, .. } => self.text(&mut out, content),
-			StreamEvent::ReasoningDelta { content } => self.thinking(&mut out, content),
-			StreamEvent::ReasoningBlock { block } => self.reasoning_block(&mut out, block),
+			StreamEvent::FinalMessage { content, .. } => self.push_text(&mut out, content),
+			StreamEvent::ReasoningDelta { content } => self.push_thinking(&mut out, content),
+			StreamEvent::ReasoningBlock { block } => self.push_reasoning_block(&mut out, block),
 			StreamEvent::ToolCallStart { id, name, .. } => {
 				self.tool_used = true;
+				self.release_complete_tool(&mut out);
 				if self.active_tool.is_none() {
 					self.open_active_tool(&mut out, id, name, String::new());
 				} else {
-					self.queued_tools.push_back(QueuedTool {
+					self.enqueue(Queued::Tool(QueuedTool {
 						id,
 						name,
 						buffered: String::new(),
 						ended: None,
-					});
+					}));
 				}
 			}
 			StreamEvent::ToolCallDelta { id, args_delta_json } => {
 				let chunk = args_delta_json.as_str().map_or_else(|| args_delta_json.to_string(), str::to_string);
 				if self.active_tool.as_ref().is_some_and(|active| active.id == id) {
 					self.push_active_tool_chunk(&mut out, &chunk);
-				} else if let Some(queued) = self.queued_tools.iter_mut().find(|tool| tool.id == id) {
+				} else if let Some(queued) = self.queued_tool_mut(&id) {
 					queued.buffered.push_str(&chunk);
 				}
 			}
@@ -337,8 +413,8 @@ impl MessageRenderer {
 						}
 					}
 					self.close_block(&mut out);
-					self.drain_queued_tools(&mut out);
-				} else if let Some(queued) = self.queued_tools.iter_mut().find(|tool| tool.id == id) {
+					self.drain_queued(&mut out);
+				} else if let Some(queued) = self.queued_tool_mut(&id) {
 					queued.ended = Some(end_args);
 				}
 			}

@@ -1,0 +1,33 @@
+---
+source: tests/unit/case_matrix.rs
+description: anthropic_messages/bedrock_converse/adaptive_without_effort
+input_file: tests/cases/anthropic_messages/bedrock_converse/adaptive_without_effort/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "inferenceConfig": {
+          "maxTokens": 64
+        },
+        "messages": [
+          {
+            "content": [
+              {
+                "text": "hi"
+              }
+            ],
+            "role": "user"
+          }
+        ]
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/model/meta.llama3-3-70b-instruct-v1%3A0/converse"
+    }
+  ]
+}

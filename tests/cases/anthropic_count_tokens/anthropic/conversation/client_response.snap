@@ -1,0 +1,12 @@
+---
+source: tests/unit/case_matrix.rs
+description: anthropic_count_tokens/anthropic/conversation
+input_file: tests/cases/anthropic_count_tokens/anthropic/conversation/client_request.json
+---
+{
+  "body": {
+    "input_tokens": 402
+  },
+  "content_type": "application/json",
+  "status": 200
+}

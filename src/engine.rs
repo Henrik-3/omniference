@@ -110,6 +110,11 @@ impl OmniferenceEngine {
 		Ok(content)
 	}
 
+	/// Counts the input tokens of a chat request with the provider's own counter; a provider without one refuses.
+	pub async fn count_tokens(&self, request: ChatRequestIR) -> Result<crate::types::CountTokensResponse, crate::adapters::InferenceError> {
+		self.service.count_tokens(request).await
+	}
+
 	/// Generates an image, or edits the supplied input images when the operation is
 	/// [`crate::types::ImageOperation::Edit`]. Editing requires at least one input
 	/// image; validation, routing, and provider failures preserve their inference category.

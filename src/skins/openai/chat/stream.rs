@@ -243,7 +243,6 @@ pub(super) fn sse_stream(
 				| StreamEvent::OpenAIResponsesResponse { .. }
 				| StreamEvent::OpenAIResponsesEvent { .. }
 				| StreamEvent::UpstreamRequestId { .. }
-				| StreamEvent::UpstreamRateLimits { .. }
 				| StreamEvent::AnthropicMessage { .. }
 				| StreamEvent::AnthropicEvent { .. }
 				| StreamEvent::Cost { .. }
