@@ -111,6 +111,7 @@ fn responses_input_item_to_message(item: &ResponseInputItem) -> Option<Message> 
 				InputMessageContent::Text(text) => vec![ContentPart::Text(text.clone())],
 			},
 			name: None,
+			is_error: None,
 		}),
 		ResponseInputItem::FunctionCall(call) => Some(Message {
 			role: Role::Assistant,
@@ -120,6 +121,7 @@ fn responses_input_item_to_message(item: &ResponseInputItem) -> Option<Message> 
 				arguments: call.arguments.clone(),
 			}],
 			name: None,
+			is_error: None,
 		}),
 		ResponseInputItem::FunctionCallOutput(output) => Some(Message {
 			role: Role::Tool,
@@ -128,6 +130,7 @@ fn responses_input_item_to_message(item: &ResponseInputItem) -> Option<Message> 
 				InputMessageContent::Text(text) => vec![ContentPart::Text(text.clone())],
 			},
 			name: Some(output.call_id.clone()),
+			is_error: None,
 		}),
 		ResponseInputItem::CustomToolCall(call) => Some(Message {
 			role: Role::Assistant,
@@ -137,16 +140,19 @@ fn responses_input_item_to_message(item: &ResponseInputItem) -> Option<Message> 
 				arguments: crate::skins::openai::responses::tools::custom_call_arguments(&call.input),
 			}],
 			name: None,
+			is_error: None,
 		}),
 		ResponseInputItem::CustomToolCallOutput(output) => Some(Message {
 			role: Role::Tool,
 			parts: vec![ContentPart::Text(output.output.clone())],
 			name: Some(output.call_id.clone()),
+			is_error: None,
 		}),
 		ResponseInputItem::Reasoning(item) => Some(Message {
 			role: Role::Assistant,
 			parts: vec![ContentPart::Reasoning(responses_input_reasoning_block(item))],
 			name: None,
+			is_error: None,
 		}),
 		ResponseInputItem::AdditionalTools(item) => Some(Message {
 			role: Role::System,
@@ -159,6 +165,7 @@ fn responses_input_item_to_message(item: &ResponseInputItem) -> Option<Message> 
 				})
 				.collect(),
 			name: None,
+			is_error: None,
 		})
 		.filter(|message| !message.parts.is_empty()),
 		_ => None,
@@ -223,6 +230,7 @@ pub(super) fn external_to_ir_with_raw(req: OpenAIResponsesRequestPayload, model:
 				role: Role::System,
 				parts: vec![ContentPart::Text(instructions.clone())],
 				name: None,
+				is_error: None,
 			});
 		}
 
@@ -233,6 +241,7 @@ pub(super) fn external_to_ir_with_raw(req: OpenAIResponsesRequestPayload, model:
 						role: Role::User,
 						parts: vec![ContentPart::Text(text.clone())],
 						name: None,
+						is_error: None,
 					});
 				}
 				OpenAIInputMessage::Items(items) => {
@@ -258,6 +267,7 @@ pub(super) fn external_to_ir_with_raw(req: OpenAIResponsesRequestPayload, model:
 									InputMessageContent::Text(text) => vec![ContentPart::Text(text.clone())],
 								},
 								name: None,
+								is_error: None,
 							},
 						);
 					}
@@ -292,6 +302,7 @@ pub(super) fn external_to_ir_with_raw(req: OpenAIResponsesRequestPayload, model:
 						role: ir_role,
 						parts,
 						name: None,
+						is_error: None,
 					});
 				}
 				OpenAIInputMessage::UserMessage { content } => {
@@ -315,6 +326,7 @@ pub(super) fn external_to_ir_with_raw(req: OpenAIResponsesRequestPayload, model:
 						role: Role::User,
 						parts,
 						name: None,
+						is_error: None,
 					});
 				}
 				OpenAIInputMessage::AssistantMessage { content } => {
@@ -329,6 +341,7 @@ pub(super) fn external_to_ir_with_raw(req: OpenAIResponsesRequestPayload, model:
 						role: Role::Assistant,
 						parts,
 						name: None,
+						is_error: None,
 					});
 				}
 				OpenAIInputMessage::SystemMessage { content } => {
@@ -343,6 +356,7 @@ pub(super) fn external_to_ir_with_raw(req: OpenAIResponsesRequestPayload, model:
 						role: Role::System,
 						parts,
 						name: None,
+						is_error: None,
 					});
 				}
 				OpenAIInputMessage::DeveloperMessage { content } => {
@@ -357,6 +371,7 @@ pub(super) fn external_to_ir_with_raw(req: OpenAIResponsesRequestPayload, model:
 						role: Role::System,
 						parts,
 						name: None,
+						is_error: None,
 					});
 				}
 			}

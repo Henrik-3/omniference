@@ -126,42 +126,22 @@ impl OmniferenceServer {
 			config: self.security.clone(),
 			permits: Arc::new(Semaphore::new(self.security.max_concurrent_requests.max(1))),
 		};
+		let messages_limit = DefaultBodyLimit::max(self.security.max_messages_body_bytes);
 		let mut routes = Router::new()
 			.route("/health", get(|| async { StatusCode::OK }))
-			// OpenAI Responses API
-			.route("/api/openai/v1/responses", post(crate::skins::openai::OpenAIResponsesSkin::handle_responses))
-			.route("/api/openai-compatible/v1/chat/completions", post(crate::skins::openai::OpenAIChatSkin::handle_chat))
-			.route("/api/openai/v1/models", get(crate::skins::openai::OpenAIChatSkin::handle_models))
-			.route("/api/openai-compatible/v1/models", get(crate::skins::openai::OpenAIChatSkin::handle_models))
+			.nest("/v1", openai_v1_router(&self.security))
+			.nest("/api/openai/v1", openai_v1_router(&self.security))
+			.nest("/api/openai-compatible/v1", openai_v1_router(&self.security))
+			.nest("/api/anthropic/v1", anthropic_v1_router(&self.security))
+			// Mount Anthropic Messages endpoints directly under `/v1` without duplicating `GET /v1/models`.
 			.route(
-				"/api/anthropic/v1/messages",
-				post(crate::skins::AnthropicMessagesSkin::handle_messages).layer(DefaultBodyLimit::max(self.security.max_messages_body_bytes)),
+				"/v1/messages",
+				post(crate::skins::AnthropicMessagesSkin::handle_messages).layer(messages_limit),
 			)
-			.route("/api/anthropic/v1/models", get(crate::skins::AnthropicMessagesSkin::handle_models));
-		let image_limit = DefaultBodyLimit::max(self.security.max_image_body_bytes);
-		let audio_limit = DefaultBodyLimit::max(self.security.max_audio_body_bytes);
-		for prefix in ["/api/openai/v1", "/api/openai-compatible/v1"] {
-			routes = routes
-				.route(&format!("{prefix}/embeddings"), post(crate::skins::OpenAIEmbeddingsSkin::handle_embeddings))
-				.route(&format!("{prefix}/rerank"), post(crate::skins::OpenAIRerankSkin::handle_rerank))
-				.route(&format!("{prefix}/ocr"), post(crate::skins::OpenAIOcrSkin::handle_ocr).layer(image_limit))
-				.route(&format!("{prefix}/decisions"), post(crate::skins::OpenAIDecisionsSkin::handle_decisions))
-				.route(&format!("{prefix}/systemone"), post(crate::skins::SystemOneSkin::handle_systemone))
-				.route(&format!("{prefix}/images/generations"), post(crate::skins::OpenAIImagesSkin::handle_generations))
-				.route(
-					&format!("{prefix}/images/edits"),
-					post(crate::skins::OpenAIImagesSkin::handle_edits).layer(image_limit),
-				)
-				.route(
-					&format!("{prefix}/audio/transcriptions"),
-					post(crate::skins::OpenAIAudioSkin::handle_transcriptions).layer(audio_limit),
-				)
-				.route(
-					&format!("{prefix}/audio/translations"),
-					post(crate::skins::OpenAIAudioSkin::handle_translations).layer(audio_limit),
-				)
-				.route(&format!("{prefix}/audio/speech"), post(crate::skins::OpenAIAudioSkin::handle_speech));
-		}
+			.route(
+				"/v1/messages/count_tokens",
+				post(crate::skins::AnthropicMessagesSkin::handle_count_tokens).layer(messages_limit),
+			);
 		for custom_routes in &self.skin_routes {
 			routes = routes.merge(custom_routes.clone());
 		}
@@ -278,7 +258,7 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 }
 
 async fn enforce_security(State(state): State<SecurityState>, request: Request<axum::body::Body>, next: Next) -> Response {
-	let anthropic = request.uri().path().starts_with("/api/anthropic/");
+	let anthropic = is_anthropic_path(request.uri().path());
 	let reject = |status: StatusCode, message: &str, error_type: &str, code: &str| {
 		if anthropic {
 			(status, axum::Json(crate::skins::anthropic::anthropic_error_body(error_type, message))).into_response()
@@ -418,14 +398,59 @@ async fn skin_aware_error_handler(req: axum::extract::Request) -> impl axum::res
 	error_handler.handle_not_found()
 }
 
+/// Composable OpenAI `/v1` skin router for embedding under any prefix (e.g., `/v1` or `/api/openai/v1`).
+pub fn openai_v1_router(security: &ServerSecurityConfig) -> Router<crate::skins::common::context::SkinContext> {
+	let image_limit = DefaultBodyLimit::max(security.max_image_body_bytes);
+	let audio_limit = DefaultBodyLimit::max(security.max_audio_body_bytes);
+	Router::new()
+		.route("/chat/completions", post(crate::skins::openai::OpenAIChatSkin::handle_chat))
+		.route("/responses", post(crate::skins::openai::OpenAIResponsesSkin::handle_responses))
+		.route("/models", get(crate::skins::openai::OpenAIChatSkin::handle_models))
+		.route("/embeddings", post(crate::skins::OpenAIEmbeddingsSkin::handle_embeddings))
+		.route("/rerank", post(crate::skins::OpenAIRerankSkin::handle_rerank))
+		.route("/ocr", post(crate::skins::OpenAIOcrSkin::handle_ocr).layer(image_limit))
+		.route("/decisions", post(crate::skins::OpenAIDecisionsSkin::handle_decisions))
+		.route("/systemone", post(crate::skins::SystemOneSkin::handle_systemone))
+		.route("/images/generations", post(crate::skins::OpenAIImagesSkin::handle_generations))
+		.route("/images/edits", post(crate::skins::OpenAIImagesSkin::handle_edits).layer(image_limit))
+		.route(
+			"/audio/transcriptions",
+			post(crate::skins::OpenAIAudioSkin::handle_transcriptions).layer(audio_limit),
+		)
+		.route(
+			"/audio/translations",
+			post(crate::skins::OpenAIAudioSkin::handle_translations).layer(audio_limit),
+		)
+		.route("/audio/speech", post(crate::skins::OpenAIAudioSkin::handle_speech))
+}
+
+/// Composable Anthropic `/v1` skin router for embedding under any prefix (e.g., `/api/anthropic/v1`).
+pub fn anthropic_v1_router(security: &ServerSecurityConfig) -> Router<crate::skins::common::context::SkinContext> {
+	let messages_limit = DefaultBodyLimit::max(security.max_messages_body_bytes);
+	Router::new()
+		.route("/messages", post(crate::skins::AnthropicMessagesSkin::handle_messages).layer(messages_limit))
+		.route(
+			"/messages/count_tokens",
+			post(crate::skins::AnthropicMessagesSkin::handle_count_tokens).layer(messages_limit),
+		)
+		.route("/models", get(crate::skins::AnthropicMessagesSkin::handle_models))
+}
+
+/// Whether `path` targets the Anthropic Messages skin (including root `/v1/messages` and nested `/messages`).
+pub(crate) fn is_anthropic_path(path: &str) -> bool {
+	path.starts_with("/api/anthropic/")
+		|| path == "/v1/messages"
+		|| path.starts_with("/v1/messages/")
+		|| path == "/messages"
+		|| path.starts_with("/messages/")
+}
+
 /// The error handler of the protocol a request path belongs to, for errors raised before a skin's handler runs.
 fn error_handler_for_path(path: &str) -> Arc<dyn crate::skins::SkinErrorHandler + Send + Sync> {
-	if path.starts_with("/api/openai/v1/") || path.starts_with("/api/openai-compatible/v1/") {
-		Arc::new(crate::skins::OpenAIErrorHandler)
-	} else if path.starts_with("/api/anthropic/") {
+	if is_anthropic_path(path) {
 		Arc::new(crate::skins::AnthropicErrorHandler)
 	} else {
-		// Default to OpenAI handler for now
+		// Default to OpenAI handler for OpenAI `/v1/*`, `/api/openai*`, and unknown paths.
 		Arc::new(crate::skins::OpenAIErrorHandler)
 	}
 }

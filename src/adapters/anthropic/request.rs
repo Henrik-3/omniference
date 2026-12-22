@@ -30,13 +30,33 @@ pub(super) fn messages_wire_body(payload: &serde_json::Value) -> Result<Vec<u8>,
 }
 
 impl AnthropicAdapter {
-	pub(super) fn build_anthropic_request(&self, ir: &ChatRequestIR) -> Result<AnthropicMessagesRequest, AdapterError> {
+	fn reject_unsupported(ir: &ChatRequestIR) -> Result<(), AdapterError> {
 		if crate::adapters::common::requests_multiple_candidates(&ir.metadata) {
-			return Err(AdapterError::invalid("Anthropic Messages API returns a single completion and does not support n > 1"));
+			return Err(AdapterError::invalid(
+				"Anthropic Messages API returns a single completion and does not support n > 1",
+			));
 		}
-		if ir.sampling.logprobs.is_some() || ir.sampling.top_logprobs.is_some() {
-			return Err(AdapterError::invalid("Anthropic Messages API does not support logprobs"));
+		let sampling = &ir.sampling;
+		let unsupported = [
+			(sampling.logprobs.is_some() || sampling.top_logprobs.is_some(), "logprobs"),
+			(sampling.seed.is_some(), "seed"),
+			(
+				sampling.presence_penalty.is_some() || sampling.frequency_penalty.is_some(),
+				"presence_penalty and frequency_penalty",
+			),
+			(sampling.logit_bias.is_some(), "logit_bias"),
+			(ir.audio_output.is_some(), "audio output"),
+			(ir.web_search_options.is_some(), "web_search_options"),
+			(ir.prediction.is_some(), "prediction"),
+		];
+		match unsupported.iter().find(|(set, _)| *set) {
+			Some((_, name)) => Err(AdapterError::invalid(format!("Anthropic Messages API does not support {name}"))),
+			None => Ok(()),
 		}
+	}
+
+	pub(super) fn build_anthropic_request(&self, ir: &ChatRequestIR) -> Result<AnthropicMessagesRequest, AdapterError> {
+		Self::reject_unsupported(ir)?;
 
 		let mut system_prompt: Option<String> = None;
 		let mut messages: Vec<AnthropicMessage> = Vec::new();
@@ -194,7 +214,7 @@ impl AnthropicAdapter {
 						content: AnthropicMessageContent::Blocks(vec![AnthropicContentBlock::ToolResult {
 							tool_use_id,
 							content,
-							is_error: None,
+							is_error: msg.is_error,
 						}]),
 					});
 				}
@@ -235,13 +255,17 @@ impl AnthropicAdapter {
 			)
 		};
 
+		let disable_parallel_tool_use = (ir.sampling.parallel_tool_calls == Some(false)).then_some(true);
 		let tool_choice = match &ir.tool_choice {
-			ToolChoice::Auto => None, // Default behavior
+			ToolChoice::Auto => disable_parallel_tool_use.map(|_| AnthropicToolChoice::Auto { disable_parallel_tool_use }),
 			ToolChoice::None => Some(AnthropicToolChoice::None {}),
-			ToolChoice::Required => Some(AnthropicToolChoice::Any {}),
-			ToolChoice::Named(name) => Some(AnthropicToolChoice::Tool { name: name.clone() }),
-			ToolChoice::Allowed { mode, .. } if mode == "required" => Some(AnthropicToolChoice::Any {}),
-			ToolChoice::Allowed { .. } => Some(AnthropicToolChoice::Auto {}),
+			ToolChoice::Required => Some(AnthropicToolChoice::Any { disable_parallel_tool_use }),
+			ToolChoice::Named(name) => Some(AnthropicToolChoice::Tool {
+				name: name.clone(),
+				disable_parallel_tool_use,
+			}),
+			ToolChoice::Allowed { mode, .. } if mode == "required" => Some(AnthropicToolChoice::Any { disable_parallel_tool_use }),
+			ToolChoice::Allowed { .. } => Some(AnthropicToolChoice::Auto { disable_parallel_tool_use }),
 		}
 		.filter(|_| tools.is_some());
 
@@ -266,6 +290,7 @@ impl AnthropicAdapter {
 			},
 			temperature: ir.sampling.temperature,
 			top_p: ir.sampling.top_p,
+			top_k: ir.sampling.top_k,
 			stop_sequences: if ir.sampling.stop.is_empty() { None } else { Some(ir.sampling.stop.clone()) },
 			stream: Some(ir.stream),
 			tools,
@@ -429,8 +454,8 @@ impl AnthropicAdapter {
 							input,
 						})
 					}
-					ContentPart::BlobRef { .. } => None, // Not directly supported
-					ContentPart::Audio { .. } => None,   // Not supported by Anthropic
+					ContentPart::BlobRef { .. } => return Err(AdapterError::invalid("Anthropic Messages API does not support blob references")),
+					ContentPart::Audio { .. } => return Err(AdapterError::invalid("Anthropic Messages API does not support audio input")),
 					ContentPart::File { .. } => return Self::document_block(part),
 					ContentPart::Reasoning(_) => None, // Replayed as thinking blocks before other content
 					ContentPart::ToolReference { name } => Some(AnthropicContentBlock::ToolReference { tool_name: name.clone() }),

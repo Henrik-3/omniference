@@ -33,6 +33,8 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test --all-targets
+      - name: Doc tests
+        run: cargo test --doc
       - name: Clippy (all features)
         run: cargo clippy --all-targets --all-features -- -D warnings
       - name: Test Google authentication offline

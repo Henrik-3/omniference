@@ -162,6 +162,29 @@ impl OpenAIAdapter {
 					}
 				}
 
+				if msg.role == Role::Tool && msg.is_error == Some(true) {
+					if has_multipart {
+						if let Some(first_text) = content_parts.iter_mut().find_map(|p| (p.kind == "text").then_some(&mut p.text)).and_then(Option::as_mut) {
+							*first_text = format!("Error: {first_text}");
+						} else {
+							content_parts.insert(
+								0,
+								OpenAIContentPart {
+									kind: "text".to_string(),
+									text: Some("Error: ".to_string()),
+									image_url: None,
+									audio: None,
+									input_audio: None,
+									file: None,
+									extra: Default::default(),
+								},
+							);
+						}
+					} else {
+						text_content = format!("Error: {text_content}");
+					}
+				}
+
 				let content = if has_multipart {
 					Some(crate::OpenAIMessageContent::Parts(content_parts))
 				} else if !text_content.is_empty() {
@@ -330,17 +353,21 @@ impl OpenAIAdapter {
 				})
 			}),
 			service_tier: None,
-			reasoning_effort: ir.reasoning.as_ref().and_then(|r| {
-				r.effort.as_ref().and_then(|e| match e.as_str() {
-					"none" => Some(crate::types::OpenAIReasoningEffort::None),
-					"minimal" => Some(crate::types::OpenAIReasoningEffort::Minimal),
-					"low" => Some(crate::types::OpenAIReasoningEffort::Low),
-					"medium" => Some(crate::types::OpenAIReasoningEffort::Medium),
-					"high" => Some(crate::types::OpenAIReasoningEffort::High),
-					"xhigh" => Some(crate::types::OpenAIReasoningEffort::Xhigh),
-					"max" => Some(crate::types::OpenAIReasoningEffort::Max),
-					_ => None,
-				})
+			reasoning_effort: crate::adapters::common::reasoning::resolve_effort_for_target(
+				ir,
+				crate::adapters::common::reasoning::OPENAI_ALLOWED_EFFORTS,
+				crate::adapters::common::reasoning::DEFAULT_EFFORT_LADDER,
+				"Chat Completions does not support reasoning token budgets; use a reasoning effort",
+			)?
+			.and_then(|e| match e.as_str() {
+				"none" => Some(crate::types::OpenAIReasoningEffort::None),
+				"minimal" => Some(crate::types::OpenAIReasoningEffort::Minimal),
+				"low" => Some(crate::types::OpenAIReasoningEffort::Low),
+				"medium" => Some(crate::types::OpenAIReasoningEffort::Medium),
+				"high" => Some(crate::types::OpenAIReasoningEffort::High),
+				"xhigh" => Some(crate::types::OpenAIReasoningEffort::Xhigh),
+				"max" => Some(crate::types::OpenAIReasoningEffort::Max),
+				_ => None,
 			}),
 			verbosity: ir.metadata.get("verbosity").cloned(),
 			web_search_options: ir.web_search_options.as_ref().map(|options| OpenAIWebSearchOptions {

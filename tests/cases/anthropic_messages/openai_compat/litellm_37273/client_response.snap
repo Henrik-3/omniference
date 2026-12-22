@@ -41,7 +41,29 @@ input_file: tests/cases/anthropic_messages/openai_compat/litellm_37273/client_re
     {
       "data": {
         "delta": {
-          "partial_json": "{\"city\":\"Berlin\"}",
+          "partial_json": "{\"city\": ",
+          "type": "input_json_delta"
+        },
+        "index": 0,
+        "type": "content_block_delta"
+      },
+      "event": "content_block_delta"
+    },
+    {
+      "data": {
+        "delta": {
+          "partial_json": "\"Berlin\"",
+          "type": "input_json_delta"
+        },
+        "index": 0,
+        "type": "content_block_delta"
+      },
+      "event": "content_block_delta"
+    },
+    {
+      "data": {
+        "delta": {
+          "partial_json": "}",
           "type": "input_json_delta"
         },
         "index": 0,

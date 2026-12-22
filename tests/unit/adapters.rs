@@ -385,6 +385,8 @@ mod openai_chat_completions {
 			model_id: "openai-chat-test/gpt-5.6".to_string(),
 			input_modalities: vec![Modality::Text],
 			output_modalities: vec![Modality::Text],
+			capabilities: Vec::new(),
+			reasoning_budget: None,
 		}
 	}
 
@@ -451,6 +453,7 @@ mod openai_chat_completions {
 				role: omniference::types::Role::User,
 				parts: vec![omniference::types::ContentPart::Text("Hello".to_string())],
 				name: None,
+				is_error: None,
 			}],
 			..Default::default()
 		};
@@ -1019,16 +1022,19 @@ mod gemini_interactions {
 				role: Role::User,
 				parts: vec![ContentPart::Text("Weather?".to_string())],
 				name: None,
+				is_error: None,
 			},
 			Message {
 				role: Role::Assistant,
 				parts: assistant_parts,
 				name: None,
+				is_error: None,
 			},
 			Message {
 				role: Role::Tool,
 				parts: vec![ContentPart::Text("sunny".to_string())],
 				name: Some("call_1".to_string()),
+				is_error: None,
 			},
 		]
 	}
@@ -1135,6 +1141,7 @@ mod gemini_interactions {
 				file_data: Some(file_data.to_string()),
 			}],
 			name: None,
+			is_error: None,
 		}];
 		GeminiAdapter.execute_chat(chat, CancellationToken::new()).await?.collect::<Vec<_>>().await;
 		Ok(upstream.requests()[0].json.clone())
@@ -1196,11 +1203,14 @@ mod gemini_interactions {
 				model_id: "google/gemini-3.5-flash".to_string(),
 				input_modalities: vec![Modality::Text],
 				output_modalities: vec![Modality::Text],
+				capabilities: Vec::new(),
+				reasoning_budget: None,
 			},
 			messages: vec![Message {
 				role: Role::User,
 				parts: vec![ContentPart::Text("Hello".to_string())],
 				name: None,
+				is_error: None,
 			}],
 			stream,
 			..Default::default()
@@ -1227,11 +1237,13 @@ mod gemini_interactions {
 				role: Role::System,
 				parts: vec![ContentPart::Text("Be concise".to_string())],
 				name: None,
+				is_error: None,
 			},
 			Message {
 				role: Role::User,
 				parts: vec![ContentPart::Text("Weather?".to_string())],
 				name: None,
+				is_error: None,
 			},
 			Message {
 				role: Role::Assistant,
@@ -1241,11 +1253,13 @@ mod gemini_interactions {
 					arguments: "{\"city\":\"Berlin\"}".to_string(),
 				}],
 				name: None,
+				is_error: None,
 			},
 			Message {
 				role: Role::Tool,
 				parts: vec![ContentPart::Text("{\"temp\":20}".to_string())],
 				name: Some("call_weather".to_string()),
+				is_error: None,
 			},
 		];
 		request.tools = vec![ToolSpec::JsonSchema {
@@ -1349,6 +1363,8 @@ mod gemini_interactions {
 					model_id: "google/gemini-3.1-flash-image".to_string(),
 					input_modalities: vec![Modality::Text, Modality::Image],
 					output_modalities: vec![Modality::Image],
+					capabilities: Vec::new(),
+					reasoning_budget: None,
 				},
 				operation: ImageOperation::Edit,
 				prompt: "Edit this".to_string(),
@@ -1419,6 +1435,8 @@ mod gemini_interactions {
 				model_id: "gemini-embedding-001".to_string(),
 				input_modalities: vec![Modality::Text],
 				output_modalities: vec![Modality::Embeddings],
+				capabilities: Vec::new(),
+				reasoning_budget: None,
 			},
 			input: EmbeddingInput::Tokens(vec![1, 2, 3]),
 			dimensions: None,
@@ -1495,11 +1513,14 @@ mod unsupported_params_rejected {
 				model_id: "case/model".to_string(),
 				input_modalities: vec![Modality::Text],
 				output_modalities: vec![Modality::Text],
+				capabilities: Vec::new(),
+				reasoning_budget: None,
 			},
 			messages: vec![Message {
 				role: Role::User,
 				parts: vec![ContentPart::Text("Hello".to_string())],
 				name: None,
+				is_error: None,
 			}],
 			stream: false,
 			..Default::default()
@@ -1618,11 +1639,14 @@ mod anthropic_cache_usage {
 				model_id: "case/model".to_string(),
 				input_modalities: vec![Modality::Text],
 				output_modalities: vec![Modality::Text],
+				capabilities: Vec::new(),
+				reasoning_budget: None,
 			},
 			messages: vec![Message {
 				role: Role::User,
 				parts: vec![ContentPart::Text("Hello".to_string())],
 				name: None,
+				is_error: None,
 			}],
 			stream: false,
 			..Default::default()
@@ -1670,17 +1694,21 @@ mod anthropic_wire_key_order {
 				model_id: "case/model".to_string(),
 				input_modalities: vec![Modality::Text],
 				output_modalities: vec![Modality::Text],
+				capabilities: Vec::new(),
+				reasoning_budget: None,
 			},
 			messages: vec![
 				Message {
 					role: Role::System,
 					parts: vec![ContentPart::Text("Be brief.".to_string())],
 					name: None,
+					is_error: None,
 				},
 				Message {
 					role: Role::User,
 					parts: vec![ContentPart::Text("Hello".to_string())],
 					name: None,
+					is_error: None,
 				},
 			],
 			tools: vec![ToolSpec::JsonSchema {
@@ -1817,11 +1845,14 @@ mod parallel_tool_call_ordering {
 				model_id: "case/model".to_string(),
 				input_modalities: vec![Modality::Text],
 				output_modalities: vec![Modality::Text],
+				capabilities: Vec::new(),
+				reasoning_budget: None,
 			},
 			messages: vec![Message {
 				role: Role::User,
 				parts: vec![ContentPart::Text("Hello".to_string())],
 				name: None,
+				is_error: None,
 			}],
 			stream: true,
 			..Default::default()
@@ -1909,12 +1940,15 @@ mod responses_tool_history {
 				model_id: "case/model".to_string(),
 				input_modalities: vec![Modality::Text],
 				output_modalities: vec![Modality::Text],
+				capabilities: Vec::new(),
+				reasoning_budget: None,
 			},
 			messages: vec![
 				Message {
 					role: Role::User,
 					parts: vec![ContentPart::Text("Weather?".to_string())],
 					name: None,
+					is_error: None,
 				},
 				Message {
 					role: Role::Assistant,
@@ -1924,11 +1958,13 @@ mod responses_tool_history {
 						arguments: "{\"city\":\"Berlin\"}".to_string(),
 					}],
 					name: None,
+					is_error: None,
 				},
 				Message {
 					role: Role::Tool,
 					parts: vec![ContentPart::Text("{}".to_string())],
 					name: Some("get_weather:call_x".to_string()),
+					is_error: None,
 				},
 			],
 			tools: vec![ToolSpec::JsonSchema {
@@ -2016,11 +2052,14 @@ mod anthropic_thinking_and_cache {
 				model_id: "case/model".to_string(),
 				input_modalities: vec![Modality::Text],
 				output_modalities: vec![Modality::Text],
+				capabilities: Vec::new(),
+				reasoning_budget: None,
 			},
 			messages: vec![Message {
 				role: Role::User,
 				parts: vec![ContentPart::Text("Hello".to_string())],
 				name: None,
+				is_error: None,
 			}],
 			stream: false,
 			..Default::default()
@@ -2318,11 +2357,14 @@ mod responses_tool_choice_and_tolerance {
 				model_id: "case/model".to_string(),
 				input_modalities: vec![Modality::Text],
 				output_modalities: vec![Modality::Text],
+				capabilities: Vec::new(),
+				reasoning_budget: None,
 			},
 			messages: vec![Message {
 				role: Role::User,
 				parts: vec![ContentPart::Text("Hello".to_string())],
 				name: None,
+				is_error: None,
 			}],
 			stream,
 			..Default::default()
@@ -2487,11 +2529,14 @@ mod streamed_reasoning_fragments {
 				model_id: "case/model".to_string(),
 				input_modalities: vec![Modality::Text],
 				output_modalities: vec![Modality::Text],
+				capabilities: Vec::new(),
+				reasoning_budget: None,
 			},
 			messages: vec![Message {
 				role: Role::User,
 				parts: vec![ContentPart::Text("Hello".to_string())],
 				name: None,
+				is_error: None,
 			}],
 			stream: true,
 			..Default::default()
@@ -2557,11 +2602,14 @@ mod streamed_reasoning_fragments {
 				model_id: "case/model".to_string(),
 				input_modalities: vec![Modality::Text],
 				output_modalities: vec![Modality::Text],
+				capabilities: Vec::new(),
+				reasoning_budget: None,
 			},
 			messages: vec![Message {
 				role: Role::User,
 				parts: vec![ContentPart::Text("Hello".to_string())],
 				name: None,
+				is_error: None,
 			}],
 			stream: true,
 			..Default::default()
@@ -2621,11 +2669,14 @@ mod provider_reported_cost {
 				model_id: "m".to_string(),
 				input_modalities: vec![Modality::Text],
 				output_modalities: vec![Modality::Text],
+				capabilities: Vec::new(),
+				reasoning_budget: None,
 			},
 			messages: vec![Message {
 				role: Role::User,
 				parts: vec![ContentPart::Text("Hi".to_string())],
 				name: None,
+				is_error: None,
 			}],
 			stream,
 			..Default::default()
@@ -2832,6 +2883,8 @@ mod openai_rest_endpoints {
 			model_id: model_id.to_string(),
 			input_modalities: vec![Modality::Text],
 			output_modalities: vec![Modality::Embeddings],
+			capabilities: Vec::new(),
+			reasoning_budget: None,
 		}
 	}
 
@@ -3248,6 +3301,8 @@ mod openai_audio_endpoints {
 			model_id: model_id.to_string(),
 			input_modalities: vec![Modality::Audio],
 			output_modalities: vec![Modality::Text],
+			capabilities: Vec::new(),
+			reasoning_budget: None,
 		}
 	}
 
@@ -3567,6 +3622,8 @@ mod decision_endpoints {
 			model_id: model_id.to_string(),
 			input_modalities: vec![Modality::Text, Modality::Image],
 			output_modalities: vec![Modality::Text],
+			capabilities: Vec::new(),
+			reasoning_budget: None,
 		}
 	}
 
@@ -4044,6 +4101,8 @@ mod security_hardening_adapters {
 			model_id: model_id.to_string(),
 			input_modalities: vec![Modality::Text],
 			output_modalities: vec![Modality::Text],
+			capabilities: Vec::new(),
+			reasoning_budget: None,
 		}
 	}
 
@@ -4285,11 +4344,14 @@ mod security_hardening_adapters {
 						model_id: "m".to_string(),
 						input_modalities: vec![Modality::Text],
 						output_modalities: vec![Modality::Text],
+						capabilities: Vec::new(),
+						reasoning_budget: None,
 					},
 					messages: vec![Message {
 						role: Role::User,
 						parts: vec![ContentPart::Text("hi".to_string())],
 						name: None,
+						is_error: None,
 					}],
 					stream: false,
 					..Default::default()
@@ -4399,11 +4461,14 @@ mod perf_serialization_and_deserialization {
 				source_model: None,
 				input_modalities: Vec::new(),
 				output_modalities: Vec::new(),
+				capabilities: Vec::new(),
+				reasoning_budget: None,
 			},
 			messages: vec![Message {
 				role: Role::User,
 				parts: vec![ContentPart::Text("Hello".to_string())],
 				name: None,
+				is_error: None,
 			}],
 			stream,
 			..Default::default()

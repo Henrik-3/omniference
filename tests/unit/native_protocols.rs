@@ -55,11 +55,14 @@ fn ir(provider: ProviderConfig) -> ChatRequestIR {
 			model_id: "router/anthropic/claude-sonnet-4.5".to_string(),
 			input_modalities: vec![Modality::Text],
 			output_modalities: vec![Modality::Text],
+			capabilities: Vec::new(),
+			reasoning_budget: None,
 		},
 		messages: vec![Message {
 			role: Role::User,
 			parts: vec![ContentPart::Text("Hello".to_string())],
 			name: None,
+			is_error: None,
 		}],
 		..Default::default()
 	}

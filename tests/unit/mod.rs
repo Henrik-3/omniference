@@ -13,6 +13,7 @@ pub mod cancellation;
 pub mod case_matrix;
 pub mod case_matrix_live;
 pub mod catalog;
+pub mod competitor_parity;
 pub mod cost;
 pub mod date_suffixed_models;
 pub mod gateway_protocol;

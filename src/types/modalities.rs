@@ -402,3 +402,25 @@ impl ByteStreamResponse {
 		Ok(bytes.freeze())
 	}
 }
+
+/// Request IR for Anthropic `POST /v1/messages/count_tokens`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CountTokensRequestIR {
+	pub model: ModelRef,
+	pub body: serde_json::Value,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub anthropic_version: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub anthropic_beta: Option<String>,
+	#[serde(default)]
+	pub metadata: BTreeMap<String, String>,
+}
+
+/// Response for Anthropic `POST /v1/messages/count_tokens`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CountTokensResponse {
+	pub input_tokens: u32,
+	pub raw: serde_json::Value,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub request_id: Option<String>,
+}

@@ -104,6 +104,7 @@ pub(crate) fn hoist_tool_media(messages: &[crate::types::Message]) -> Vec<crate:
 				role: Role::User,
 				parts: std::mem::take(&mut media),
 				name: None,
+				is_error: None,
 			});
 		}
 		if msg.role != Role::Tool || !msg.parts.iter().any(is_media) {
@@ -125,6 +126,7 @@ pub(crate) fn hoist_tool_media(messages: &[crate::types::Message]) -> Vec<crate:
 			role: Role::User,
 			parts: media,
 			name: None,
+			is_error: None,
 		});
 	}
 	out

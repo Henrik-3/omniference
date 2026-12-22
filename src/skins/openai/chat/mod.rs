@@ -11,10 +11,33 @@ use axum::{extract::State, response::IntoResponse};
 
 use futures_util::StreamExt;
 
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 /// Skin for OpenAI Chat Completions API (/v1/chat/completions)
 pub struct OpenAIChatSkin;
+
+fn merge_choice_logprobs(target: &mut Option<serde_json::Value>, incoming: serde_json::Value) {
+	match (target.as_mut(), incoming) {
+		(Some(serde_json::Value::Object(existing)), serde_json::Value::Object(incoming_map)) => {
+			for (key, value) in incoming_map {
+				if matches!(key.as_str(), "content" | "refusal") {
+					if let serde_json::Value::Array(items) = value {
+						match existing.get_mut(&key) {
+							Some(serde_json::Value::Array(existing_items)) => existing_items.extend(items),
+							_ => {
+								existing.insert(key, serde_json::Value::Array(items));
+							}
+						}
+						continue;
+					}
+				}
+				existing.entry(key).or_insert(value);
+			}
+		}
+		(_, incoming) => *target = Some(incoming),
+	}
+}
 
 fn finish_reason_str(reason: crate::stream::FinishReason) -> &'static str {
 	match reason {
@@ -76,35 +99,39 @@ impl OpenAIChatSkin {
 				.and_then(|request| request.stream_options.as_ref())
 				.and_then(|options| options.include_usage)
 				.unwrap_or(false);
+			let expect_logprobs = ir.sampling.logprobs == Some(true) || ir.sampling.top_logprobs.is_some();
 			let stream = match ctx.execute_chat(ir).await {
 				Ok(stream) => stream,
 				Err(error) => return ctx.handle_inference_error(&error),
 			};
+			let (upstream_request_id, rate_limit_headers, stream) = crate::skins::openai::headers::peek_upstream_headers(stream).await;
 			let created = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-			let sse_stream = stream::sse_stream(stream, request_id, model_alias, created, include_usage);
+			let sse_stream = stream::sse_stream(stream, request_id.clone(), model_alias, created, include_usage, expect_logprobs);
 
-			axum::response::Sse::new(sse_stream).keep_alive(axum::response::sse::KeepAlive::new()).into_response()
+			let mut response = axum::response::Sse::new(sse_stream).keep_alive(axum::response::sse::KeepAlive::new()).into_response();
+			crate::skins::openai::headers::attach_openai_response_headers(&mut response, upstream_request_id.as_deref(), &request_id, &rate_limit_headers);
+			response
 		} else {
+			type OpenAIMetadataTuple = (Option<String>, Option<String>, Option<PromptTokensDetails>, Option<CompletionTokensDetails>);
+
+			struct RunOnceOutput {
+				content: String,
+				refusal: String,
+				logprobs: Option<serde_json::Value>,
+				tool_calls: Vec<OpenAIToolCall>,
+				usage: Option<(u32, u32)>,
+				raw_response: Option<serde_json::Value>,
+				openai_metadata: Option<OpenAIMetadataTuple>,
+				finish_reason: Option<crate::stream::FinishReason>,
+				reasoning_content: String,
+				reasoning_blocks: Vec<ReasoningBlock>,
+				annotations: Vec<serde_json::Value>,
+				upstream_request_id: Option<String>,
+				rate_limit_headers: BTreeMap<String, String>,
+			}
+
 			#[allow(clippy::result_large_err, reason = "the error is the HTTP response handlers return as is")]
-			async fn run_once(
-				ctx: &SkinContext,
-				ir: crate::ChatRequestIR,
-			) -> Result<
-				(
-					String,
-					String,
-					Option<serde_json::Value>,
-					Vec<OpenAIToolCall>,
-					Option<(u32, u32)>,
-					Option<serde_json::Value>,
-					Option<(Option<String>, Option<String>, Option<PromptTokensDetails>, Option<CompletionTokensDetails>)>,
-					Option<crate::stream::FinishReason>,
-					String,
-					Vec<ReasoningBlock>,
-					Vec<serde_json::Value>,
-				),
-				axum::response::Response,
-			> {
+			async fn run_once(ctx: &SkinContext, ir: crate::ChatRequestIR) -> Result<RunOnceOutput, axum::response::Response> {
 				let mut stream = ctx
 					.execute_chat(ir)
 					.await
@@ -121,14 +148,24 @@ impl OpenAIChatSkin {
 				let mut raw_response = None;
 				let mut openai_metadata = None;
 				let mut finish_reason = None;
+				let mut upstream_request_id = None;
+				let mut rate_limit_headers = BTreeMap::new();
 				while let Some(ev) = stream.next().await {
 					match ev {
+						StreamEvent::UpstreamRequestId { id } => {
+							if !id.is_empty() {
+								upstream_request_id = Some(id);
+							}
+						}
+						StreamEvent::UpstreamRateLimits { headers } => {
+							rate_limit_headers.extend(headers);
+						}
 						StreamEvent::TextDelta { content } => final_content.push_str(&content),
 						StreamEvent::RefusalDelta { content } => refusal.push_str(&content),
 						StreamEvent::ReasoningDelta { content } => reasoning_content.push_str(&content),
 						StreamEvent::ReasoningBlock { block } => reasoning_blocks.push(block),
 						StreamEvent::Annotation { annotation } => annotations.push(crate::stream::chat_annotation(&annotation)),
-						StreamEvent::Logprobs { logprobs: choice_logprobs } => logprobs = Some(choice_logprobs),
+						StreamEvent::Logprobs { logprobs: choice_logprobs } => merge_choice_logprobs(&mut logprobs, choice_logprobs),
 						StreamEvent::Tokens { input, output } => usage = Some((input, output)),
 						StreamEvent::ToolCallStart { id, name, .. } => {
 							tool_calls.push(OpenAIToolCall {
@@ -169,8 +206,8 @@ impl OpenAIChatSkin {
 						_ => {}
 					}
 				}
-				Ok((
-					final_content,
+				Ok(RunOnceOutput {
+					content: final_content,
 					refusal,
 					logprobs,
 					tool_calls,
@@ -181,7 +218,9 @@ impl OpenAIChatSkin {
 					reasoning_content,
 					reasoning_blocks,
 					annotations,
-				))
+					upstream_request_id,
+					rate_limit_headers,
+				})
 			}
 
 			let mut choices: Vec<OpenAIChoice> = Vec::new();
@@ -191,6 +230,8 @@ impl OpenAIChatSkin {
 			let mut service_tier = None;
 			let mut prompt_tokens_details = None;
 			let mut completion_tokens_details = None;
+			let mut upstream_request_id = None;
+			let mut rate_limit_headers = BTreeMap::new();
 			let runs = if ir.openai_chat_request.is_some() { 1 } else { n };
 
 			// A copy is made only for each further run, so a single run sends the request without one.
@@ -202,12 +243,34 @@ impl OpenAIChatSkin {
 				}
 				ir_i.metadata.insert("request_id".to_string(), Uuid::new_v4().to_string());
 				match run_once(&ctx, ir_i).await {
-					Ok((content, refusal, logprobs, tool_calls, usage, raw_response, metadata, finish_reason, reasoning_content, reasoning_blocks, annotations)) => {
+					Ok(RunOnceOutput {
+						content,
+						refusal,
+						logprobs,
+						tool_calls,
+						usage,
+						raw_response,
+						openai_metadata: metadata,
+						finish_reason,
+						reasoning_content,
+						reasoning_blocks,
+						annotations,
+						upstream_request_id: run_upstream_id,
+						rate_limit_headers: run_rate_limits,
+					}) => {
+						if run_upstream_id.is_some() {
+							upstream_request_id = run_upstream_id;
+						}
+						if !run_rate_limits.is_empty() {
+							rate_limit_headers = run_rate_limits;
+						}
 						if let Some(raw_response) = raw_response {
 							if let Some(error) = crate::skins::openai::errors::upstream_payload_error(&raw_response) {
 								return ctx.handle_inference_error(&error);
 							}
-							return axum::Json(raw_response).into_response();
+							let mut response = axum::Json(raw_response).into_response();
+							crate::skins::openai::headers::attach_openai_response_headers(&mut response, upstream_request_id.as_deref(), &request_id, &rate_limit_headers);
+							return response;
 						}
 						if let Some((inp, out)) = usage {
 							agg_input += inp;
@@ -248,7 +311,7 @@ impl OpenAIChatSkin {
 			}
 
 			let response = OpenAIChatResponse {
-				id: request_id,
+				id: request_id.clone(),
 				object: "chat.completion".to_string(),
 				created: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(),
 				model: model_alias.clone(),
@@ -280,7 +343,9 @@ impl OpenAIChatSkin {
 				system_fingerprint,
 			};
 
-			axum::Json(response).into_response()
+			let mut http_response = axum::Json(response).into_response();
+			crate::skins::openai::headers::attach_openai_response_headers(&mut http_response, upstream_request_id.as_deref(), &request_id, &rate_limit_headers);
+			http_response
 		}
 	}
 

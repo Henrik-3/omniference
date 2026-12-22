@@ -61,12 +61,15 @@
 //!         model_id: "llama3.2".to_string(),
 //!         input_modalities: vec![Modality::Text],
 //!         output_modalities: vec![Modality::Text],
+//!         capabilities: Vec::new(),
+//!         reasoning_budget: None,
 //!         source_model: None,
 //!     };
 //!     request.messages.push(Message {
 //!         role: Role::User,
 //!         parts: vec![ContentPart::Text("Hello!".to_string())],
 //!         name: None,
+//!         is_error: None,
 //!     });
 //!     
 //!     // Execute chat
@@ -118,3 +121,7 @@ pub use server::*;
 pub use service::*;
 pub use stream::*;
 pub use types::*;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme_doctests {}

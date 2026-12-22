@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 fn message(role: Role, parts: Vec<ContentPart>) -> Message {
-	Message { role, parts, name: None }
+	Message { role, parts, name: None, is_error: None }
 }
 
 fn text(role: Role, text: &str) -> Message {
@@ -210,11 +210,13 @@ async fn tool_calls_and_results() {
 						},
 					],
 					name: Some("functions.a:0".to_string()),
+					is_error: None,
 				},
 				Message {
 					role: Role::Tool,
 					parts: vec![],
 					name: Some("b".to_string()),
+					is_error: None,
 				},
 				text(Role::User, "next"),
 			],
@@ -326,8 +328,13 @@ async fn application_profile_takes_its_reasoning_field_from_the_source_model() {
 #[tokio::test]
 async fn reasoning_the_model_cannot_take_is_invalid() {
 	refused(reasoning("meta.llama3-3-70b-instruct-v1:0", Some("high"), None)).await;
-	refused(reasoning("anthropic.claude:0", Some("high"), None)).await;
-	refused(reasoning("amazon.nova-2-lite-v1:0", None, Some(2048))).await;
+	// With strict_reasoning_budget enabled, Nova refuses budget_tokens instead of translating.
+	refused(|u| {
+		let mut ir = reasoning("amazon.nova-2-lite-v1:0", None, Some(2048))(u);
+		ir.model.provider.endpoint.options.strict_reasoning_budget = true;
+		ir
+	})
+	.await;
 	refused(reasoning("amazon.nova-2-lite-v1:0", Some("max"), None)).await;
 	refused(|u| {
 		let mut ir = reasoning("amazon.nova-2-lite-v1:0", Some("high"), None)(u);
@@ -335,6 +342,22 @@ async fn reasoning_the_model_cannot_take_is_invalid() {
 		ir
 	})
 	.await;
+	// Claude translates effort -> budget_tokens; Nova translates budget_tokens -> effort (clamping high -> medium when max_tokens is set).
+	let claude_body = sent(reasoning("anthropic.claude:0", Some("high"), None)).await;
+	assert_eq!(
+		claude_body["additionalModelRequestFields"],
+		json!({"thinking": {"type": "enabled", "budget_tokens": 16384}})
+	);
+	let nova_translated = sent(|u| {
+		let mut ir = reasoning("amazon.nova-2-lite-v1:0", None, Some(16384))(u);
+		ir.sampling.max_tokens = Some(1024);
+		ir
+	})
+	.await;
+	assert_eq!(
+		nova_translated["additionalModelRequestFields"],
+		json!({"reasoningConfig": {"type": "enabled", "maxReasoningEffort": "medium"}})
+	);
 	let body = sent(|u| {
 		let mut ir = reasoning("amazon.nova-2-lite-v1:0", Some("medium"), None)(u);
 		ir.sampling.max_tokens = Some(1024);
@@ -371,11 +394,13 @@ fn tool_round(choice: ToolChoice, tools: Vec<ToolSpec>) -> impl FnOnce(&FakeUpst
 						},
 					],
 					name: Some("a".to_string()),
+					is_error: None,
 				},
 				Message {
 					role: Role::Tool,
 					parts: vec![],
 					name: Some("a".to_string()),
+					is_error: None,
 				},
 				text(Role::User, "next"),
 			],

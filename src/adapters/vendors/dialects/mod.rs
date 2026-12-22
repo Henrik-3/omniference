@@ -75,6 +75,11 @@ pub trait ResponsesDialect: Send + Sync {
 	fn takes_reasoning_budget(&self) -> bool {
 		false
 	}
+
+	/// Whether `patch_request` forwards `stop`, `presence_penalty`, and `frequency_penalty`.
+	fn takes_stop_and_penalties(&self) -> bool {
+		false
+	}
 }
 
 pub trait MessagesDialect: Send + Sync {

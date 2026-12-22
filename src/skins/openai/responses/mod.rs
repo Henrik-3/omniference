@@ -205,13 +205,14 @@ impl OpenAIResponsesSkin {
 				Ok(stream) => stream,
 				Err(error) => return ctx.handle_inference_error(&error),
 			};
+			let (upstream_request_id, rate_limit_headers, stream) = crate::skins::openai::headers::peek_upstream_headers(stream).await;
 			let created_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
 			let message_id = format!("msg_{}", Uuid::new_v4().to_string().replace('-', ""));
 
 			let sse_stream = stream::sse_stream(
 				stream,
 				stream::StreamContext {
-					request_id,
+					request_id: request_id.clone(),
 					model_alias,
 					message_id,
 					created_at,
@@ -221,7 +222,9 @@ impl OpenAIResponsesSkin {
 				},
 			);
 
-			axum::response::Sse::new(sse_stream).keep_alive(axum::response::sse::KeepAlive::new()).into_response()
+			let mut response = axum::response::Sse::new(sse_stream).keep_alive(axum::response::sse::KeepAlive::new()).into_response();
+			crate::skins::openai::headers::attach_openai_response_headers(&mut response, upstream_request_id.as_deref(), &request_id, &rate_limit_headers);
+			response
 		} else {
 			let mut stream = match ctx.execute_chat(ir).await {
 				Ok(stream) => stream,
@@ -243,9 +246,19 @@ impl OpenAIResponsesSkin {
 			let mut service_tier = None;
 			let mut finish_reason = None::<crate::stream::FinishReason>;
 			let mut raw_response = None;
+			let mut upstream_request_id = None;
+			let mut rate_limit_headers = BTreeMap::new();
 
 			while let Some(ev) = stream.next().await {
 				match ev {
+					StreamEvent::UpstreamRequestId { id } => {
+						if !id.is_empty() {
+							upstream_request_id = Some(id);
+						}
+					}
+					StreamEvent::UpstreamRateLimits { headers } => {
+						rate_limit_headers.extend(headers);
+					}
 					StreamEvent::TextDelta { content } => {
 						final_content.push_str(&content);
 					}
@@ -325,7 +338,9 @@ impl OpenAIResponsesSkin {
 				if let Some(error) = crate::skins::openai::errors::upstream_payload_error(&raw_response) {
 					return ctx.handle_inference_error(&error);
 				}
-				return axum::Json(raw_response).into_response();
+				let mut response = axum::Json(raw_response).into_response();
+				crate::skins::openai::headers::attach_openai_response_headers(&mut response, upstream_request_id.as_deref(), &request_id, &rate_limit_headers);
+				return response;
 			}
 
 			let response_settings = response_settings.expect("non-streaming request settings should be retained");
@@ -401,7 +416,7 @@ impl OpenAIResponsesSkin {
 			}
 
 			let response = OpenAIResponsesResponse {
-				id: request_id,
+				id: request_id.clone(),
 				object: "response".to_string(),
 				created_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64,
 				status: if incomplete { ResponseStatus::Incomplete } else { ResponseStatus::Completed },
@@ -459,13 +474,15 @@ impl OpenAIResponsesSkin {
 				user: None,
 			};
 
-			if client_tools.is_empty() {
+			let mut http_response = if client_tools.is_empty() {
 				axum::Json(response).into_response()
 			} else {
 				let mut body = serde_json::to_value(&response).unwrap_or_default();
 				client_tools.restore_output(&mut body);
 				axum::Json(body).into_response()
-			}
+			};
+			crate::skins::openai::headers::attach_openai_response_headers(&mut http_response, upstream_request_id.as_deref(), &request_id, &rate_limit_headers);
+			http_response
 		}
 	}
 }

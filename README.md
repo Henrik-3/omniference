@@ -32,7 +32,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-omniference = "0.1.0"
+omniference = "0.17.0"
 ```
 
 ### Usage Examples
@@ -41,117 +41,168 @@ omniference = "0.1.0"
 
 Use Omniference as a library in any async context:
 
-```rust
-use omniference::{OmniferenceEngine, types::{ProviderConfig, ProviderKind, ProviderEndpoint}};
-use std::sync::Arc;
+```rust,no_run
+use futures_util::StreamExt;
+use omniference::{
+    OmniferenceEngine,
+    stream::StreamEvent,
+    types::{
+        ChatRequestIR, ContentPart, Message, Modality, ModelRef, ProviderConfig,
+        ProviderEndpoint, ProviderKind, Role,
+    },
+};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Create engine
     let mut engine = OmniferenceEngine::new();
-    
-    // Register provider
-    engine.register_provider(ProviderConfig {
+
+    // Register provider (Ollama exposes an OpenAI-compatible API)
+    let provider = ProviderConfig {
         name: "ollama".to_string(),
         endpoint: ProviderEndpoint {
-            kind: ProviderKind::Ollama,
+            kind: ProviderKind::OpenAICompat,
             base_url: "http://localhost:11434".to_string(),
             api_key: None,
             extra_headers: std::collections::BTreeMap::new(),
-            timeout: Some(30000),
+            timeout: Some(30_000),
+            reported_cost: None,
+            protocols: Vec::new(),
+            chat_protocol: None,
+            paths: Default::default(),
+            options: Default::default(),
         },
+        catalog_provider_slug: None,
+        profile: None,
+        resolved_profile: None,
         enabled: true,
-    }).await?;
-    
-    // Create chat request
-    let request = omniference::types::ChatRequestIR {
-        model: omniference::types::ModelRef {
-            alias: "llama3.2".to_string(),
-            provider: engine.list_models().await[0].provider.clone(),
-        },
-        messages: vec![
-            omniference::types::Message {
-                role: "user".to_string(),
-                content: "Hello! How are you?".to_string(),
-            },
-        ],
-        metadata: std::collections::HashMap::new(),
-        stream: false,
     };
-    
-    // Execute chat
-    let response = engine.chat_complete(request).await?;
-    println!("Response: {}", response);
-    
+    engine
+        .register_provider(provider.clone())
+        .await
+        .map_err(anyhow::Error::new)?;
+
+    // Create chat request
+    let mut request = ChatRequestIR::default();
+    request.model = ModelRef {
+        alias: "llama3.2".to_string(),
+        provider,
+        model_id: "llama3.2".to_string(),
+        input_modalities: vec![Modality::Text],
+        output_modalities: vec![Modality::Text],
+        capabilities: Vec::new(),
+        reasoning_budget: None,
+        source_model: None,
+    };
+    request.messages.push(Message {
+        role: Role::User,
+        parts: vec![ContentPart::Text("Hello! How are you?".to_string())],
+        name: None,
+        is_error: None,
+    });
+
+    // Execute chat stream
+    let mut stream = engine.chat(request).await.map_err(anyhow::Error::new)?;
+    while let Some(event) = stream.next().await {
+        if let StreamEvent::TextDelta { content } = event {
+            print!("{content}");
+        }
+    }
+
     Ok(())
 }
 ```
 
 #### 2. Standalone HTTP Server
 
-Run as a standalone HTTP server with OpenAI-compatible API:
+Run as a standalone HTTP server with OpenAI-compatible and Anthropic-compatible APIs:
 
-```rust
-use omniference::{server::OmniferenceServer, types::{ProviderConfig, ProviderKind, ProviderEndpoint}};
-use std::sync::Arc;
+```rust,no_run
+use omniference::{
+    server::OmniferenceServer,
+    types::{ProviderConfig, ProviderEndpoint, ProviderKind},
+};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let mut server = OmniferenceServer::new();
-    
-    server.add_provider(ProviderConfig {
-        name: "ollama".to_string(),
-        endpoint: ProviderEndpoint {
-            kind: ProviderKind::Ollama,
-            base_url: "http://localhost:11434".to_string(),
-            api_key: None,
-            extra_headers: std::collections::BTreeMap::new(),
-            timeout: Some(30000),
-        },
-        enabled: true,
-    }).await?;
-    
-    server.run("0.0.0.0:8080").await
+
+    server
+        .add_provider(ProviderConfig {
+            name: "ollama".to_string(),
+            endpoint: ProviderEndpoint {
+                kind: ProviderKind::OpenAICompat,
+                base_url: "http://localhost:11434".to_string(),
+                api_key: None,
+                extra_headers: std::collections::BTreeMap::new(),
+                timeout: Some(30_000),
+                reported_cost: None,
+                protocols: Vec::new(),
+                chat_protocol: None,
+                paths: Default::default(),
+                options: Default::default(),
+            },
+            catalog_provider_slug: None,
+            profile: None,
+            resolved_profile: None,
+            enabled: true,
+        })
+        .await?;
+
+    server.run("127.0.0.1:8080").await
 }
 ```
 
+> **Security note:** Examples bind to loopback (`127.0.0.1`). Before binding to a public interface (such as `0.0.0.0`), configure authentication and limits via `ServerSecurityConfig` (`OmniferenceServer::with_security_config`).
+
 #### 3. Embedded in Existing Axum Application
 
-Integrate into an existing Axum application:
+Integrate into an existing Axum application (or mount individual protocol routers with `openai_v1_router` and `anthropic_v1_router`):
 
-```rust
+```rust,no_run
 use axum::{routing::get, Router};
-use omniference::{server::OmniferenceServer, types::{ProviderConfig, ProviderKind, ProviderEndpoint}};
-use std::sync::Arc;
+use omniference::{
+    server::OmniferenceServer,
+    types::{ProviderConfig, ProviderEndpoint, ProviderKind},
+};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Your existing app
-    let app = Router::new()
-        .route("/", get(|| async { "Welcome to my app!" }));
-    
+    let app = Router::new().route("/", get(|| async { "Welcome to my app!" }));
+
     // Add Omniference
     let mut omniference_server = OmniferenceServer::new();
-    
-    omniference_server.add_provider(ProviderConfig {
-        name: "ollama".to_string(),
-        endpoint: ProviderEndpoint {
-            kind: ProviderKind::Ollama,
-            base_url: "http://localhost:11434".to_string(),
-            api_key: None,
-            extra_headers: std::collections::BTreeMap::new(),
-            timeout: Some(30000),
-        },
-        enabled: true,
-    }).await?;
-    
+
+    omniference_server
+        .add_provider(ProviderConfig {
+            name: "ollama".to_string(),
+            endpoint: ProviderEndpoint {
+                kind: ProviderKind::OpenAICompat,
+                base_url: "http://localhost:11434".to_string(),
+                api_key: None,
+                extra_headers: std::collections::BTreeMap::new(),
+                timeout: Some(30_000),
+                reported_cost: None,
+                protocols: Vec::new(),
+                chat_protocol: None,
+                paths: Default::default(),
+                options: Default::default(),
+            },
+            catalog_provider_slug: None,
+            profile: None,
+            resolved_profile: None,
+            enabled: true,
+        })
+        .await?;
+
     // Mount Omniference under /ai
     let app = app.nest("/ai", omniference_server.app());
-    
-    // Run combined app
-    let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await?;
+
+    // Run combined app on loopback
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000").await?;
     axum::serve(listener, app).await?;
-    
+
     Ok(())
 }
 ```
@@ -166,16 +217,23 @@ The crate includes several examples:
 
 ## API Endpoints
 
-When running as a server, Omniference provides:
+When running as a server, Omniference exposes standard `/v1/*` routes alongside the `/api/*` prefixed routes:
 
-- `POST /api/openai/v1/responses` - OpenAI Responses API (new, OpenAI-only)
-- `GET /api/openai/v1/models` - List available models
-- `POST /api/openai-compatible/v1/chat/completions` - OpenAI-compatible Chat Completions
-- `GET /api/openai-compatible/v1/models` - OpenAI-compatible models endpoint
-- `POST /api/anthropic/v1/messages` - Anthropic Messages API (forwarded unchanged to Anthropic providers, translated for the others)
-- `GET /api/anthropic/v1/models` - Chat models in the Anthropic Models API shape
+- **Standard `/v1` routes**:
+  - `POST /v1/chat/completions` - OpenAI Chat Completions
+  - `POST /v1/responses` - OpenAI Responses API
+  - `POST /v1/messages` - Anthropic Messages API
+  - `POST /v1/messages/count_tokens` - Anthropic token counting (forwarded natively to Anthropic, estimated locally for other providers)
+  - `GET /v1/models` - List available models
+  - `POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/images/edits`, `POST /v1/audio/transcriptions`, `POST /v1/audio/translations`, `POST /v1/audio/speech`, `POST /v1/rerank`, `POST /v1/ocr`, `POST /v1/decisions`, `POST /v1/systemone`
+- **Prefixed `/api/*` routes**:
+  - `POST /api/openai/v1/chat/completions`, `POST /api/openai/v1/responses`, `GET /api/openai/v1/models` (plus embeddings, images, audio, rerank, OCR, decisions, systemone)
+  - `POST /api/openai-compatible/v1/chat/completions`, `GET /api/openai-compatible/v1/models` (plus embeddings, images, audio, rerank, OCR, decisions, systemone)
+  - `POST /api/anthropic/v1/messages`, `POST /api/anthropic/v1/messages/count_tokens`, `GET /api/anthropic/v1/models`
 
-To point Claude Code at Omniference, set `ANTHROPIC_BASE_URL=http://<host>:<port>/api/anthropic` and pass the server's bearer token as `ANTHROPIC_AUTH_TOKEN` (or `ANTHROPIC_API_KEY`, sent as `x-api-key`).
+Standard OpenAI SDKs work out of the box with `OPENAI_BASE_URL=http://<host>:<port>/v1`. To point Claude Code at Omniference, set `ANTHROPIC_BASE_URL=http://<host>:<port>` (or `http://<host>:<port>/api/anthropic`) and pass the server's bearer token as `ANTHROPIC_AUTH_TOKEN` (or `ANTHROPIC_API_KEY`, sent as `x-api-key`).
+
+When embedding into an existing Axum router, you can also compose individual skins directly via `omniference::server::openai_v1_router` and `omniference::server::anthropic_v1_router`.
 
 ## Configuration
 
@@ -183,7 +241,7 @@ To point Claude Code at Omniference, set `ANTHROPIC_BASE_URL=http://<host>:<port
 
 Examples read configuration from environment variables. Copy `.env.example` to `.env` and set values as needed:
 
-```
+```bash
 cp .env.example .env
 # then edit .env
 ```
@@ -199,10 +257,12 @@ Key variables:
 Configure providers with custom endpoints and settings:
 
 ```rust
-ProviderConfig {
+use omniference::types::{ProviderConfig, ProviderEndpoint, ProviderKind};
+
+let _config = ProviderConfig {
     name: "my-ollama".to_string(),
     endpoint: ProviderEndpoint {
-        kind: ProviderKind::Ollama,
+        kind: ProviderKind::OpenAICompat,
         base_url: "http://custom-server:11434".to_string(),
         api_key: Some("your-api-key".to_string()),
         extra_headers: {
@@ -210,10 +270,18 @@ ProviderConfig {
             headers.insert("Custom-Header".to_string(), "value".to_string());
             headers
         },
-        timeout: Some(60000),
+        timeout: Some(60_000),
+        reported_cost: None,
+        protocols: Vec::new(),
+        chat_protocol: None,
+        paths: Default::default(),
+        options: Default::default(),
     },
+    catalog_provider_slug: None,
+    profile: None,
+    resolved_profile: None,
     enabled: true,
-}
+};
 ```
 
 ### Vendor Profiles

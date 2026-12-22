@@ -92,6 +92,7 @@ impl ProviderKind {
 		match self {
 			Self::OpenRouter => &[Protocol::Images, Protocol::ImageEdits],
 			Self::Google => &[Protocol::Embeddings, Protocol::Images, Protocol::ImageEdits],
+			Self::Bedrock => &[Protocol::Embeddings, Protocol::Images],
 			_ => &[],
 		}
 	}
@@ -144,6 +145,10 @@ pub struct EndpointOptions {
 	/// [`crate::catalog::PRICING_REGIONS`] such as `us` or `eu`. `None` is `global`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub region: Option<String>,
+	/// When true, reject `reasoning.budget_tokens` on effort-only targets with HTTP 400
+	/// instead of translating it to a catalog-backed effort tier.
+	#[serde(default)]
+	pub strict_reasoning_budget: bool,
 }
 
 /// AWS SigV4 credentials for Amazon Bedrock. Never serialized; secrets are redacted from `Debug`.
@@ -665,6 +670,10 @@ pub struct ModelRef {
 	pub output_modalities: Vec<Modality>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub source_model: Option<String>,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub capabilities: Vec<ModelCapabilities>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub reasoning_budget: Option<ReasoningBudget>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -1098,6 +1107,8 @@ pub struct Message {
 	pub role: Role,
 	pub parts: Vec<ContentPart>,
 	pub name: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub is_error: Option<bool>,
 }
 
 /// Gateway-agnostic provider-routing preferences.
@@ -1195,6 +1206,8 @@ impl Default for ChatRequestIR {
 				model_id: String::new(),
 				input_modalities: vec![Modality::Text],
 				output_modalities: vec![Modality::Text],
+				capabilities: Vec::new(),
+				reasoning_budget: None,
 			},
 			messages: Vec::new(),
 			tools: Vec::new(),

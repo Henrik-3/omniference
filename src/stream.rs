@@ -80,6 +80,10 @@ pub enum StreamEvent {
 	UpstreamRequestId {
 		id: String,
 	},
+	/// Allowlisted OpenAI rate-limit and retry-after headers from the upstream response, emitted before body events.
+	UpstreamRateLimits {
+		headers: std::collections::BTreeMap<String, String>,
+	},
 	/// Raw Anthropic Messages response, emitted when the request carried `anthropic_messages_request`.
 	AnthropicMessage {
 		response: serde_json::Value,

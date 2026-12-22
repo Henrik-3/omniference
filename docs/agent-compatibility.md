@@ -41,13 +41,13 @@ Each adapter link opens its saved requests, upstream payloads and client snapsho
 | Adapter | Reasoning replay | Deferred tools | Files | Example 400 |
 | --- | --- | --- | --- | --- |
 | [anthropic](../tests/cases/anthropic_messages/anthropic) | Forward signed blocks | Forward references | Forward | [Invalid signature](../tests/cases/anthropic_messages/anthropic/litellm_52053) |
-| [openai_responses](../tests/cases/anthropic_messages/openai_responses) | Provider envelope | References rejected | [PDF result](../tests/cases/anthropic_messages/openai_responses/tool_result_image_pdf) | [Explicit thinking budget](../tests/cases/anthropic_messages/openai_responses/litellm_25666) |
+| [openai_responses](../tests/cases/anthropic_messages/openai_responses) | Provider envelope | References rejected | [PDF result](../tests/cases/anthropic_messages/openai_responses/tool_result_image_pdf) | Explicit thinking budget (strict mode) |
 | [openrouter](../tests/cases/anthropic_messages/openrouter) | Provider envelope | References rejected | — | Unsupported server tool |
 | [openai_compat](../tests/cases/anthropic_messages/openai_compat) | [Thinking to reasoning text](../tests/cases/anthropic_messages/openai_compat/litellm_28045) | [References rejected](../tests/cases/anthropic_messages/openai_compat/litellm_39741) | [PDF result](../tests/cases/anthropic_messages/openai_compat/tool_result_image_pdf) | [Server tool](../tests/cases/anthropic_messages/openai_compat/server_tool_rejected) |
-| [gemini](../tests/cases/anthropic_messages/gemini) | Provider envelope | References rejected | [Image result](../tests/cases/anthropic_messages/gemini/tool_result_image) | Explicit thinking budget |
+| [gemini](../tests/cases/anthropic_messages/gemini) | Provider envelope | References rejected | [Image result](../tests/cases/anthropic_messages/gemini/tool_result_image) | Explicit thinking budget (strict mode) |
 | [bedrock_converse](../tests/cases/anthropic_messages/bedrock_converse) | Provider envelope | — | — | [Structured output](../tests/cases/anthropic_messages/bedrock_converse/json_schema) |
 
-For converted reasoning, replay the returned thinking blocks with their signatures intact. Provider envelopes carry provider-specific state across turns. A reasoning-generation case alone cannot prove replay. Messages has no Codex custom or namespace tool syntax. Converted routes reject Anthropic server tools. Use adaptive thinking for providers without token budgets.
+For converted reasoning, replay the returned thinking blocks with their signatures intact. Provider envelopes carry provider-specific state across turns. A reasoning-generation case alone cannot prove replay. Messages has no Codex custom or namespace tool syntax. Converted routes reject Anthropic server tools. Explicit `budget_tokens` is translated to a reasoning effort level by default on effort-based providers (set `EndpointOptions::strict_reasoning_budget` or request metadata `strict_reasoning_budget = "true"` to return 400 instead).
 
 ### Codex · Responses
 

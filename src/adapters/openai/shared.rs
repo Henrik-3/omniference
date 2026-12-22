@@ -15,9 +15,20 @@ use crate::{
 	types::{ModelRef, ProviderConfig},
 };
 use futures_util::StreamExt;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
+
+/// Allowlisted OpenAI rate-limit and retry response headers forwarded to callers.
+pub(crate) const OPENAI_RATE_LIMIT_HEADERS: &[&str] = &[
+	"x-ratelimit-limit-requests",
+	"x-ratelimit-limit-tokens",
+	"x-ratelimit-remaining-requests",
+	"x-ratelimit-remaining-tokens",
+	"x-ratelimit-reset-requests",
+	"x-ratelimit-reset-tokens",
+	"retry-after",
+];
 
 /// Implements [`crate::adapters::ChatAdapter`] for an OpenAI-family adapter, delegating the six
 /// non-chat REST endpoints (`image`, `embeddings`, `rerank`, `ocr`, `transcription`, `speech`) to
@@ -79,6 +90,8 @@ pub(super) struct ChatHttpResponse {
 	pub timeout: Option<Duration>,
 	pub reported_cost: Option<ReportedCost>,
 	pub header_cost: Option<CostDetails>,
+	pub upstream_request_id: Option<String>,
+	pub rate_limit_headers: BTreeMap<String, String>,
 }
 
 pub(super) async fn send_chat_request(request: reqwest::RequestBuilder, model: &ModelRef, streaming: bool) -> Result<ChatHttpResponse, AdapterError> {
@@ -90,11 +103,33 @@ pub(super) async fn send_chat_request(request: reqwest::RequestBuilder, model: &
 	}
 	let reported_cost = endpoint.reported_cost.clone();
 	let header_cost = reported_cost.as_ref().and_then(|config| config.read_headers(response.headers()));
+	let upstream_request_id = response
+		.headers()
+		.get("x-request-id")
+		.or_else(|| response.headers().get("request-id"))
+		.and_then(|value| value.to_str().ok())
+		.map(str::trim)
+		.filter(|value| !value.is_empty())
+		.map(str::to_string);
+	let mut rate_limit_headers = BTreeMap::new();
+	for &name in OPENAI_RATE_LIMIT_HEADERS {
+		if let Some(value) = response
+			.headers()
+			.get(name)
+			.and_then(|value| value.to_str().ok())
+			.map(str::trim)
+			.filter(|value| !value.is_empty())
+		{
+			rate_limit_headers.insert(name.to_string(), value.to_string());
+		}
+	}
 	Ok(ChatHttpResponse {
 		response,
 		timeout,
 		reported_cost,
 		header_cost,
+		upstream_request_id,
+		rate_limit_headers,
 	})
 }
 

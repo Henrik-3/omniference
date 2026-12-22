@@ -334,11 +334,14 @@ fn chat_ir(provider: ProviderConfig) -> ChatRequestIR {
 			model_id: "vendor-test/m".to_string(),
 			input_modalities: vec![Modality::Text],
 			output_modalities: vec![Modality::Text],
+			capabilities: Vec::new(),
+			reasoning_budget: None,
 		},
 		messages: vec![Message {
 			role: Role::User,
 			parts: vec![ContentPart::Text("Hello".to_string())],
 			name: None,
+			is_error: None,
 		}],
 		..Default::default()
 	}

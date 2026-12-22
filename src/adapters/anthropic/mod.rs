@@ -283,6 +283,58 @@ impl ChatAdapter for AnthropicAdapter {
 
 		Ok(discovered_models)
 	}
+
+	async fn execute_count_tokens(&self, request: crate::types::CountTokensRequestIR) -> Result<crate::types::CountTokensResponse, AdapterError> {
+		let endpoint = &request.model.provider.endpoint;
+		if !endpoint.speaks(Protocol::Messages) || endpoint.kind == ProviderKind::Bedrock {
+			return crate::adapters::estimate_anthropic_input_tokens(request.body).await;
+		}
+		let vendor = request.model.provider.resolved_profile.clone();
+		let mut payload = request.body;
+		{
+			let object = payload
+				.as_object_mut()
+				.ok_or_else(|| AdapterError::invalid("Anthropic count_tokens request body must be a JSON object"))?;
+			object.retain(|key, _| !crate::adapters::common::extra_body::selects_other_models(key));
+			object.insert(
+				"model".to_string(),
+				serde_json::Value::String(self.upstream_model_id(&request.model)),
+			);
+		}
+		if let Some(vendor) = &vendor {
+			vendor.rules_for(Protocol::Messages).apply(&mut payload, vendor.vendor_name())?;
+		}
+
+		let client = crate::adapters::common::http::shared_http_client();
+		let mut call = client
+			.post(endpoint.url("/v1/messages/count_tokens"))
+			.header("content-type", "application/json")
+			.header("anthropic-version", request.anthropic_version.as_deref().unwrap_or(ANTHROPIC_VERSION));
+		if let Some(beta) = request.anthropic_beta.as_deref() {
+			call = call.header("anthropic-beta", beta);
+		}
+		if let Some(api_key) = &endpoint.api_key {
+			call = match endpoint.kind {
+				ProviderKind::Anthropic => call.header("x-api-key", api_key),
+				_ => call.bearer_auth(api_key),
+			};
+		}
+		call = crate::adapters::common::http::vendor_and_endpoint_headers(call, &request.model.provider);
+		call = call.body(request::messages_wire_body(&payload)?);
+
+		let resp = crate::adapters::common::http::send_with_timeout(call, endpoint, false).await?;
+		if !resp.status().is_success() {
+			return Err(crate::adapters::common::upstream::http_error(resp, endpoint, &request.model.provider.name).await);
+		}
+		let request_id = resp.headers().get("request-id").and_then(|value| value.to_str().ok()).map(str::to_string);
+		let raw: serde_json::Value = crate::adapters::common::http::read_json_limited(resp, "Failed to parse count_tokens response").await?;
+		let input_tokens = raw
+			.get("input_tokens")
+			.and_then(serde_json::Value::as_u64)
+			.and_then(|tokens| u32::try_from(tokens).ok())
+			.ok_or_else(|| AdapterError::http("count_tokens response is missing integer `input_tokens`"))?;
+		Ok(crate::types::CountTokensResponse { input_tokens, raw, request_id })
+	}
 }
 
 impl AnthropicAdapter {

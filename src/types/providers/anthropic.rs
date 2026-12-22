@@ -36,6 +36,8 @@ pub struct AnthropicMessagesRequest {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub top_p: Option<f32>,
 	#[serde(skip_serializing_if = "Option::is_none")]
+	pub top_k: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
 	pub stop_sequences: Option<Vec<String>>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub stream: Option<bool>,
@@ -213,11 +215,21 @@ pub struct AnthropicTool {
 #[serde(tag = "type")]
 pub enum AnthropicToolChoice {
 	#[serde(rename = "auto")]
-	Auto {},
+	Auto {
+		#[serde(skip_serializing_if = "Option::is_none")]
+		disable_parallel_tool_use: Option<bool>,
+	},
 	#[serde(rename = "any")]
-	Any {},
+	Any {
+		#[serde(skip_serializing_if = "Option::is_none")]
+		disable_parallel_tool_use: Option<bool>,
+	},
 	#[serde(rename = "tool")]
-	Tool { name: String },
+	Tool {
+		name: String,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		disable_parallel_tool_use: Option<bool>,
+	},
 	#[serde(rename = "none")]
 	None {},
 }

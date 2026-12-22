@@ -181,6 +181,41 @@ impl AnthropicMessagesSkin {
 		)
 	}
 
+	/// Counts input tokens for an Anthropic Messages payload.
+	pub async fn handle_count_tokens(
+		State(ctx): State<SkinContext>,
+		metadata: Option<axum::Extension<SkinRequestMetadata>>,
+		headers: HeaderMap,
+		crate::server::SkinAwareJson(req): crate::server::SkinAwareJson<Value>,
+	) -> Response {
+		let ctx = Self::context(ctx);
+		if !req.is_object() {
+			return error_response(StatusCode::BAD_REQUEST, "Request body must be a JSON object");
+		}
+		let Some(model) = req.get("model").and_then(Value::as_str) else {
+			return error_response(StatusCode::BAD_REQUEST, "model: Field required");
+		};
+		let model_ref = match ctx.resolve_model_for(model, ModelOperation::Chat).await {
+			Ok(model_ref) => model_ref,
+			Err(response) => return response,
+		};
+		let mut request_metadata = BTreeMap::from([("request_id".to_string(), uuid::Uuid::new_v4().to_string())]);
+		if let Some(axum::Extension(metadata)) = metadata {
+			request_metadata.extend(metadata.0);
+		}
+		let ir = CountTokensRequestIR {
+			model: model_ref,
+			body: req,
+			anthropic_version: headers.get("anthropic-version").and_then(|value| value.to_str().ok()).map(str::to_string),
+			anthropic_beta: beta_header(&headers),
+			metadata: request_metadata,
+		};
+		match ctx.count_tokens(ir).await {
+			Ok(response) => with_request_id(axum::Json(response.raw).into_response(), response.request_id),
+			Err(error) => ctx.handle_inference_error(&error),
+		}
+	}
+
 	/// Lists chat models in the Anthropic Models API shape.
 	pub async fn handle_models(State(ctx): State<SkinContext>) -> Response {
 		let mut models = ctx.list_models().await;

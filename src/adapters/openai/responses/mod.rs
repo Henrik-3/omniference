@@ -15,7 +15,7 @@ use crate::{
 use serde_json::json;
 use uuid::Uuid;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use tokio_util::sync::CancellationToken;
 
 pub struct OpenAIResponsesAdapter;
@@ -114,9 +114,6 @@ impl OpenAIResponsesAdapter {
 	) -> Result<Box<dyn futures_util::Stream<Item = StreamEvent> + Send + Unpin>, AdapterError> {
 		let preserve_openai_wire = ir.openai_responses_request.is_some();
 		let vendor = ir.model.provider.resolved_profile.clone();
-		if ir.reasoning.as_ref().is_some_and(|reasoning| reasoning.budget_tokens.is_some()) && !dialect.takes_reasoning_budget() {
-			return Err(AdapterError::invalid("the Responses API does not support reasoning token budgets; use a reasoning effort"));
-		}
 		let shortened_names = crate::adapters::common::tools::shortened_tool_names(&ir);
 		let streaming = ir.stream;
 		// Once the body is written, the request's other copies are freed here instead of staying for the whole reply.
@@ -137,11 +134,23 @@ impl OpenAIResponsesAdapter {
 			timeout,
 			reported_cost,
 			header_cost,
+			upstream_request_id,
+			rate_limit_headers,
 		} = shared::send_chat_request(request, &model, streaming).await?;
 
 		let redactor = crate::adapters::common::upstream::EndpointRedactor::from_endpoint(&model.provider.endpoint, &resp);
 		if streaming {
-			let s = stream::events(resp, timeout, cancel, dialect, preserve_openai_wire, reported_cost, header_cost);
+			let s = stream::events(
+				resp,
+				timeout,
+				cancel,
+				dialect,
+				preserve_openai_wire,
+				reported_cost,
+				header_cost,
+				upstream_request_id,
+				rate_limit_headers,
+			);
 			Ok(shared::wrap_event_stream(s, shortened_names, redactor, "stream_error"))
 		} else {
 			let body = crate::adapters::common::http::read_body_limited(resp, crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES).await?;
@@ -163,6 +172,12 @@ impl OpenAIResponsesAdapter {
 			let wire_response = raw_response.filter(|_| preserve_openai_wire);
 
 			let s = async_stream::try_stream! {
+				if let Some(id) = upstream_request_id {
+					yield StreamEvent::UpstreamRequestId { id };
+				}
+				if !rate_limit_headers.is_empty() {
+					yield StreamEvent::UpstreamRateLimits { headers: rate_limit_headers };
+				}
 				if let Some(cost) = cost {
 					yield StreamEvent::Cost { cost };
 				}

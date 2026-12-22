@@ -6,6 +6,7 @@
 
 pub mod agent_clients;
 pub mod bedrock;
+pub mod competitor_parity;
 pub mod endpoints;
 pub mod explicit_models;
 #[cfg(feature = "google-auth")]

@@ -3,4 +3,4 @@
 pub mod chat;
 pub(crate) mod endpoints;
 pub mod responses;
-mod shared;
+pub(crate) mod shared;

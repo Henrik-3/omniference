@@ -302,6 +302,14 @@ impl OmniferenceService {
 		.await
 	}
 
+	/// Counts input tokens for an Anthropic Messages payload without recording billable inference spend.
+	pub async fn count_tokens(&self, request: crate::types::CountTokensRequestIR) -> Result<crate::types::CountTokensResponse, crate::adapters::InferenceError> {
+		self.router
+			.route_count_tokens(request)
+			.await
+			.map_err(crate::adapters::InferenceError::from_handler_error)
+	}
+
 	pub async fn rerank(&self, request: crate::types::RerankRequestIR) -> Result<crate::types::RerankResponse, crate::adapters::InferenceError> {
 		let provider = request.model.provider.clone();
 		let model = request.model.model_id.clone();
@@ -710,6 +718,8 @@ impl ProviderManager {
 			model_id,
 			input_modalities: discovered.input_modalities.clone(),
 			output_modalities: discovered.output_modalities.clone(),
+			capabilities: discovered.capabilities.clone(),
+			reasoning_budget: discovered.reasoning_budget.clone(),
 		};
 		Some((discovered, model_ref))
 	}

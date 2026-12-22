@@ -99,7 +99,7 @@ impl GeminiAdapter {
 						call_id: call_id.to_string(),
 						name,
 						result,
-						is_error: None,
+						is_error: message.is_error,
 					});
 				}
 			}
@@ -129,7 +129,7 @@ impl GeminiAdapter {
 					.collect(),
 			)
 		};
-		let reasoning = Self::reasoning_config(ir.reasoning.as_ref())?;
+		let reasoning = Self::reasoning_config(ir)?;
 		let generation_config = GeminiInteractionGenerationConfig {
 			max_output_tokens: ir.sampling.max_tokens,
 			seed: ir.sampling.seed,
@@ -266,14 +266,17 @@ impl GeminiAdapter {
 		Ok(())
 	}
 
-	pub(super) fn reasoning_config(reasoning: Option<&ReasoningConfig>) -> Result<(Option<String>, Option<String>), AdapterError> {
-		let Some(reasoning) = reasoning else {
+	pub(super) fn reasoning_config(ir: &ChatRequestIR) -> Result<(Option<String>, Option<String>), AdapterError> {
+		let Some(reasoning) = ir.reasoning.as_ref() else {
 			return Ok((None, None));
 		};
-		if reasoning.budget_tokens.is_some() {
-			return Err(AdapterError::invalid("Gemini Interactions v1 does not support reasoning token budgets"));
-		}
-		let level = match reasoning.effort.as_deref() {
+		let resolved_effort = crate::adapters::common::reasoning::resolve_effort_for_target(
+			ir,
+			crate::adapters::common::reasoning::GEMINI_ALLOWED_EFFORTS,
+			crate::adapters::common::reasoning::DEFAULT_EFFORT_LADDER,
+			"Gemini Interactions v1 does not support reasoning token budgets",
+		)?;
+		let level = match resolved_effort.as_deref() {
 			None => None,
 			Some("none") => Some("minimal".to_string()),
 			Some(level @ ("minimal" | "low" | "medium" | "high")) => Some(level.to_string()),

@@ -107,6 +107,10 @@ impl ResponsesDialect for OpenRouterDialect {
 		true
 	}
 
+	fn takes_stop_and_penalties(&self) -> bool {
+		true
+	}
+
 	/// Adds the OpenRouter request fields the base adapter does not send (reasoning `max_tokens`, `stop` and
 	/// penalties) without overriding the client's own, and filters an `allowed_tools` choice to the allowed
 	/// tools, as the OpenRouter Chat path did. The request's `provider` routing replaces the client's own

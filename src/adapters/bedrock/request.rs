@@ -249,10 +249,14 @@ fn tool_result(message: &Message) -> Result<Value, AdapterError> {
 	if content.is_empty() {
 		content.push(json!({"json": {}}));
 	}
-	Ok(json!({"toolResult": {
+	let mut result = json!({
 		"toolUseId": shorten_to_64(&anthropic_tool_id(message.name.as_deref().unwrap_or_default())),
 		"content": content,
-	}}))
+	});
+	if let Some(is_error) = message.is_error {
+		result["status"] = json!(if is_error { "error" } else { "success" });
+	}
+	Ok(json!({"toolResult": result}))
 }
 
 /// Earlier tool calls and results as text, for a request that declares no tools.
@@ -350,27 +354,69 @@ fn reasoning_fields(ir: &ChatRequestIR, model_id: &str) -> Result<Option<Value>,
 	let Some(reasoning) = &ir.reasoning else {
 		return Ok(None);
 	};
-	if let Some(budget_tokens) = reasoning.budget_tokens {
-		if !model_id.contains("anthropic.") {
-			return Err(AdapterError::invalid(format!(
-				"Bedrock Converse takes reasoning token budgets only for Claude, not `{model_id}`; use a reasoning effort"
-			)));
+	if model_id.contains("anthropic.") {
+		if let Some(budget_tokens) = reasoning.budget_tokens {
+			return Ok(Some(json!({"thinking": {"type": "enabled", "budget_tokens": budget_tokens}})));
 		}
-		return Ok(Some(json!({"thinking": {"type": "enabled", "budget_tokens": budget_tokens}})));
-	}
-	let Some(effort) = reasoning.effort.as_deref().filter(|effort| *effort != "none") else {
+		if let Some(effort) = reasoning.effort.as_deref() {
+			return Ok(
+				crate::adapters::common::reasoning::effort_to_budget_tokens(effort, &ir.model, ir.sampling.max_tokens)?
+					.map(|budget_tokens| json!({"thinking": {"type": "enabled", "budget_tokens": budget_tokens}})),
+			);
+		}
 		return Ok(None);
-	};
+	}
+	let strict_error = format!(
+		"Bedrock Converse takes reasoning token budgets only for Claude, not `{model_id}`; use a reasoning effort"
+	);
 	if model_id.contains("amazon.nova") {
-		return nova_reasoning(effort, &ir.sampling).map(Some);
+		let sampling_restricted = ir.sampling.max_tokens.is_some() || ir.sampling.temperature.is_some() || ir.sampling.top_p.is_some();
+		let allowed = if sampling_restricted {
+			crate::adapters::common::reasoning::NOVA_RESTRICTED_EFFORTS
+		} else {
+			crate::adapters::common::reasoning::NOVA_ALLOWED_EFFORTS
+		};
+		let Some(effort) = crate::adapters::common::reasoning::resolve_effort_for_target(ir, allowed, allowed, &strict_error)? else {
+			return Ok(None);
+		};
+		if effort == "none" {
+			return Ok(None);
+		}
+		return nova_reasoning(&effort, &ir.sampling).map(Some);
 	}
 	if model_id.contains("openai.gpt-oss") {
+		let Some(effort) = crate::adapters::common::reasoning::resolve_effort_for_target(
+			ir,
+			crate::adapters::common::reasoning::OPENAI_ALLOWED_EFFORTS,
+			crate::adapters::common::reasoning::DEFAULT_EFFORT_LADDER,
+			&strict_error,
+		)?
+		.filter(|effort| effort != "none") else {
+			return Ok(None);
+		};
 		return Ok(Some(json!({"reasoning_effort": effort})));
 	}
 	if model_id.contains("openai.") || model_id.contains("xai.") {
+		let Some(effort) = crate::adapters::common::reasoning::resolve_effort_for_target(
+			ir,
+			crate::adapters::common::reasoning::OPENAI_ALLOWED_EFFORTS,
+			crate::adapters::common::reasoning::DEFAULT_EFFORT_LADDER,
+			&strict_error,
+		)?
+		.filter(|effort| effort != "none") else {
+			return Ok(None);
+		};
 		return Ok(Some(json!({"reasoning": {"effort": effort}})));
 	}
-	Err(AdapterError::invalid(format!("Bedrock Converse cannot set a reasoning effort for `{model_id}`")))
+	if reasoning.budget_tokens.is_some() {
+		return Err(AdapterError::invalid(strict_error));
+	}
+	if reasoning.effort.as_deref().is_some_and(|effort| effort != "none") {
+		return Err(AdapterError::invalid(format!(
+			"Bedrock Converse cannot set a reasoning effort for `{model_id}`"
+		)));
+	}
+	Ok(None)
 }
 
 fn nova_reasoning(effort: &str, sampling: &Sampling) -> Result<Value, AdapterError> {

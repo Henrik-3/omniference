@@ -234,6 +234,7 @@ mod message_tests {
 			role: Role::User,
 			parts: vec![ContentPart::Text("Hello, world!".to_string())],
 			name: None,
+			is_error: None,
 		};
 
 		assert_eq!(message.role, Role::User);
@@ -247,6 +248,7 @@ mod message_tests {
 			role: Role::User,
 			parts: vec![ContentPart::Text("Hello".to_string())],
 			name: Some("Alice".to_string()),
+			is_error: None,
 		};
 
 		assert_eq!(message.name, Some("Alice".to_string()));
@@ -264,6 +266,7 @@ mod message_tests {
 				},
 			],
 			name: None,
+			is_error: None,
 		};
 
 		assert_eq!(message.parts.len(), 2);

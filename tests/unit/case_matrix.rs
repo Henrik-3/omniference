@@ -581,6 +581,8 @@ async fn run_direct(case: &Case, body: &Value, kind: ProviderKind, base_url: &st
 		model_id: format!("{PROVIDER_NAME}/{native}"),
 		input_modalities: vec![Modality::Text, Modality::Image],
 		output_modalities: vec![Modality::Text],
+		capabilities: Vec::new(),
+		reasoning_budget: None,
 	};
 	let ir = match case.inbound.as_str() {
 		"openai_chat" => to_ir::<OpenAIChatSkin>(body, model),
@@ -870,6 +872,8 @@ async fn run_operation_direct(case: &Case, body: &Value, kind: ProviderKind, bas
 		model_id: adapter.resolve_adapter_model_id(&format!("{PROVIDER_NAME}/{native}"), PROVIDER_NAME),
 		input_modalities: vec![Modality::Text, Modality::Image],
 		output_modalities: vec![Modality::Image],
+		capabilities: Vec::new(),
+		reasoning_budget: None,
 	};
 	let object = body.as_object().cloned().ok_or("client_request.json must be an object")?;
 	match case.inbound.as_str() {

@@ -151,6 +151,8 @@ pub fn create_test_model_ref(model_id: &str) -> ModelRef {
 		model_id: model_id.to_string(),
 		input_modalities: vec![Modality::Text],
 		output_modalities: vec![Modality::Text],
+		capabilities: Vec::new(),
+		reasoning_budget: None,
 	}
 }
 
@@ -163,6 +165,8 @@ pub fn create_model_ref_with_endpoint(model_id: &str, config: ProviderConfig) ->
 		model_id: model_id.to_string(),
 		input_modalities: vec![Modality::Text],
 		output_modalities: vec![Modality::Text],
+		capabilities: Vec::new(),
+		reasoning_budget: None,
 	}
 }
 
@@ -176,6 +180,7 @@ pub fn create_user_message(content: &str) -> Message {
 		role: Role::User,
 		parts: vec![ContentPart::Text(content.to_string())],
 		name: None,
+		is_error: None,
 	}
 }
 
@@ -185,6 +190,7 @@ pub fn create_assistant_message(content: &str) -> Message {
 		role: Role::Assistant,
 		parts: vec![ContentPart::Text(content.to_string())],
 		name: None,
+		is_error: None,
 	}
 }
 
@@ -194,6 +200,7 @@ pub fn create_system_message(content: &str) -> Message {
 		role: Role::System,
 		parts: vec![ContentPart::Text(content.to_string())],
 		name: None,
+		is_error: None,
 	}
 }
 

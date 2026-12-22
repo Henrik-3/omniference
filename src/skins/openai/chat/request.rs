@@ -175,6 +175,7 @@ impl Skin for OpenAIChatSkin {
 					role,
 					parts,
 					name: msg.name.or(msg.tool_call_id),
+					is_error: None,
 				})
 			})
 			.collect::<anyhow::Result<_>>()?;

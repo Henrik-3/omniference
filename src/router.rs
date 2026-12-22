@@ -207,6 +207,31 @@ impl Router {
 		adapter.execute_speech(request).await.map_err(Into::into)
 	}
 
+	/// Routes Anthropic `/v1/messages/count_tokens`: forwards natively to `AnthropicAdapter` for
+	/// endpoints that speak `Protocol::Messages` (excluding Bedrock), and falls back to the
+	/// adapter's deterministic local token estimator otherwise.
+	pub async fn route_count_tokens(&self, mut request: crate::types::CountTokensRequestIR) -> Result<crate::types::CountTokensResponse, anyhow::Error> {
+		let endpoint = &request.model.provider.endpoint;
+		let native_messages = endpoint.speaks(Protocol::Messages) && endpoint.kind != ProviderKind::Bedrock;
+		let adapter = if native_messages {
+			if let Some(adapter) = self.registry.for_provider(&request.model.provider.name) {
+				adapter
+			} else {
+				self.registry
+					.get(&ProviderKind::Anthropic)
+					.ok_or_else(|| crate::adapters::AdapterError::internal("no Anthropic adapter registered for count_tokens"))?
+			}
+		} else {
+			let request_id = request.metadata.get("request_id").map(String::as_str);
+			match self.resolve_for(&request.model, "count_tokens", request_id) {
+				Ok(adapter) => adapter,
+				Err(_) => return crate::adapters::estimate_anthropic_input_tokens(request.body).await.map_err(Into::into),
+			}
+		};
+		request.model.model_id = adapter.upstream_model_id(&request.model);
+		adapter.execute_count_tokens(request).await.map_err(Into::into)
+	}
+
 	/// The adapter of a route other than chat and decisions: a host's own adapter for the provider decides itself, a
 	/// protocol the endpoint lists goes out in the OpenAI shape through the OpenAI-compatible adapter, and a route the
 	/// provider does not serve is refused before anything is sent.
