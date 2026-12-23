@@ -53,6 +53,14 @@ fn beta_header(headers: &HeaderMap) -> Option<String> {
 	(!values.is_empty()).then(|| values.join(","))
 }
 
+/// Keeps the client's version and beta headers next to its body, for providers that get both unchanged.
+fn set_wire_headers(ir: &mut crate::ChatRequestIR, headers: &HeaderMap) {
+	if let Some(wire) = ir.anthropic_messages_request.as_deref_mut() {
+		wire.version = headers.get("anthropic-version").and_then(|value| value.to_str().ok()).map(str::to_string);
+		wire.beta = beta_header(headers);
+	}
+}
+
 impl AnthropicMessagesSkin {
 	fn context(ctx: SkinContext) -> SkinContext {
 		ctx.with_skin_error_handler(Arc::new(AnthropicErrorHandler))
@@ -77,31 +85,22 @@ impl AnthropicMessagesSkin {
 			Ok(ir) => ir,
 			Err(error) => return ctx.handle_inference_error(&InferenceError::InvalidRequest(error.to_string())),
 		};
-		if let Some(wire) = ir.anthropic_messages_request.as_deref_mut() {
-			wire.version = headers.get("anthropic-version").and_then(|value| value.to_str().ok()).map(str::to_string);
-			wire.beta = beta_header(&headers);
-		}
+		set_wire_headers(&mut ir, &headers);
 		if let Some(axum::Extension(metadata)) = metadata {
 			ir.metadata.extend(metadata.0);
 		}
 		let request_id = ir.metadata.get("request_id").cloned().unwrap_or_default();
 		let streaming = ir.stream;
 		let anthropic_provider = ir.model.provider.endpoint.speaks(Protocol::Messages);
-		let mut stream = match ctx.execute_chat(ir).await {
+		let stream = match ctx.execute_chat(ir).await {
 			Ok(stream) => stream,
 			Err(error) => return ctx.handle_inference_error(&error),
 		};
-		// The Anthropic adapter emits the upstream `request-id` first, before any body bytes.
-		let (mut upstream_request_id, mut first) = (None, None);
-		if anthropic_provider {
-			// Without a request ID the first event is body data; do not hold the response headers for it.
-			match tokio::time::timeout(std::time::Duration::from_millis(250), stream.next()).await {
-				Ok(Some(StreamEvent::UpstreamRequestId { id })) => upstream_request_id = Some(id),
-				Ok(event) => first = event,
-				Err(_) => {}
-			}
-		}
-		let mut stream = futures_util::stream::iter(first).chain(stream);
+		let (upstream_request_id, mut stream) = if anthropic_provider {
+			crate::skins::common::peek_request_id(stream).await
+		} else {
+			(None, stream)
+		};
 		let mut renderer = MessageRenderer::new(&request_id, alias);
 
 		if streaming {
@@ -179,6 +178,38 @@ impl AnthropicMessagesSkin {
 			axum::Json(raw_response.unwrap_or_else(|| assemble_message(rendered))).into_response(),
 			upstream_request_id,
 		)
+	}
+
+	/// Counts the input tokens of a Messages request with the provider's own counter.
+	pub async fn handle_count_tokens(
+		State(ctx): State<SkinContext>,
+		metadata: Option<axum::Extension<SkinRequestMetadata>>,
+		headers: HeaderMap,
+		crate::server::SkinAwareJson(req): crate::server::SkinAwareJson<Value>,
+	) -> Response {
+		let ctx = Self::context(ctx);
+		let Some(model) = req.get("model").and_then(Value::as_str) else {
+			return error_response(StatusCode::BAD_REQUEST, "model: Field required");
+		};
+		let model_ref = match ctx.resolve_model_for(model, ModelOperation::Chat).await {
+			Ok(model_ref) => model_ref,
+			Err(response) => return response,
+		};
+		let mut ir = match <Self as super::Skin>::external_to_ir(req, model_ref) {
+			Ok(ir) => ir,
+			Err(error) => return ctx.handle_inference_error(&InferenceError::InvalidRequest(error.to_string())),
+		};
+		set_wire_headers(&mut ir, &headers);
+		if let Some(axum::Extension(metadata)) = metadata {
+			ir.metadata.extend(metadata.0);
+		}
+		match ctx.count_tokens(ir).await {
+			Ok(count) => with_request_id(
+				axum::Json(count.raw.unwrap_or_else(|| json!({"input_tokens": count.input_tokens}))).into_response(),
+				count.request_id,
+			),
+			Err(error) => ctx.handle_inference_error(&error),
+		}
 	}
 
 	/// Lists chat models in the Anthropic Models API shape.

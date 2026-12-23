@@ -20,6 +20,9 @@ use tokio_util::sync::CancellationToken;
 
 pub struct OpenAIResponsesAdapter;
 
+/// The fields of a rebuilt Responses request that `/v1/responses/input_tokens` takes.
+const COUNTED_FIELDS: [&str; 7] = ["model", "input", "tools", "tool_choice", "parallel_tool_calls", "reasoning", "text"];
+
 openai_chat_adapter!(OpenAIResponsesAdapter, ProviderKind::OpenAI, {
 	async fn execute_chat(&self, ir: ChatRequestIR, cancel: CancellationToken) -> Result<Box<dyn futures_util::Stream<Item = StreamEvent> + Send + Unpin>, AdapterError> {
 		let dialect = ir
@@ -29,6 +32,28 @@ openai_chat_adapter!(OpenAIResponsesAdapter, ProviderKind::OpenAI, {
 			.as_deref()
 			.map_or(&BaseDialect as &'static dyn ResponsesDialect, |vendor| vendor.responses_dialect());
 		self.execute_with(ir, cancel, dialect).await
+	}
+
+	/// OpenAI's own counter; Mistral, Azure and the other vendors behind this adapter have none.
+	async fn execute_count_tokens(&self, ir: ChatRequestIR) -> Result<CountTokensResponse, AdapterError> {
+		let provider = &ir.model.provider;
+		if provider.endpoint.kind != ProviderKind::OpenAI || !matches!(provider.vendor_slug(), None | Some("openai")) {
+			return Err(AdapterError::invalid(format!("provider {} does not count tokens", provider.name)));
+		}
+		let mut payload = self.payload(&ir, &BaseDialect)?;
+		let preserved = ir.openai_responses_request.is_some();
+		if let Some(object) = payload.as_object_mut() {
+			object.retain(|key, _| {
+				if preserved {
+					!["stream", "include"].contains(&key.as_str())
+				} else {
+					COUNTED_FIELDS.contains(&key.as_str())
+				}
+			});
+		}
+		let url = provider.endpoint.url_below(Protocol::Responses.path(), "/input_tokens");
+		let call = shared::build_post_request(provider, url, &payload);
+		crate::adapters::common::http::send_count(call, provider, "input_tokens", preserved).await
 	}
 
 	async fn discover_models(&self, provider_name: &str, endpoint: &ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
@@ -104,6 +129,16 @@ fn formatted_reasoning_block(item: &ResponseReasoningItem, format: &str) -> Opti
 }
 
 impl OpenAIResponsesAdapter {
+	fn payload(&self, ir: &ChatRequestIR, dialect: &dyn ResponsesDialect) -> Result<serde_json::Value, AdapterError> {
+		let mut body = self.build_openai_request(ir, dialect)?;
+		dialect.patch_request(&mut body, ir)?;
+		let mut payload = crate::adapters::common::extra_body::merge_extra_body_value(body, &ir.extra_body);
+		if let Some(vendor) = &ir.model.provider.resolved_profile {
+			vendor.rules_for(Protocol::Responses).apply(&mut payload, vendor.vendor_name())?;
+		}
+		Ok(payload)
+	}
+
 	/// Runs a chat request through the Responses API with `dialect`; [`OpenRouterAdapter`](crate::adapters::OpenRouterAdapter)
 	/// uses it with the OpenRouter dialect.
 	pub(crate) async fn execute_with(
@@ -113,23 +148,15 @@ impl OpenAIResponsesAdapter {
 		dialect: &'static dyn ResponsesDialect,
 	) -> Result<Box<dyn futures_util::Stream<Item = StreamEvent> + Send + Unpin>, AdapterError> {
 		let preserve_openai_wire = ir.openai_responses_request.is_some();
-		let vendor = ir.model.provider.resolved_profile.clone();
-		if ir.reasoning.as_ref().is_some_and(|reasoning| reasoning.budget_tokens.is_some()) && !dialect.takes_reasoning_budget() {
-			return Err(AdapterError::invalid("the Responses API does not support reasoning token budgets; use a reasoning effort"));
-		}
 		let shortened_names = crate::adapters::common::tools::shortened_tool_names(&ir);
 		let streaming = ir.stream;
 		// Once the body is written, the request's other copies are freed here instead of staying for the whole reply.
 		let (request, model) = {
 			#[allow(clippy::redundant_locals, reason = "moves the IR into the block, which frees what it does not return")]
 			let ir = ir;
-			let mut request_body = self.build_openai_request(&ir, dialect)?;
-			dialect.patch_request(&mut request_body, &ir)?;
-			let mut payload = crate::adapters::common::extra_body::merge_extra_body_value(request_body, &ir.extra_body);
-			if let Some(vendor) = vendor.as_deref() {
-				vendor.rules_for(Protocol::Responses).apply(&mut payload, vendor.vendor_name())?;
-			}
-			(shared::build_post_request(&ir.model.provider, Protocol::Responses.path(), &payload), ir.model)
+			let payload = self.payload(&ir, dialect)?;
+			let url = ir.model.provider.endpoint.url(Protocol::Responses.path());
+			(shared::build_post_request(&ir.model.provider, url, &payload), ir.model)
 		};
 
 		let shared::ChatHttpResponse {
@@ -137,11 +164,21 @@ impl OpenAIResponsesAdapter {
 			timeout,
 			reported_cost,
 			header_cost,
+			upstream_request_id,
 		} = shared::send_chat_request(request, &model, streaming).await?;
 
 		let redactor = crate::adapters::common::upstream::EndpointRedactor::from_endpoint(&model.provider.endpoint, &resp);
 		if streaming {
-			let s = stream::events(resp, timeout, cancel, dialect, preserve_openai_wire, reported_cost, header_cost);
+			let s = stream::events(
+				resp,
+				timeout,
+				cancel,
+				dialect,
+				preserve_openai_wire,
+				reported_cost,
+				header_cost,
+				upstream_request_id,
+			);
 			Ok(shared::wrap_event_stream(s, shortened_names, redactor, "stream_error"))
 		} else {
 			let body = crate::adapters::common::http::read_body_limited(resp, crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES).await?;
@@ -163,6 +200,9 @@ impl OpenAIResponsesAdapter {
 			let wire_response = raw_response.filter(|_| preserve_openai_wire);
 
 			let s = async_stream::try_stream! {
+				if let Some(id) = upstream_request_id {
+					yield StreamEvent::UpstreamRequestId { id };
+				}
 				if let Some(cost) = cost {
 					yield StreamEvent::Cost { cost };
 				}

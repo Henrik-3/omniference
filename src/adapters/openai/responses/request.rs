@@ -166,6 +166,7 @@ impl OpenAIResponsesAdapter {
 			return Ok(request);
 		}
 		crate::adapters::common::tools::reject_tool_references(ir, "OpenAI Responses (rebuilt request)")?;
+		Self::reject_unsupported(ir, dialect)?;
 
 		let mut known_call_ids: HashSet<String> = HashSet::new();
 		for msg in &ir.messages {
@@ -180,6 +181,7 @@ impl OpenAIResponsesAdapter {
 
 		let mut input_items: Vec<ResponseInputItem> = Vec::new();
 		for msg in &ir.messages {
+			let msg = crate::adapters::common::tools::tool_error_as_text(msg);
 			match msg.role {
 				Role::Assistant => {
 					for part in &msg.parts {
@@ -226,31 +228,31 @@ impl OpenAIResponsesAdapter {
 						_ => raw_name,
 					};
 					let output = if msg.parts.iter().all(|part| matches!(part, ContentPart::Text(_))) {
-						InputMessageContent::Text(
-							msg.parts
-								.iter()
-								.filter_map(|part| match part {
-									ContentPart::Text(text) => Some(text.as_str()),
-									_ => None,
-								})
-								.collect(),
-						)
+						let text: String = msg
+							.parts
+							.iter()
+							.filter_map(|part| match part {
+								ContentPart::Text(text) => Some(text.as_str()),
+								_ => None,
+							})
+							.collect();
+						InputMessageContent::Text(text)
 					} else {
-						InputMessageContent::Parts(
-							msg.parts
-								.iter()
-								.filter_map(|part| match part {
-									ContentPart::Text(text) => Some(ResponseInputContentPart::InputText(ResponseInputText { text: text.clone() })),
-									ContentPart::ImageUrl { url, .. } => Some(ResponseInputContentPart::InputImage(ResponseInputImage {
-										detail: ImageDetailLevel::Auto,
-										file_id: None,
-										image_url: Some(url.clone()),
-									})),
-									ContentPart::File { file_id, filename, file_data } => Some(Self::input_file(file_id, filename, file_data)),
-									_ => None,
-								})
-								.collect(),
-						)
+						let parts: Vec<ResponseInputContentPart> = msg
+							.parts
+							.iter()
+							.filter_map(|part| match part {
+								ContentPart::Text(text) => Some(ResponseInputContentPart::InputText(ResponseInputText { text: text.clone() })),
+								ContentPart::ImageUrl { url, .. } => Some(ResponseInputContentPart::InputImage(ResponseInputImage {
+									detail: ImageDetailLevel::Auto,
+									file_id: None,
+									image_url: Some(url.clone()),
+								})),
+								ContentPart::File { file_id, filename, file_data } => Some(Self::input_file(file_id, filename, file_data)),
+								_ => None,
+							})
+							.collect();
+						InputMessageContent::Parts(parts)
 					};
 					input_items.push(ResponseInputItem::FunctionCallOutput(FunctionCallOutput {
 						call_id: crate::adapters::common::tools::shorten_to_64(&call_id),
@@ -350,21 +352,31 @@ impl OpenAIResponsesAdapter {
 		};
 
 		// Extract reasoning configuration from IR (not metadata)
-		let reasoning = ir.reasoning.as_ref().and_then(|r| {
-			// Only include reasoning config if effort or summary is specified
-			if r.effort.is_some() || r.summary.is_some() {
-				Some(Reasoning {
-					effort: r.effort.clone(),
-					summary: r.summary.clone(),
-				})
+		let reasoning = if dialect.takes_reasoning_budget() {
+			ir.reasoning.as_ref().and_then(|r| {
+				if r.effort.is_some() || r.summary.is_some() {
+					Some(Reasoning {
+						effort: r.effort.clone(),
+						summary: r.summary.clone(),
+					})
+				} else {
+					None
+				}
+			})
+		} else {
+			let effort = crate::adapters::common::reasoning::resolve_effort_for_target(
+				ir,
+				crate::adapters::common::reasoning::OPENAI_ALLOWED_EFFORTS,
+				crate::adapters::common::reasoning::DEFAULT_EFFORT_LADDER,
+				"the Responses API does not support reasoning token budgets; use a reasoning effort",
+			)?;
+			let summary = ir.reasoning.as_ref().and_then(|r| r.summary.clone());
+			if effort.is_some() || summary.is_some() {
+				Some(Reasoning { effort, summary })
 			} else {
 				None
 			}
-		});
-
-		if crate::adapters::common::requests_multiple_candidates(&ir.metadata) {
-			return Err(AdapterError::invalid("OpenAI Responses API returns a single response and does not support n > 1"));
-		}
+		};
 
 		let verbosity = ir.metadata.get("verbosity").cloned();
 
@@ -411,9 +423,54 @@ impl OpenAIResponsesAdapter {
 			} else {
 				None
 			},
+			prompt_cache_key: ir.cache_key.clone(),
+			safety_identifier: ir.safety_identifier.clone(),
 			service_tier: ir.metadata.get("service_tier").and_then(|tier| serde_json::from_str(tier).ok()),
 			..Default::default()
 		})
 		.map_err(|error| AdapterError::invalid(format!("Failed to serialize OpenAI Responses request: {}", error)))
+	}
+
+	fn reject_unsupported(ir: &ChatRequestIR, dialect: &dyn ResponsesDialect) -> Result<(), AdapterError> {
+		if crate::adapters::common::requests_multiple_candidates(&ir.metadata) {
+			return Err(AdapterError::invalid("OpenAI Responses API returns a single response and does not support n > 1"));
+		}
+		let mut unsupported = Vec::new();
+		if ir.sampling.seed.is_some() {
+			unsupported.push("seed");
+		}
+		if ir.sampling.logit_bias.as_ref().is_some_and(|bias| !bias.is_empty()) {
+			unsupported.push("logit_bias");
+		}
+		if ir.audio_output.is_some() {
+			unsupported.push("audio_output");
+		}
+		if ir.web_search_options.is_some() {
+			unsupported.push("web_search_options");
+		}
+		if ir.prediction.is_some() {
+			unsupported.push("prediction");
+		}
+		if !dialect.takes_extra_sampling() {
+			if ir.sampling.top_k.is_some() {
+				unsupported.push("top_k");
+			}
+			if !ir.sampling.stop.is_empty() {
+				unsupported.push("stop");
+			}
+			if ir.sampling.presence_penalty.is_some() {
+				unsupported.push("presence_penalty");
+			}
+			if ir.sampling.frequency_penalty.is_some() {
+				unsupported.push("frequency_penalty");
+			}
+		}
+		if !unsupported.is_empty() {
+			return Err(AdapterError::invalid(format!(
+				"OpenAI Responses API does not support: {}",
+				unsupported.join(", ")
+			)));
+		}
+		Ok(())
 	}
 }

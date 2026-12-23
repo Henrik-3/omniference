@@ -1,0 +1,28 @@
+{
+  "model": "meta.llama3-3-70b-instruct-v1:0",
+  "system": [
+    {
+      "type": "text",
+      "text": "sys",
+      "cache_control": {
+        "type": "ephemeral",
+        "ttl": "1h"
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "hi",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  ],
+  "max_tokens": 64
+}

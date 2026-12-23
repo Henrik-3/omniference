@@ -1,3 +1,4 @@
+use axum::http::{HeaderName, HeaderValue};
 use std::time::Duration;
 
 pub fn openai_request_id_header(request_id: &str) -> (&'static str, String) {
@@ -37,4 +38,13 @@ pub fn openai_rate_limit_headers(limits: RateLimitHeaders) -> Vec<(String, Strin
 		));
 	}
 	headers
+}
+
+/// Sends `x-request-id` on `response`: the provider's, else the gateway's own. The provider's rate-limit headers are
+/// never relayed, since they describe the gateway's account.
+pub(crate) fn attach_request_id(response: &mut axum::response::Response, upstream_request_id: Option<&str>, own_request_id: &str) {
+	let (name, value) = openai_request_id_header(upstream_request_id.unwrap_or(own_request_id));
+	if let Ok(value) = HeaderValue::from_str(&value) {
+		response.headers_mut().insert(HeaderName::from_static(name), value);
+	}
 }

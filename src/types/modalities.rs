@@ -402,3 +402,14 @@ impl ByteStreamResponse {
 		Ok(bytes.freeze())
 	}
 }
+
+/// The input tokens of a chat request, counted by the provider's own counter.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CountTokensResponse {
+	pub input_tokens: u32,
+	/// The provider's reply, when the client's own body was forwarded and the reply is in the client's protocol.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub raw: Option<serde_json::Value>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub request_id: Option<String>,
+}

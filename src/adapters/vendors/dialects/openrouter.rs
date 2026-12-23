@@ -107,8 +107,12 @@ impl ResponsesDialect for OpenRouterDialect {
 		true
 	}
 
-	/// Adds the OpenRouter request fields the base adapter does not send (reasoning `max_tokens`, `stop` and
-	/// penalties) without overriding the client's own, and filters an `allowed_tools` choice to the allowed
+	fn takes_extra_sampling(&self) -> bool {
+		true
+	}
+
+	/// Adds the OpenRouter request fields the base adapter does not send (reasoning `max_tokens`, `stop`,
+	/// penalties and `top_k`) without overriding the client's own, and filters an `allowed_tools` choice to the allowed
 	/// tools, as the OpenRouter Chat path did. The request's `provider` routing replaces the client's own
 	/// `only`, `order` and `allow_fallbacks` (see [`routed_provider`]), so a raw body cannot route past the host's restriction.
 	fn patch_request(&self, request: &mut Value, ir: &ChatRequestIR) -> Result<(), AdapterError> {
@@ -131,6 +135,9 @@ impl ResponsesDialect for OpenRouterDialect {
 		}
 		if let Some(penalty) = ir.sampling.frequency_penalty {
 			object.entry("frequency_penalty").or_insert_with(|| json!(penalty));
+		}
+		if let Some(top_k) = ir.sampling.top_k {
+			object.entry("top_k").or_insert_with(|| json!(top_k));
 		}
 		Ok(())
 	}

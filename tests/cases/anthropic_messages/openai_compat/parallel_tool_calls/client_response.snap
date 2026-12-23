@@ -287,7 +287,40 @@ input_file: tests/cases/anthropic_messages/openai_compat/parallel_tool_calls/cli
     {
       "data": {
         "delta": {
-          "partial_json": "{\"city\":\"Berlin\"}",
+          "partial_json": "{",
+          "type": "input_json_delta"
+        },
+        "index": 2,
+        "type": "content_block_delta"
+      },
+      "event": "content_block_delta"
+    },
+    {
+      "data": {
+        "delta": {
+          "partial_json": "\"city\": ",
+          "type": "input_json_delta"
+        },
+        "index": 2,
+        "type": "content_block_delta"
+      },
+      "event": "content_block_delta"
+    },
+    {
+      "data": {
+        "delta": {
+          "partial_json": "\"Berlin\"",
+          "type": "input_json_delta"
+        },
+        "index": 2,
+        "type": "content_block_delta"
+      },
+      "event": "content_block_delta"
+    },
+    {
+      "data": {
+        "delta": {
+          "partial_json": "}",
           "type": "input_json_delta"
         },
         "index": 2,
@@ -318,7 +351,40 @@ input_file: tests/cases/anthropic_messages/openai_compat/parallel_tool_calls/cli
     {
       "data": {
         "delta": {
-          "partial_json": "{\"city\":\"Tokyo\"}",
+          "partial_json": "{\"city\": ",
+          "type": "input_json_delta"
+        },
+        "index": 3,
+        "type": "content_block_delta"
+      },
+      "event": "content_block_delta"
+    },
+    {
+      "data": {
+        "delta": {
+          "partial_json": "\"Tokyo",
+          "type": "input_json_delta"
+        },
+        "index": 3,
+        "type": "content_block_delta"
+      },
+      "event": "content_block_delta"
+    },
+    {
+      "data": {
+        "delta": {
+          "partial_json": "\"",
+          "type": "input_json_delta"
+        },
+        "index": 3,
+        "type": "content_block_delta"
+      },
+      "event": "content_block_delta"
+    },
+    {
+      "data": {
+        "delta": {
+          "partial_json": "}",
           "type": "input_json_delta"
         },
         "index": 3,

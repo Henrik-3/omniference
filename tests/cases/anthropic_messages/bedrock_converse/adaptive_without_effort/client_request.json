@@ -1,0 +1,13 @@
+{
+  "model": "meta.llama3-3-70b-instruct-v1:0",
+  "max_tokens": 64,
+  "thinking": {
+    "type": "adaptive"
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": "hi"
+    }
+  ]
+}

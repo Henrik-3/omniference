@@ -64,9 +64,8 @@ macro_rules! openai_chat_adapter {
 
 pub(super) use openai_chat_adapter;
 
-pub(super) fn build_post_request(provider: &ProviderConfig, path: &str, payload: &impl serde::Serialize) -> reqwest::RequestBuilder {
+pub(super) fn build_post_request(provider: &ProviderConfig, url: String, payload: &impl serde::Serialize) -> reqwest::RequestBuilder {
 	let client = shared_http_client();
-	let url = provider.endpoint.url(path);
 	let mut request = client.post(url).json(payload);
 	if let Some(api_key) = &provider.endpoint.api_key {
 		request = request.header("Authorization", format!("Bearer {}", api_key));
@@ -79,6 +78,7 @@ pub(super) struct ChatHttpResponse {
 	pub timeout: Option<Duration>,
 	pub reported_cost: Option<ReportedCost>,
 	pub header_cost: Option<CostDetails>,
+	pub upstream_request_id: Option<String>,
 }
 
 pub(super) async fn send_chat_request(request: reqwest::RequestBuilder, model: &ModelRef, streaming: bool) -> Result<ChatHttpResponse, AdapterError> {
@@ -90,11 +90,20 @@ pub(super) async fn send_chat_request(request: reqwest::RequestBuilder, model: &
 	}
 	let reported_cost = endpoint.reported_cost.clone();
 	let header_cost = reported_cost.as_ref().and_then(|config| config.read_headers(response.headers()));
+	let upstream_request_id = response
+		.headers()
+		.get("x-request-id")
+		.or_else(|| response.headers().get("request-id"))
+		.and_then(|value| value.to_str().ok())
+		.map(str::trim)
+		.filter(|value| !value.is_empty())
+		.map(str::to_string);
 	Ok(ChatHttpResponse {
 		response,
 		timeout,
 		reported_cost,
 		header_cost,
+		upstream_request_id,
 	})
 }
 

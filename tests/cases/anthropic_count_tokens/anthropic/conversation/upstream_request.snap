@@ -1,0 +1,86 @@
+---
+source: tests/unit/case_matrix.rs
+description: anthropic_count_tokens/anthropic/conversation
+input_file: tests/cases/anthropic_count_tokens/anthropic/conversation/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "messages": [
+          {
+            "content": [
+              {
+                "text": "Weather where this was taken?",
+                "type": "text"
+              },
+              {
+                "source": {
+                  "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+                  "media_type": "image/png",
+                  "type": "base64"
+                },
+                "type": "image"
+              }
+            ],
+            "role": "user"
+          },
+          {
+            "content": [
+              {
+                "text": "Checking.",
+                "type": "text"
+              },
+              {
+                "id": "toolu_1",
+                "input": {
+                  "city": "Berlin"
+                },
+                "name": "get_weather",
+                "type": "tool_use"
+              }
+            ],
+            "role": "assistant"
+          },
+          {
+            "content": [
+              {
+                "content": "14 degrees",
+                "tool_use_id": "toolu_1",
+                "type": "tool_result"
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "model": "claude-sonnet-5-5",
+        "system": "Answer briefly.",
+        "tools": [
+          {
+            "description": "Get the weather",
+            "input_schema": {
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "type": "object"
+            },
+            "name": "get_weather"
+          }
+        ]
+      },
+      "headers": {
+        "accept": "*/*",
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+        "x-api-key": "[REDACTED]"
+      },
+      "method": "POST",
+      "uri": "/v1/messages/count_tokens"
+    }
+  ]
+}

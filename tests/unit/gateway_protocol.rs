@@ -352,11 +352,14 @@ async fn streaming_adapters_redact_endpoint_secrets_in_stream_error_events() {
 				model_id: "m".to_string(),
 				input_modalities: vec![Modality::Text],
 				output_modalities: vec![Modality::Text],
+				capabilities: Vec::new(),
+				reasoning_budget: None,
 			},
 			messages: vec![Message {
 				role: Role::User,
 				parts: vec![ContentPart::Text("hi".to_string())],
 				name: None,
+				is_error: None,
 			}],
 			stream: true,
 			..Default::default()

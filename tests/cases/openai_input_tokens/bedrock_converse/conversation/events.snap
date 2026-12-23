@@ -1,0 +1,9 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_input_tokens/bedrock_converse/conversation
+input_file: tests/cases/openai_input_tokens/bedrock_converse/conversation/client_request.json
+---
+{
+  "input_tokens": 455,
+  "raw_relayed": false
+}

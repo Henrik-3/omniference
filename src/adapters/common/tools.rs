@@ -91,6 +91,23 @@ pub(crate) fn tool_input_object(raw: &str) -> serde_json::Value {
 		.unwrap_or_else(|| serde_json::json!({ "invalid_arguments": raw }))
 }
 
+/// A failed tool result for a provider without an error flag: its text starts with `Error:`.
+pub(crate) fn tool_error_as_text(message: &crate::types::Message) -> std::borrow::Cow<'_, crate::types::Message> {
+	use crate::types::{ContentPart, Role};
+	if message.role != Role::Tool || message.is_error != Some(true) {
+		return std::borrow::Cow::Borrowed(message);
+	}
+	let mut message = message.clone();
+	match message.parts.iter_mut().find_map(|part| match part {
+		ContentPart::Text(text) => Some(text),
+		_ => None,
+	}) {
+		Some(text) => text.insert_str(0, "Error: "),
+		None => message.parts.insert(0, ContentPart::Text("Error:".to_string())),
+	}
+	std::borrow::Cow::Owned(message)
+}
+
 /// OpenAI Chat tool messages carry text only, so images, audio and files in tool results move
 /// into one user message after the run of tool messages, introduced by their call ID.
 pub(crate) fn hoist_tool_media(messages: &[crate::types::Message]) -> Vec<crate::types::Message> {
@@ -104,6 +121,7 @@ pub(crate) fn hoist_tool_media(messages: &[crate::types::Message]) -> Vec<crate:
 				role: Role::User,
 				parts: std::mem::take(&mut media),
 				name: None,
+				is_error: None,
 			});
 		}
 		if msg.role != Role::Tool || !msg.parts.iter().any(is_media) {
@@ -125,6 +143,7 @@ pub(crate) fn hoist_tool_media(messages: &[crate::types::Message]) -> Vec<crate:
 			role: Role::User,
 			parts: media,
 			name: None,
+			is_error: None,
 		});
 	}
 	out

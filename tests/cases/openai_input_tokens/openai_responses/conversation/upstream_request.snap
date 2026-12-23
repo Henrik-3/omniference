@@ -1,0 +1,73 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_input_tokens/openai_responses/conversation
+input_file: tests/cases/openai_input_tokens/openai_responses/conversation/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "input": [
+          {
+            "content": [
+              {
+                "text": "Weather where this was taken?",
+                "type": "input_text"
+              },
+              {
+                "detail": "auto",
+                "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+                "type": "input_image"
+              }
+            ],
+            "role": "user",
+            "type": "message"
+          },
+          {
+            "content": "Checking.",
+            "role": "assistant",
+            "type": "message"
+          },
+          {
+            "arguments": "{\"city\":\"Berlin\"}",
+            "call_id": "call_1",
+            "name": "get_weather",
+            "type": "function_call"
+          },
+          {
+            "call_id": "call_1",
+            "output": "14 degrees",
+            "type": "function_call_output"
+          }
+        ],
+        "instructions": "Answer briefly.",
+        "model": "gpt-5.4",
+        "tools": [
+          {
+            "description": "Get the weather",
+            "name": "get_weather",
+            "parameters": {
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "type": "object"
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/responses/input_tokens"
+    }
+  ]
+}

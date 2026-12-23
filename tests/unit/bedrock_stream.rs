@@ -43,11 +43,14 @@ pub(crate) fn request(base_url: String, stream: bool) -> ChatRequestIR {
 			model_id: "bedrock/model".to_string(),
 			input_modalities: vec![Modality::Text],
 			output_modalities: vec![Modality::Text],
+			capabilities: Vec::new(),
+			reasoning_budget: None,
 		},
 		messages: vec![Message {
 			role: Role::User,
 			parts: vec![ContentPart::Text("Hello".to_string())],
 			name: None,
+			is_error: None,
 		}],
 		stream,
 		..Default::default()

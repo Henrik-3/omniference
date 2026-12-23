@@ -1,0 +1,56 @@
+{
+  "model": "amazon.nova-pro-v1:0",
+  "system": "Answer briefly.",
+  "tools": [
+    {
+      "name": "get_weather",
+      "description": "Get the weather",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "city": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "city"
+        ]
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "Weather?"
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Checking."
+        },
+        {
+          "type": "tool_use",
+          "id": "toolu_1",
+          "name": "get_weather",
+          "input": {
+            "city": "Berlin"
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_1",
+          "content": "timed out",
+          "is_error": true
+        }
+      ]
+    }
+  ],
+  "max_tokens": 64
+}

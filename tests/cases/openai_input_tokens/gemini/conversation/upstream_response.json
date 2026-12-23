@@ -1,0 +1,13 @@
+{
+  "totalTokens": 318,
+  "promptTokensDetails": [
+    {
+      "modality": "TEXT",
+      "tokenCount": 60
+    },
+    {
+      "modality": "IMAGE",
+      "tokenCount": 258
+    }
+  ]
+}

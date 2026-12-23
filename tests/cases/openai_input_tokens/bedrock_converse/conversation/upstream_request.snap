@@ -1,0 +1,102 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_input_tokens/bedrock_converse/conversation
+input_file: tests/cases/openai_input_tokens/bedrock_converse/conversation/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "input": {
+          "converse": {
+            "messages": [
+              {
+                "content": [
+                  {
+                    "text": "Weather where this was taken?"
+                  },
+                  {
+                    "image": {
+                      "format": "png",
+                      "source": {
+                        "bytes": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+                      }
+                    }
+                  }
+                ],
+                "role": "user"
+              },
+              {
+                "content": [
+                  {
+                    "text": "Checking."
+                  },
+                  {
+                    "toolUse": {
+                      "input": {
+                        "city": "Berlin"
+                      },
+                      "name": "get_weather",
+                      "toolUseId": "call_1"
+                    }
+                  }
+                ],
+                "role": "assistant"
+              },
+              {
+                "content": [
+                  {
+                    "toolResult": {
+                      "content": [
+                        {
+                          "text": "14 degrees"
+                        }
+                      ],
+                      "toolUseId": "call_1"
+                    }
+                  }
+                ],
+                "role": "user"
+              }
+            ],
+            "system": [
+              {
+                "text": "Answer briefly."
+              }
+            ],
+            "toolConfig": {
+              "tools": [
+                {
+                  "toolSpec": {
+                    "description": "Get the weather",
+                    "inputSchema": {
+                      "json": {
+                        "properties": {
+                          "city": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "city"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "name": "get_weather"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/model/amazon.nova-pro-v1%3A0/count-tokens"
+    }
+  ]
+}

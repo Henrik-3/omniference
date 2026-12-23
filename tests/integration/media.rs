@@ -230,6 +230,8 @@ async fn ocr_prices_a_discovered_model_id_by_its_native_id() {
 			model_id: "up/mistral-ocr-2512".into(),
 			input_modalities: vec![],
 			output_modalities: vec![],
+			capabilities: Vec::new(),
+			reasoning_budget: None,
 		},
 		document: OcrDocument::Document { url: "data:application/pdf;base64,JVBE".into() },
 		pages: None,

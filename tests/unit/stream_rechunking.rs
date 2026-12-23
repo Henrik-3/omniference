@@ -321,11 +321,14 @@ pub(crate) fn request(case: &Case, base_url: String) -> ChatRequestIR {
 			model_id: format!("{}/model", case.name),
 			input_modalities: vec![Modality::Text],
 			output_modalities: vec![Modality::Text],
+			capabilities: Vec::new(),
+			reasoning_budget: None,
 		},
 		messages: vec![Message {
 			role: Role::User,
 			parts: vec![ContentPart::Text("Hello".to_string())],
 			name: None,
+			is_error: None,
 		}],
 		stream: true,
 		..Default::default()
@@ -484,6 +487,8 @@ mod byte_stream_relay {
 			model_id: "model".to_string(),
 			input_modalities: vec![Modality::Text],
 			output_modalities: vec![Modality::Audio],
+			capabilities: Vec::new(),
+			reasoning_budget: None,
 		}
 	}
 

@@ -1,0 +1,9 @@
+---
+source: tests/unit/case_matrix.rs
+description: anthropic_count_tokens/anthropic/vertex
+input_file: tests/cases/anthropic_count_tokens/anthropic/vertex/client_request.json
+---
+{
+  "input_tokens": 402,
+  "raw_relayed": true
+}

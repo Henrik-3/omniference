@@ -76,10 +76,16 @@ async fn list_inference_profiles(provider_name: &str, endpoint: &ProviderEndpoin
 	}
 }
 
+fn supported_output(modalities: &[Modality]) -> bool {
+	modalities
+		.iter()
+		.any(|modality| matches!(modality, Modality::Text | Modality::Embeddings | Modality::Image))
+}
+
 pub(super) async fn discover(provider_name: &str, endpoint: &ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
 	let endpoint = &control_plane(endpoint);
 	let (foundation, profile_pages) = tokio::try_join!(
-		get(provider_name, endpoint, "/foundation-models", &[("byOutputModality", "TEXT")]),
+		get(provider_name, endpoint, "/foundation-models", &[]),
 		list_inference_profiles(provider_name, endpoint),
 	)?;
 	let summaries = foundation["modelSummaries"].as_array().map(Vec::as_slice).unwrap_or_default();
@@ -92,7 +98,7 @@ pub(super) async fn discover(provider_name: &str, endpoint: &ProviderEndpoint) -
 			.is_some_and(|types| types.iter().any(|kind| kind == "ON_DEMAND"));
 		let output = modalities(summary, "outputModalities");
 		let Some(id) = summary["modelId"].as_str() else { continue };
-		if on_demand && output.contains(&Modality::Text) {
+		if on_demand && supported_output(&output) {
 			models.push(model(provider_name, id, summary["modelName"].as_str().unwrap_or(id), summary, None));
 		}
 	}
@@ -103,7 +109,6 @@ pub(super) async fn discover(provider_name: &str, endpoint: &ProviderEndpoint) -
 			let Some(id) = profile[key].as_str().filter(|_| profile["status"] == "ACTIVE") else {
 				continue;
 			};
-			// The foundation list holds only text models, so this also leaves out embedding and image profiles.
 			let Some((source_id, source)) = profile["models"][0]["modelArn"]
 				.as_str()
 				.and_then(|arn| arn.split_once("foundation-model/"))
@@ -111,6 +116,9 @@ pub(super) async fn discover(provider_name: &str, endpoint: &ProviderEndpoint) -
 			else {
 				continue;
 			};
+			if !supported_output(&modalities(source, "outputModalities")) {
+				continue;
+			}
 			let name = profile["inferenceProfileName"].as_str().unwrap_or(id);
 			models.push(model(provider_name, id, name, source, Some(source_id)));
 		}

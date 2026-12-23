@@ -1,0 +1,27 @@
+{
+  "id": "resp_1",
+  "object": "response",
+  "created_at": 1,
+  "model": "m",
+  "status": "completed",
+  "output": [
+    {
+      "id": "msg_1",
+      "type": "message",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "ok",
+          "annotations": []
+        }
+      ]
+    }
+  ],
+  "usage": {
+    "input_tokens": 12,
+    "output_tokens": 2,
+    "total_tokens": 14
+  }
+}

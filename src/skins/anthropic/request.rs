@@ -75,6 +75,11 @@ pub(super) fn document_part(block: &Value) -> anyhow::Result<ContentPart> {
 			filename: block.get("title").and_then(Value::as_str).map(str::to_string),
 			file_data: Some(format!("data:{};base64,{}", str_field(source, "media_type")?, str_field(source, "data")?)),
 		}),
+		"url" => Ok(ContentPart::File {
+			file_id: Some(str_field(source, "url")?),
+			filename: block.get("title").and_then(Value::as_str).map(str::to_string),
+			file_data: None,
+		}),
 		"text" => Ok(ContentPart::Text(str_field(source, "data")?)),
 		other => anyhow::bail!("document source type `{other}` is only supported on Anthropic providers"),
 	}
@@ -125,9 +130,9 @@ pub(super) fn dedupe_reasoning(parts: &mut Vec<ContentPart>) {
 
 pub(super) fn convert_messages(system: Option<Content>, inbound: Vec<InboundMessage>) -> anyhow::Result<Vec<Message>> {
 	let mut messages = Vec::new();
-	let push = |messages: &mut Vec<Message>, role: Role, parts: Vec<ContentPart>, name: Option<String>| {
+	let push = |messages: &mut Vec<Message>, role: Role, parts: Vec<ContentPart>, name: Option<String>, is_error: Option<bool>| {
 		if !parts.is_empty() {
-			messages.push(Message { role, parts, name });
+			messages.push(Message { role, parts, name, is_error });
 		}
 	};
 	if let Some(system) = system {
@@ -137,7 +142,7 @@ pub(super) fn convert_messages(system: Option<Content>, inbound: Vec<InboundMess
 			.filter(|block| block_type(block) == "text")
 			.map(|block| str_field(block, "text").map(ContentPart::Text))
 			.collect::<anyhow::Result<_>>()?;
-		push(&mut messages, Role::System, parts, None);
+		push(&mut messages, Role::System, parts, None, None);
 	}
 	for message in inbound {
 		let role = match message.role.as_str() {
@@ -158,12 +163,10 @@ pub(super) fn convert_messages(system: Option<Content>, inbound: Vec<InboundMess
 					arguments: block.get("input").cloned().unwrap_or_else(|| json!({})).to_string(),
 				}),
 				"tool_result" => {
-					let mut result = tool_result_parts(&block)?;
-					if block.get("is_error").and_then(Value::as_bool) == Some(true) {
-						result.insert(0, ContentPart::Text("Error: ".to_string()));
-					}
+					let result = tool_result_parts(&block)?;
+					let is_error = block.get("is_error").and_then(Value::as_bool);
 					let result = if result.is_empty() { vec![ContentPart::Text(String::new())] } else { result };
-					push(&mut messages, Role::Tool, result, Some(str_field(&block, "tool_use_id")?));
+					push(&mut messages, Role::Tool, result, Some(str_field(&block, "tool_use_id")?), is_error);
 				}
 				"thinking" => parts.push(thinking_part(&block)?),
 				"redacted_thinking" => parts.push(ContentPart::Reasoning(ReasoningBlock::anthropic_redacted(str_field(&block, "data")?))),
@@ -171,7 +174,7 @@ pub(super) fn convert_messages(system: Option<Content>, inbound: Vec<InboundMess
 			}
 		}
 		dedupe_reasoning(&mut parts);
-		push(&mut messages, role, parts, None);
+		push(&mut messages, role, parts, None, None);
 	}
 	Ok(messages)
 }
@@ -218,13 +221,56 @@ pub(super) fn convert_reasoning(thinking: Option<&Value>, output_config: Option<
 				.and_then(|budget| u32::try_from(budget).ok()),
 			summary: None,
 		}),
-		Some("adaptive") => effort.map(|effort| ReasoningConfig {
+		// Adaptive thinking without an effort is the provider's default: clients send it to models that take no effort.
+		Some("adaptive") | None => effort.map(|effort| ReasoningConfig {
 			effort: Some(effort),
 			budget_tokens: None,
 			summary: None,
 		}),
 		_ => None,
 	}
+}
+
+pub(super) fn convert_cache_control(req: &Value) -> anyhow::Result<Option<AnthropicCacheConfig>> {
+	let mut found = false;
+	let mut ttl: Option<AnthropicCacheTtl> = None;
+	let mut inspect = |marker: Option<&Value>| -> anyhow::Result<()> {
+		let Some(marker) = marker.filter(|value| !value.is_null()) else {
+			return Ok(());
+		};
+		let parsed: AnthropicCacheControl =
+			serde_json::from_value(marker.clone()).map_err(|error| anyhow::anyhow!("invalid cache_control: {error}"))?;
+		found = true;
+		match parsed.ttl {
+			Some(AnthropicCacheTtl::OneHour) => ttl = Some(AnthropicCacheTtl::OneHour),
+			Some(AnthropicCacheTtl::FiveMinutes) if ttl.is_none() => ttl = Some(AnthropicCacheTtl::FiveMinutes),
+			_ => {}
+		}
+		Ok(())
+	};
+
+	inspect(req.get("cache_control"))?;
+	if let Some(system_blocks) = req.get("system").and_then(Value::as_array) {
+		for block in system_blocks {
+			inspect(block.get("cache_control"))?;
+		}
+	}
+	if let Some(tools) = req.get("tools").and_then(Value::as_array) {
+		for tool in tools {
+			inspect(tool.get("cache_control"))?;
+		}
+	}
+	if let Some(messages) = req.get("messages").and_then(Value::as_array) {
+		for message in messages {
+			if let Some(blocks) = message.get("content").and_then(Value::as_array) {
+				for block in blocks {
+					inspect(block.get("cache_control"))?;
+				}
+			}
+		}
+	}
+
+	Ok(found.then_some(AnthropicCacheConfig { enabled: true, ttl }))
 }
 
 pub(super) fn convert_response_format(output_config: Option<&Value>) -> Option<ResponseFormat> {
@@ -270,13 +316,14 @@ impl crate::skins::Skin for AnthropicMessagesSkin {
 
 		// Providers that speak Messages get the raw body, so nothing in it is rejected here; the IR only
 		// describes what it can read, so middleware can still read the conversation or send it to another provider.
-		let (messages, tools, tool_choice, sampling) = if anthropic_provider {
+		let (messages, tools, tool_choice, sampling, anthropic_cache) = if anthropic_provider {
 			let tool_choice = convert_tool_choice(req.get("tool_choice")).unwrap_or(ToolChoice::Auto);
 			let (messages, tools) = MessagesRequest::deserialize(&req)
 				.ok()
 				.and_then(|parsed| Some((convert_messages(parsed.system, parsed.messages).ok()?, convert_tools(parsed.tools.unwrap_or_default()).ok()?)))
 				.unwrap_or_default();
-			(messages, tools, tool_choice, raw_sampling(&req, parallel_tool_calls))
+			let anthropic_cache = convert_cache_control(&req).ok().flatten();
+			(messages, tools, tool_choice, raw_sampling(&req, parallel_tool_calls), anthropic_cache)
 		} else {
 			let parsed = MessagesRequest::deserialize(&req).map_err(|error| anyhow::anyhow!("invalid Messages request: {error}"))?;
 			let sampling = Sampling {
@@ -293,6 +340,7 @@ impl crate::skins::Skin for AnthropicMessagesSkin {
 				convert_tools(parsed.tools.unwrap_or_default())?,
 				convert_tool_choice(req.get("tool_choice"))?,
 				sampling,
+				convert_cache_control(&req)?,
 			)
 		};
 
@@ -306,6 +354,7 @@ impl crate::skins::Skin for AnthropicMessagesSkin {
 			response_format: convert_response_format(req.get("output_config")),
 			reasoning: convert_reasoning(req.get("thinking"), req.get("output_config")),
 			metadata,
+			anthropic_cache,
 			anthropic_messages_request: Some(Box::new(AnthropicWireRequest {
 				body: req,
 				version: None,

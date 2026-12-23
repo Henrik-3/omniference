@@ -1,0 +1,29 @@
+---
+source: tests/unit/case_matrix.rs
+description: anthropic_messages/openai_compat/adaptive_without_effort
+input_file: tests/cases/anthropic_messages/openai_compat/adaptive_without_effort/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "max_completion_tokens": 64,
+        "messages": [
+          {
+            "content": "hi",
+            "role": "user"
+          }
+        ],
+        "model": "gpt-4o",
+        "stream": false
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/chat/completions"
+    }
+  ]
+}

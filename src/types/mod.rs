@@ -92,6 +92,7 @@ impl ProviderKind {
 		match self {
 			Self::OpenRouter => &[Protocol::Images, Protocol::ImageEdits],
 			Self::Google => &[Protocol::Embeddings, Protocol::Images, Protocol::ImageEdits],
+			Self::Bedrock => &[Protocol::Embeddings, Protocol::Images],
 			_ => &[],
 		}
 	}
@@ -144,6 +145,10 @@ pub struct EndpointOptions {
 	/// [`crate::catalog::PRICING_REGIONS`] such as `us` or `eu`. `None` is `global`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub region: Option<String>,
+	/// When true, reject `reasoning.budget_tokens` on effort-only targets with HTTP 400
+	/// instead of translating it to a catalog-backed effort tier.
+	#[serde(default)]
+	pub strict_reasoning_budget: bool,
 }
 
 /// AWS SigV4 credentials for Amazon Bedrock. Never serialized; secrets are redacted from `Debug`.
@@ -208,6 +213,14 @@ impl ProviderEndpoint {
 		let path = path.trim_start_matches('/');
 		let path = self.paths.get(&format!("/{path}")).map_or(path, |custom| custom.trim_start_matches('/'));
 		format!("{}/{}", self.base_url.trim_end_matches('/'), path)
+	}
+
+	/// The URL of a route below another one (`/v1/messages` + `/count_tokens`): its own entry in [`Self::paths`],
+	/// else below the parent's URL, so an endpoint that moves the parent moves both.
+	#[must_use]
+	pub fn url_below(&self, parent: &str, rest: &str) -> String {
+		let path = format!("{parent}{rest}");
+		if self.paths.contains_key(&path) { self.url(&path) } else { format!("{}{rest}", self.url(parent)) }
 	}
 
 	/// The chat protocol chat requests are converted to: [`Self::chat_protocol`] when set, else the kind's.
@@ -665,6 +678,10 @@ pub struct ModelRef {
 	pub output_modalities: Vec<Modality>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub source_model: Option<String>,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub capabilities: Vec<ModelCapabilities>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub reasoning_budget: Option<ReasoningBudget>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -1098,6 +1115,8 @@ pub struct Message {
 	pub role: Role,
 	pub parts: Vec<ContentPart>,
 	pub name: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub is_error: Option<bool>,
 }
 
 /// Gateway-agnostic provider-routing preferences.
@@ -1195,6 +1214,8 @@ impl Default for ChatRequestIR {
 				model_id: String::new(),
 				input_modalities: vec![Modality::Text],
 				output_modalities: vec![Modality::Text],
+				capabilities: Vec::new(),
+				reasoning_budget: None,
 			},
 			messages: Vec::new(),
 			tools: Vec::new(),

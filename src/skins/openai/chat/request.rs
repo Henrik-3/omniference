@@ -73,7 +73,8 @@ impl Skin for OpenAIChatSkin {
 			}
 		}
 		// Endpoints that take Chat natively (and custom adapters) get the original body, where the provider judges unknown parts.
-		if !(model.provider.endpoint.speaks(Protocol::Chat) || matches!(model.provider.endpoint.kind, ProviderKind::Custom(_))) {
+		let takes_original = model.provider.endpoint.speaks(Protocol::Chat) || matches!(model.provider.endpoint.kind, ProviderKind::Custom(_));
+		if !takes_original {
 			if let Some(tool) = req.tools.iter().flatten().find(|tool| tool.r#type != "function") {
 				anyhow::bail!("tool type `{}` is not supported for this provider", tool.r#type);
 			}
@@ -175,6 +176,7 @@ impl Skin for OpenAIChatSkin {
 					role,
 					parts,
 					name: msg.name.or(msg.tool_call_id),
+					is_error: None,
 				})
 			})
 			.collect::<anyhow::Result<_>>()?;
@@ -243,6 +245,18 @@ impl Skin for OpenAIChatSkin {
 		}
 
 		let anthropic_cache = anthropic_cache_from_extra(&req.extra)?;
+		let top_k = match req.extra.get("top_k") {
+			None | Some(serde_json::Value::Null) => None,
+			// vLLM clients send -1 for no limit.
+			Some(value) if value.as_i64() == Some(-1) => None,
+			Some(value) => {
+				let top_k = value.as_u64().and_then(|value| u32::try_from(value).ok());
+				if top_k.is_none() && !takes_original {
+					anyhow::bail!("`top_k` must be a non-negative integer, or -1 for no limit");
+				}
+				top_k
+			}
+		};
 
 		// Tools mapping
 		let mut tools: Vec<ToolSpec> = req
@@ -318,7 +332,7 @@ impl Skin for OpenAIChatSkin {
 			sampling: Sampling {
 				temperature: req.temperature,
 				top_p: req.top_p,
-				top_k: None,
+				top_k,
 				max_tokens: req.max_completion_tokens.or(req.max_tokens),
 				stop: match req.stop {
 					Some(OpenAIStop::Single(s)) => vec![s],

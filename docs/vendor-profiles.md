@@ -216,12 +216,14 @@ Hooks that exist today:
 | `patch_request` | all three | after the base adapter built the request | no change |
 | `route` | `MessagesDialect` | on the JSON body after `extra_body`, raw-forwarded bodies included | no change |
 | `prepare_prediction` | `MessagesDialect` | after request rules, before ordered serialization | normal Messages path and version header |
+| `count_tokens_url` | `MessagesDialect` | when counting tokens, after request rules | the Messages path plus `/count_tokens` |
 | `delta_reasoning` | `ChatDialect` | for each streamed delta | `reasoning_content`, else `reasoning` |
 | `message_reasoning` | `ChatDialect` | for a non-streamed message | `reasoning_content`, else `reasoning` |
 | `replays_reasoning` | `ResponsesDialect` | for each reasoning block of an earlier turn | only `openai-responses-v1` blocks |
 | `usage_cost` | `ResponsesDialect` | on the `usage` of a finished response, when no header or `reported_cost` gave a cost | none |
 | `has_usage_cost` | `ChatDialect`, `ResponsesDialect` | before `usage_cost`, which is skipped when `false` on replies that are not relayed raw | `false`: return `true` next to every `usage_cost` override |
-| `takes_reasoning_budget` | `ResponsesDialect` | before building a request with a reasoning token budget | `false`: the budget is a 400 (OpenRouter sends it as `reasoning.max_tokens`) |
+| `takes_reasoning_budget` | `ResponsesDialect` | before building a request with a reasoning token budget | `false`: the budget becomes an effort, or a 400 with `strict_reasoning_budget` (OpenRouter sends it as `reasoning.max_tokens`) |
+| `takes_extra_sampling` | `ResponsesDialect` | before building a request with `stop`, penalties or `top_k` | `false`: they are a 400 (OpenRouter forwards them) |
 
 Rules for hooks:
 

@@ -1,3 +1,4 @@
+mod count_tokens;
 mod embeddings;
 mod request;
 mod stream;
@@ -62,6 +63,10 @@ impl ChatAdapter for GeminiAdapter {
 				discovered
 			})
 			.collect())
+	}
+
+	async fn execute_count_tokens(&self, ir: ChatRequestIR) -> Result<CountTokensResponse, AdapterError> {
+		count_tokens::count_tokens(self, ir).await
 	}
 
 	async fn execute_embeddings(&self, request: EmbeddingRequestIR) -> Result<EmbeddingResponse, AdapterError> {

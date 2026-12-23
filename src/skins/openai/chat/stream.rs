@@ -60,6 +60,33 @@ pub(super) fn chat_stream_terminal_chunks(
 	chunks
 }
 
+fn chat_chunk_event(
+	request_id: &str,
+	created: u64,
+	model_alias: &str,
+	mut delta: serde_json::Value,
+	logprobs: serde_json::Value,
+	role_sent: &mut bool,
+) -> Result<axum::response::sse::Event, std::convert::Infallible> {
+	if !*role_sent {
+		*role_sent = true;
+		delta["role"] = serde_json::json!("assistant");
+	}
+	let chunk = serde_json::json!({
+		"id": request_id,
+		"object": "chat.completion.chunk",
+		"created": created,
+		"model": model_alias,
+		"choices": [{
+			"index": 0,
+			"delta": delta,
+			"logprobs": logprobs,
+			"finish_reason": null
+		}]
+	});
+	Ok(axum::response::sse::Event::default().data(serde_json::to_string(&chunk).unwrap()))
+}
+
 /// Renders the IR stream as Chat Completions chunks; a relayed OpenAI stream passes through as its raw chunks.
 pub(super) fn sse_stream(
 	stream: Box<dyn futures_util::Stream<Item = StreamEvent> + Send + Unpin>,
@@ -67,11 +94,13 @@ pub(super) fn sse_stream(
 	model_alias: String,
 	created: u64,
 	include_usage: bool,
+	expect_logprobs: bool,
 ) -> impl futures_util::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>> {
 	async_stream::stream! {
 		let mut stream = stream;
 		let mut raw_chunks_seen = false;
 		let mut role_sent = false;
+		let mut pending_text_delta: Option<String> = None;
 		let mut tool_indexes = std::collections::BTreeMap::<String, u32>::new();
 		let mut tool_args_streamed = std::collections::HashSet::<String>::new();
 		let mut tool_calls_seen = false;
@@ -82,6 +111,9 @@ pub(super) fn sse_stream(
 
 		while let Some(event) = stream.next().await {
 			if let StreamEvent::OpenAIChatCompletionChunk { chunk } = event {
+				if let Some(prev) = pending_text_delta.take() {
+					yield chat_chunk_event(&request_id, created, &model_alias, serde_json::json!({"content": prev}), serde_json::Value::Null, &mut role_sent);
+				}
 				if let Some(error) = crate::skins::openai::errors::upstream_payload_error(&chunk) {
 					yield Ok::<_, std::convert::Infallible>(crate::skins::openai::errors::openai_stream_error_event(&error, false));
 					break;
@@ -110,6 +142,28 @@ pub(super) fn sse_stream(
 					}
 					_ => continue,
 				}
+			}
+
+			if expect_logprobs {
+				if let StreamEvent::TextDelta { content } = event {
+					if let Some(prev) = pending_text_delta.replace(content) {
+						yield chat_chunk_event(&request_id, created, &model_alias, serde_json::json!({"content": prev}), serde_json::Value::Null, &mut role_sent);
+					}
+					continue;
+				}
+			}
+
+			if let StreamEvent::Logprobs { logprobs } = event {
+				let delta = match pending_text_delta.take() {
+					Some(content) => serde_json::json!({"content": content}),
+					None => serde_json::json!({}),
+				};
+				yield chat_chunk_event(&request_id, created, &model_alias, delta, logprobs, &mut role_sent);
+				continue;
+			}
+
+			if let Some(prev) = pending_text_delta.take() {
+				yield chat_chunk_event(&request_id, created, &model_alias, serde_json::json!({"content": prev}), serde_json::Value::Null, &mut role_sent);
 			}
 
 			let delta = match event {
@@ -193,30 +247,17 @@ pub(super) fn sse_stream(
 				| StreamEvent::AnthropicEvent { .. }
 				| StreamEvent::Cost { .. }
 				| StreamEvent::WebSearches { .. }
-				| StreamEvent::Logprobs { .. }
 				| StreamEvent::Tokens { .. } => None,
-				StreamEvent::OpenAIChatCompletionChunk { .. } => unreachable!(),
+				StreamEvent::OpenAIChatCompletionChunk { .. } | StreamEvent::Logprobs { .. } => unreachable!(),
 			};
 
-			if let Some(mut delta) = delta {
-				if !role_sent {
-					role_sent = true;
-					delta["role"] = serde_json::json!("assistant");
-				}
-				let chunk = serde_json::json!({
-					"id": request_id,
-					"object": "chat.completion.chunk",
-					"created": created,
-					"model": model_alias,
-					"choices": [{
-						"index": 0,
-						"delta": delta,
-						"logprobs": null,
-						"finish_reason": null
-					}]
-				});
-				yield Ok(axum::response::sse::Event::default().data(serde_json::to_string(&chunk).unwrap()));
+			if let Some(delta) = delta {
+				yield chat_chunk_event(&request_id, created, &model_alias, delta, serde_json::Value::Null, &mut role_sent);
 			}
+		}
+
+		if let Some(prev) = pending_text_delta.take() {
+			yield chat_chunk_event(&request_id, created, &model_alias, serde_json::json!({"content": prev}), serde_json::Value::Null, &mut role_sent);
 		}
 
 		if !terminated && usage.is_some() {

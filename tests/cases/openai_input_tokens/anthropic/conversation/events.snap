@@ -1,0 +1,9 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_input_tokens/anthropic/conversation
+input_file: tests/cases/openai_input_tokens/anthropic/conversation/client_request.json
+---
+{
+  "input_tokens": 402,
+  "raw_relayed": false
+}

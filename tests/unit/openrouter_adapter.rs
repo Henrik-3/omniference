@@ -72,6 +72,8 @@ fn ir(base_url: &str, messages: Vec<Message>) -> ChatRequestIR {
 			model_id: "openrouter/anthropic/claude-sonnet-4.5".to_string(),
 			input_modalities: vec![Modality::Text, Modality::Image],
 			output_modalities: vec![Modality::Text],
+			capabilities: Vec::new(),
+			reasoning_budget: None,
 		},
 		messages,
 		..Default::default()
@@ -83,6 +85,7 @@ fn user(text: &str) -> Message {
 		role: Role::User,
 		parts: vec![ContentPart::Text(text.to_string())],
 		name: None,
+		is_error: None,
 	}
 }
 
@@ -169,6 +172,7 @@ async fn signed_reasoning_of_any_format_is_replayed_and_unsigned_is_not() {
 			ContentPart::Text("Hi".to_string()),
 		],
 		name: None,
+		is_error: None,
 	};
 	let request = ir(&upstream.base_url(), vec![user("Hello"), assistant, user("Again")]);
 	let _: Vec<StreamEvent> = OpenRouterAdapter
@@ -197,6 +201,7 @@ async fn tool_result_media_goes_out_as_function_call_output_parts() {
 			arguments: "{}".to_string(),
 		}],
 		name: None,
+		is_error: None,
 	};
 	let tool = Message {
 		role: Role::Tool,
@@ -208,6 +213,7 @@ async fn tool_result_media_goes_out_as_function_call_output_parts() {
 			},
 		],
 		name: Some("screenshot:call_1".to_string()),
+		is_error: None,
 	};
 	let request = ir(&upstream.base_url(), vec![user("Look"), assistant, tool]);
 	let _: Vec<StreamEvent> = OpenRouterAdapter
@@ -245,6 +251,7 @@ async fn audio_input_and_strict_tools_reach_openrouter() {
 				},
 			],
 			name: None,
+			is_error: None,
 		}],
 	);
 	request.tools = vec![ToolSpec::JsonSchema {

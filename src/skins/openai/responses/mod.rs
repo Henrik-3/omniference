@@ -122,6 +122,54 @@ impl OpenAIResponsesSkin {
 		}
 	}
 
+	/// Counts the input tokens of a Responses request with the provider's own counter (`/v1/responses/input_tokens`).
+	pub async fn handle_input_tokens(
+		State(ctx): State<SkinContext>,
+		metadata: Option<axum::Extension<SkinRequestMetadata>>,
+		crate::server::SkinAwareJson(mut raw_request): crate::server::SkinAwareJson<serde_json::Value>,
+	) -> axum::response::Response {
+		let invalid = |message: String| ctx.handle_inference_error(&crate::adapters::InferenceError::InvalidRequest(message));
+		let Some(model_id) = raw_request.get("model").and_then(serde_json::Value::as_str) else {
+			return invalid("`model` is required".to_string());
+		};
+		let model_ref = match ctx.resolve_model_for(model_id, crate::types::ModelOperation::Chat).await {
+			Ok(model_ref) => model_ref,
+			Err(response) => return response,
+		};
+		let mut ir = if crate::skins::openai::responses::tools::takes_raw_responses(&model_ref.provider.endpoint) {
+			crate::ChatRequestIR {
+				model: model_ref,
+				openai_responses_request: Some(Box::new(raw_request)),
+				..Default::default()
+			}
+		} else {
+			Self::prepare_for_provider(&mut raw_request, &model_ref.provider.endpoint);
+			let request = match serde_json::from_value::<OpenAIResponsesRequestPayload>(raw_request) {
+				Ok(request) => request,
+				Err(error) => return invalid(format!("unsupported Responses request: {error}")),
+			};
+			match <Self as crate::skins::Skin>::external_to_ir(request, model_ref) {
+				Ok(ir) => ir,
+				Err(error) => return invalid(error.to_string()),
+			}
+		};
+		let request_id = ir.metadata.entry("request_id".to_string()).or_insert_with(|| Uuid::new_v4().to_string()).clone();
+		if let Some(axum::Extension(metadata)) = metadata {
+			ir.metadata.extend(metadata.0);
+		}
+		match ctx.count_tokens(ir).await {
+			Ok(count) => {
+				let body = count
+					.raw
+					.unwrap_or_else(|| serde_json::json!({"object": "response.input_tokens", "input_tokens": count.input_tokens}));
+				let mut response = axum::Json(body).into_response();
+				crate::skins::openai::headers::attach_request_id(&mut response, count.request_id.as_deref(), &request_id);
+				response
+			}
+			Err(error) => ctx.handle_inference_error(&error),
+		}
+	}
+
 	pub async fn handle_responses(
 		State(ctx): State<SkinContext>,
 		metadata: Option<axum::Extension<SkinRequestMetadata>>,
@@ -205,13 +253,14 @@ impl OpenAIResponsesSkin {
 				Ok(stream) => stream,
 				Err(error) => return ctx.handle_inference_error(&error),
 			};
+			let (upstream_request_id, stream) = crate::skins::common::peek_request_id(stream).await;
 			let created_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
 			let message_id = format!("msg_{}", Uuid::new_v4().to_string().replace('-', ""));
 
 			let sse_stream = stream::sse_stream(
 				stream,
 				stream::StreamContext {
-					request_id,
+					request_id: request_id.clone(),
 					model_alias,
 					message_id,
 					created_at,
@@ -221,7 +270,9 @@ impl OpenAIResponsesSkin {
 				},
 			);
 
-			axum::response::Sse::new(sse_stream).keep_alive(axum::response::sse::KeepAlive::new()).into_response()
+			let mut response = axum::response::Sse::new(sse_stream).keep_alive(axum::response::sse::KeepAlive::new()).into_response();
+			crate::skins::openai::headers::attach_request_id(&mut response, upstream_request_id.as_deref(), &request_id);
+			response
 		} else {
 			let mut stream = match ctx.execute_chat(ir).await {
 				Ok(stream) => stream,
@@ -243,9 +294,15 @@ impl OpenAIResponsesSkin {
 			let mut service_tier = None;
 			let mut finish_reason = None::<crate::stream::FinishReason>;
 			let mut raw_response = None;
+			let mut upstream_request_id = None;
 
 			while let Some(ev) = stream.next().await {
 				match ev {
+					StreamEvent::UpstreamRequestId { id } => {
+						if !id.is_empty() {
+							upstream_request_id = Some(id);
+						}
+					}
 					StreamEvent::TextDelta { content } => {
 						final_content.push_str(&content);
 					}
@@ -325,7 +382,9 @@ impl OpenAIResponsesSkin {
 				if let Some(error) = crate::skins::openai::errors::upstream_payload_error(&raw_response) {
 					return ctx.handle_inference_error(&error);
 				}
-				return axum::Json(raw_response).into_response();
+				let mut response = axum::Json(raw_response).into_response();
+				crate::skins::openai::headers::attach_request_id(&mut response, upstream_request_id.as_deref(), &request_id);
+				return response;
 			}
 
 			let response_settings = response_settings.expect("non-streaming request settings should be retained");
@@ -401,7 +460,7 @@ impl OpenAIResponsesSkin {
 			}
 
 			let response = OpenAIResponsesResponse {
-				id: request_id,
+				id: request_id.clone(),
 				object: "response".to_string(),
 				created_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64,
 				status: if incomplete { ResponseStatus::Incomplete } else { ResponseStatus::Completed },
@@ -459,13 +518,15 @@ impl OpenAIResponsesSkin {
 				user: None,
 			};
 
-			if client_tools.is_empty() {
+			let mut http_response = if client_tools.is_empty() {
 				axum::Json(response).into_response()
 			} else {
 				let mut body = serde_json::to_value(&response).unwrap_or_default();
 				client_tools.restore_output(&mut body);
 				axum::Json(body).into_response()
-			}
+			};
+			crate::skins::openai::headers::attach_request_id(&mut http_response, upstream_request_id.as_deref(), &request_id);
+			http_response
 		}
 	}
 }

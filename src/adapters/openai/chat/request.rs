@@ -46,10 +46,15 @@ impl OpenAIAdapter {
 			}
 			return Ok(request);
 		}
+		let has_file_url = |part: &ContentPart| matches!(part, ContentPart::File { file_id: Some(id), .. } if id.contains("://"));
+		if ir.messages.iter().flat_map(|message| &message.parts).any(has_file_url) {
+			return Err(AdapterError::invalid("OpenAI Chat Completions does not take files by URL; send the file data"));
+		}
 
 		let messages: Vec<OpenAIMessage> = crate::adapters::common::tools::hoist_tool_media(&ir.messages)
 			.iter()
 			.map(|msg| {
+				let msg = crate::adapters::common::tools::tool_error_as_text(msg);
 				let mut text_content = String::new();
 				let mut has_multipart = false;
 				let mut content_parts: Vec<OpenAIContentPart> = Vec::new();
@@ -330,17 +335,21 @@ impl OpenAIAdapter {
 				})
 			}),
 			service_tier: None,
-			reasoning_effort: ir.reasoning.as_ref().and_then(|r| {
-				r.effort.as_ref().and_then(|e| match e.as_str() {
-					"none" => Some(crate::types::OpenAIReasoningEffort::None),
-					"minimal" => Some(crate::types::OpenAIReasoningEffort::Minimal),
-					"low" => Some(crate::types::OpenAIReasoningEffort::Low),
-					"medium" => Some(crate::types::OpenAIReasoningEffort::Medium),
-					"high" => Some(crate::types::OpenAIReasoningEffort::High),
-					"xhigh" => Some(crate::types::OpenAIReasoningEffort::Xhigh),
-					"max" => Some(crate::types::OpenAIReasoningEffort::Max),
-					_ => None,
-				})
+			reasoning_effort: crate::adapters::common::reasoning::resolve_effort_for_target(
+				ir,
+				crate::adapters::common::reasoning::OPENAI_ALLOWED_EFFORTS,
+				crate::adapters::common::reasoning::DEFAULT_EFFORT_LADDER,
+				"Chat Completions does not support reasoning token budgets; use a reasoning effort",
+			)?
+			.and_then(|e| match e.as_str() {
+				"none" => Some(crate::types::OpenAIReasoningEffort::None),
+				"minimal" => Some(crate::types::OpenAIReasoningEffort::Minimal),
+				"low" => Some(crate::types::OpenAIReasoningEffort::Low),
+				"medium" => Some(crate::types::OpenAIReasoningEffort::Medium),
+				"high" => Some(crate::types::OpenAIReasoningEffort::High),
+				"xhigh" => Some(crate::types::OpenAIReasoningEffort::Xhigh),
+				"max" => Some(crate::types::OpenAIReasoningEffort::Max),
+				_ => None,
 			}),
 			verbosity: ir.metadata.get("verbosity").cloned(),
 			web_search_options: ir.web_search_options.as_ref().map(|options| OpenAIWebSearchOptions {
@@ -360,7 +369,8 @@ impl OpenAIAdapter {
 			prompt_cache_retention: None,
 			safety_identifier: ir.safety_identifier.clone(),
 			moderation: None,
-			extra: Default::default(),
+			// Not an OpenAI field, but vLLM, SGLang and similar servers take it; others answer with their own 400.
+			extra: ir.sampling.top_k.map(|top_k| ("top_k".to_string(), top_k.into())).into_iter().collect(),
 		})
 	}
 }

@@ -1,0 +1,13 @@
+{
+  "model": "gpt-4o",
+  "max_tokens": 64,
+  "thinking": {
+    "type": "adaptive"
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": "hi"
+    }
+  ]
+}

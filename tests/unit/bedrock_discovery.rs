@@ -134,18 +134,27 @@ async fn discovers_foundation_models_and_profiles() {
 	let provider = provider(upstream.base_url(), false);
 	let models = BedrockAdapter.discover_models("Bedrock", &provider.endpoint).await.unwrap();
 	let ids: Vec<_> = models.iter().map(|model| model.id.as_str()).collect();
-	assert_eq!(ids, ["bedrock/amazon.titan-text-express-v1", "bedrock/eu.amazon.nova-pro-v1:0", &format!("bedrock/{APPLICATION_ARN}")]);
+	assert_eq!(
+		ids,
+		[
+			"bedrock/amazon.titan-text-express-v1",
+			"bedrock/stability.sd3",
+			"bedrock/eu.amazon.nova-pro-v1:0",
+			&format!("bedrock/{APPLICATION_ARN}")
+		]
+	);
 	assert_eq!(models[0].name, "Titan Text G1 - Express");
-	assert_eq!(models[1].input_modalities, vec![Modality::Text, Modality::Image]);
+	assert_eq!(models[1].output_modalities, vec![Modality::Image]);
+	assert_eq!(models[2].input_modalities, vec![Modality::Text, Modality::Image]);
 	assert_eq!(models[0].source_model, None);
-	assert_eq!(models[1].source_model.as_deref(), Some("amazon.nova-pro-v1:0"));
 	assert_eq!(models[2].source_model.as_deref(), Some("amazon.nova-pro-v1:0"));
+	assert_eq!(models[3].source_model.as_deref(), Some("amazon.nova-pro-v1:0"));
 
 	let requests = upstream.requests();
 	assert_eq!(requests.len(), 3);
 	let foundation_req = requests
 		.iter()
-		.find(|req| req.uri == "/foundation-models?byOutputModality=TEXT")
+		.find(|req| req.uri == "/foundation-models")
 		.expect("expected /foundation-models request");
 	assert_eq!(foundation_req.header("authorization"), Some("Bearer bedrock-key"));
 	let profile_reqs: Vec<_> = requests.iter().filter(|req| req.path == "/inference-profiles").collect();
@@ -207,7 +216,7 @@ async fn discovers_foundation_and_profiles_concurrently() {
 	let models = BedrockAdapter.discover_models("Bedrock", &provider.endpoint).await.unwrap();
 	let elapsed = start.elapsed();
 
-	assert_eq!(models.len(), 2);
+	assert_eq!(models.len(), 3);
 	assert!(
 		elapsed < delay * 2 - std::time::Duration::from_millis(30),
 		"expected concurrent Bedrock discovery to finish faster than 2x delay, took {:?}",

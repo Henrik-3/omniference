@@ -1,0 +1,94 @@
+---
+source: tests/unit/case_matrix.rs
+description: anthropic_messages/bedrock_converse/tool_error_nova
+input_file: tests/cases/anthropic_messages/bedrock_converse/tool_error_nova/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "inferenceConfig": {
+          "maxTokens": 64
+        },
+        "messages": [
+          {
+            "content": [
+              {
+                "text": "Weather?"
+              }
+            ],
+            "role": "user"
+          },
+          {
+            "content": [
+              {
+                "text": "Checking."
+              },
+              {
+                "toolUse": {
+                  "input": {
+                    "city": "Berlin"
+                  },
+                  "name": "get_weather",
+                  "toolUseId": "toolu_1"
+                }
+              }
+            ],
+            "role": "assistant"
+          },
+          {
+            "content": [
+              {
+                "toolResult": {
+                  "content": [
+                    {
+                      "text": "timed out"
+                    }
+                  ],
+                  "status": "error",
+                  "toolUseId": "toolu_1"
+                }
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "system": [
+          {
+            "text": "Answer briefly."
+          }
+        ],
+        "toolConfig": {
+          "tools": [
+            {
+              "toolSpec": {
+                "description": "Get the weather",
+                "inputSchema": {
+                  "json": {
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "name": "get_weather"
+              }
+            }
+          ]
+        }
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/model/amazon.nova-pro-v1%3A0/converse"
+    }
+  ]
+}

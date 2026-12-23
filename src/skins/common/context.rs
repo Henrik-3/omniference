@@ -155,6 +155,13 @@ impl SkinContext {
 		}
 	}
 
+	pub async fn count_tokens(&self, request: crate::types::ChatRequestIR) -> Result<crate::types::CountTokensResponse, crate::adapters::InferenceError> {
+		match &self.operations {
+			Operations::Service(service) => service.count_tokens(request).await,
+			Operations::Router(router) => router.route_count_tokens(request).await.map_err(crate::adapters::InferenceError::from_handler_error),
+		}
+	}
+
 	pub fn handle_json_error(&self, error: serde_json::Error) -> axum::response::Response {
 		self.error_handler.handle_json_error(error)
 	}

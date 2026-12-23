@@ -60,9 +60,6 @@ openai_chat_adapter!(OpenAIAdapter, ProviderKind::OpenAICompat, {
 		let preserve_openai_wire = ir.openai_chat_request.is_some();
 		let vendor = ir.model.provider.resolved_profile.clone();
 		let dialect: &dyn ChatDialect = vendor.as_deref().map_or(&BaseDialect, |vendor| vendor.chat_dialect());
-		if ir.reasoning.as_ref().is_some_and(|reasoning| reasoning.budget_tokens.is_some()) {
-			return Err(AdapterError::invalid("Chat Completions does not support reasoning token budgets; use a reasoning effort"));
-		}
 		let shortened_names = crate::adapters::common::tools::shortened_tool_names(&ir);
 		let declared_tools: std::collections::HashSet<String> = ir
 			.tools
@@ -78,13 +75,13 @@ openai_chat_adapter!(OpenAIAdapter, ProviderKind::OpenAICompat, {
 			dialect.patch_request(&mut openai_request, &ir)?;
 			let has_vendor_rules = vendor.as_deref().is_some_and(|v| !v.rules_for(Protocol::Chat).is_empty());
 			let request = if ir.extra_body.is_empty() && !has_vendor_rules {
-				shared::build_post_request(&ir.model.provider, Protocol::Chat.path(), &openai_request)
+				shared::build_post_request(&ir.model.provider, ir.model.provider.endpoint.url(Protocol::Chat.path()), &openai_request)
 			} else {
 				let mut payload = crate::adapters::common::extra_body::merge_extra_body(&openai_request, &ir.extra_body)?;
 				if let Some(vendor) = &vendor {
 					vendor.rules_for(Protocol::Chat).apply(&mut payload, vendor.vendor_name())?;
 				}
-				shared::build_post_request(&ir.model.provider, Protocol::Chat.path(), &payload)
+				shared::build_post_request(&ir.model.provider, ir.model.provider.endpoint.url(Protocol::Chat.path()), &payload)
 			};
 			(request, ir.model)
 		};
@@ -94,11 +91,22 @@ openai_chat_adapter!(OpenAIAdapter, ProviderKind::OpenAICompat, {
 			timeout,
 			reported_cost,
 			header_cost,
+			upstream_request_id,
 		} = shared::send_chat_request(request, &model, streaming).await?;
 
 		let redactor = crate::adapters::common::upstream::EndpointRedactor::from_endpoint(&model.provider.endpoint, &resp);
 		if streaming {
-			let s = stream::events(resp, timeout, cancel, dialect, preserve_openai_wire, reported_cost, header_cost, declared_tools);
+			let s = stream::events(
+				resp,
+				timeout,
+				cancel,
+				dialect,
+				preserve_openai_wire,
+				reported_cost,
+				header_cost,
+				declared_tools,
+				upstream_request_id,
+			);
 			Ok(shared::wrap_event_stream(s, shortened_names, redactor, "stream_error"))
 		} else {
 			let body = crate::adapters::common::http::read_body_limited(resp, crate::adapters::common::http::MAX_RESPONSE_BODY_BYTES).await?;
@@ -149,6 +157,9 @@ openai_chat_adapter!(OpenAIAdapter, ProviderKind::OpenAICompat, {
 			let wire_response = preserve_openai_wire.then(|| raw_response.expect("raw_response parsed when preserve_openai_wire is true"));
 
 			let s = async_stream::try_stream! {
+				if let Some(id) = upstream_request_id {
+					yield StreamEvent::UpstreamRequestId { id };
+				}
 				if let Some(cost) = cost {
 					yield StreamEvent::Cost { cost };
 				}
