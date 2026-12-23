@@ -81,5 +81,5 @@ Write the description as plain prose for humans. Do not paste the full diff summ
 - `SKIP_LIVE_TESTS=true cargo test --all-targets` passes.
 - Provider or protocol behaviour that fits a saved request/reply pair has a case under `tests/cases/` (see [tests/README.md](tests/README.md)).
 - Live checks (`CASE_LIVE=1`, `LIVE_REASONING=1`) are run when the change touches provider wire formats, and the PR says whether they were.
-- New modules, conventions or patterns are described in [AGENTS.md](AGENTS.md).
+- New modules, conventions or patterns are described in the topic file under [docs/agents](docs/agents) that [AGENTS.md](AGENTS.md) lists for their area.
 - Breaking public API changes bump the minor version in `Cargo.toml`.

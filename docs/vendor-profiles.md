@@ -297,4 +297,4 @@ To check against the real vendor, add a `[[target]]` with `vendor = "<slug>"` to
    client request cannot reach, see Testing).
 4. A row in "Built-in vendors" above.
 5. A live target with `vendor`, and a live run of its cases.
-6. A short note in `AGENTS.md` under "Vendor profiles" for behaviour a reader would not guess.
+6. A short note in `docs/agents/vendor-profiles.md` for behaviour a reader would not guess.

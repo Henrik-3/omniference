@@ -11,4 +11,4 @@ A multi-turn tool conversation: the user asks a question, the assistant turn has
 
 ## Current behaviour
 
-By design (AGENTS.md, Reasoning continuity) openai_compat replays Anthropic-format blocks as `thinking_blocks` with their signature, which LiteLLM-style backends read back; strict OpenAI-compatible servers may reject the extra field. The snapshots record that design; changing it is the maintainer's call (ledger: debatable).
+By design (`docs/agents/cross-protocol.md`, Reasoning continuity) openai_compat replays Anthropic-format blocks as `thinking_blocks` with their signature, which LiteLLM-style backends read back; strict OpenAI-compatible servers may reject the extra field. The snapshots record that design; changing it is the maintainer's call (ledger: debatable).

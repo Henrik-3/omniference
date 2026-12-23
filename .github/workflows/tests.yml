@@ -24,6 +24,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: AGENTS.md stays small and lists every topic file
+        run: |
+          size=$(wc -c < AGENTS.md)
+          if [ "$size" -gt 16384 ]; then echo "AGENTS.md is $size bytes, at most 16384: move details to docs/agents/"; exit 1; fi
+          for file in docs/agents/*.md; do grep -q "^|.*$file" AGENTS.md || { echo "AGENTS.md has no table row for $file"; exit 1; }; done
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
