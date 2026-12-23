@@ -17,7 +17,11 @@ fn classify_family(model_id: &str) -> Result<BedrockImageFamily, AdapterError> {
 	let lower = model_id.to_ascii_lowercase();
 	if lower.contains("amazon.nova-canvas") || lower.contains("amazon.titan-image-generator") {
 		Ok(BedrockImageFamily::AmazonTextImage)
-	} else if lower.contains("stability.") {
+	} else if ["stability.sd3", "stability.stable-image-core", "stability.stable-image-ultra"]
+		.iter()
+		.any(|family| lower.contains(family))
+	{
+		// The other Stability models on Bedrock edit or upscale an input image.
 		Ok(BedrockImageFamily::Stability)
 	} else {
 		Err(AdapterError::invalid(format!(
@@ -64,6 +68,21 @@ fn decode_base64_images(entries: &[Value], media_type: &str) -> Result<Vec<Image
 	Ok(out)
 }
 
+/// The fields of a client's Images body that are read or refused by name; `user` does not change the image.
+const KNOWN_FIELDS: [&str; 11] = [
+	"model",
+	"prompt",
+	"n",
+	"size",
+	"aspect_ratio",
+	"quality",
+	"output_format",
+	"background",
+	"response_format",
+	"stream",
+	"user",
+];
+
 /// Every image was filtered: a provider 400, so the client gets the reason.
 fn blocked(reason: &str) -> AdapterError {
 	AdapterError::Provider {
@@ -93,13 +112,27 @@ pub(super) async fn execute(adapter: &BedrockAdapter, request: ImageRequestIR) -
 		return Err(AdapterError::invalid("Bedrock image generation does not support `background`"));
 	}
 
+	let raw = request.raw_request.as_ref();
+	if let Some((field, _)) = raw
+		.into_iter()
+		.flatten()
+		.find(|(field, value)| !value.is_null() && !KNOWN_FIELDS.contains(&field.as_str()))
+	{
+		return Err(AdapterError::invalid(format!("Bedrock image generation does not support `{field}`")));
+	}
+	let aspect_ratio = match (&request.options.aspect_ratio, raw.and_then(|raw| raw.get("aspect_ratio"))) {
+		(Some(ratio), _) => Some(ratio.as_str()),
+		(None, None | Some(Value::Null)) => None,
+		(None, Some(value)) => Some(value.as_str().ok_or_else(|| AdapterError::invalid("`aspect_ratio` must be a string"))?),
+	};
+
 	let upstream_id = adapter.upstream_model_id(&request.model);
 	let family_id = request.model.source_model.as_deref().unwrap_or(&upstream_id);
 	let family = classify_family(family_id)?;
 
 	let images = match family {
 		BedrockImageFamily::AmazonTextImage => {
-			if request.options.aspect_ratio.is_some() {
+			if aspect_ratio.is_some() {
 				return Err(AdapterError::invalid(
 					"Amazon Nova Canvas and Titan Image Generator use `size` (`<width>x<height>`) instead of `aspect_ratio`",
 				));
@@ -196,7 +229,7 @@ pub(super) async fn execute(adapter: &BedrockAdapter, request: ImageRequestIR) -
 				"prompt": request.prompt,
 				"output_format": output_format,
 			});
-			if let Some(aspect_ratio) = request.options.aspect_ratio.as_deref() {
+			if let Some(aspect_ratio) = aspect_ratio {
 				body["aspect_ratio"] = json!(aspect_ratio);
 			}
 			let (reply, _) = invoke_model(&request.model.provider, &upstream_id, &body).await?;
@@ -210,7 +243,12 @@ pub(super) async fn execute(adapter: &BedrockAdapter, request: ImageRequestIR) -
 			let decoded = decode_base64_images(&entries, media_type)?;
 			if decoded.is_empty() {
 				if let Some(reason) = stability_finish_reason(&reply) {
-					return Err(blocked(reason));
+					// The other reason, "Inference error", is the provider's own failure.
+					return Err(if reason.starts_with("Filter reason") {
+						blocked(reason)
+					} else {
+						AdapterError::http(format!("Stability AI on Bedrock returned no image: {reason}"))
+					});
 				}
 				return Err(AdapterError::http(if reply.get("images").is_some() || reply.get("artifacts").is_some() {
 					"Bedrock image response did not contain any images"

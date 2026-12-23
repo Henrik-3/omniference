@@ -118,7 +118,6 @@ pub(super) async fn execute(adapter: &BedrockAdapter, request: EmbeddingRequestI
 
 	let mut vectors: Vec<Vec<f32>> = Vec::with_capacity(texts.len());
 	let mut input_tokens: u64 = 0;
-	let mut invoke_count: u32 = 0;
 
 	match family {
 		BedrockEmbeddingFamily::Titan
@@ -142,7 +141,6 @@ pub(super) async fn execute(adapter: &BedrockAdapter, request: EmbeddingRequestI
 					}
 				}
 				let (reply, header_tokens) = invoke_model(&request.model.provider, &upstream_id, &body).await?;
-				invoke_count = invoke_count.saturating_add(1);
 				let vector = parse_f32_vec(&reply["embedding"], "embedding")?;
 				vectors.push(vector);
 				let tokens = reply["inputTextTokenCount"].as_u64().or(header_tokens).unwrap_or(0);
@@ -155,12 +153,12 @@ pub(super) async fn execute(adapter: &BedrockAdapter, request: EmbeddingRequestI
 					"Cohere Embed v3 on Bedrock does not support custom `dimensions`",
 				));
 			}
-			let input_type = request
-				.raw_request
-				.as_ref()
-				.and_then(|raw| raw.get("input_type"))
-				.and_then(Value::as_str)
-				.unwrap_or("search_document");
+			let input_type = match request.raw_request.as_ref().and_then(|raw| raw.get("input_type")) {
+				None | Some(Value::Null) => "search_document",
+				Some(value) => value
+					.as_str()
+					.ok_or_else(|| AdapterError::invalid("Cohere embeddings require `input_type` to be a string"))?,
+			};
 			for chunk in texts.chunks(96) {
 				let mut body = json!({
 					"texts": chunk,
@@ -171,7 +169,6 @@ pub(super) async fn execute(adapter: &BedrockAdapter, request: EmbeddingRequestI
 					body["output_dimension"] = json!(dimensions);
 				}
 				let (reply, header_tokens) = invoke_model(&request.model.provider, &upstream_id, &body).await?;
-				invoke_count = invoke_count.saturating_add(1);
 				let raw_embeddings = reply
 					.pointer("/embeddings/float")
 					.or_else(|| reply.get("embeddings"))
@@ -208,7 +205,6 @@ pub(super) async fn execute(adapter: &BedrockAdapter, request: EmbeddingRequestI
 					"singleEmbeddingParams": params,
 				});
 				let (reply, header_tokens) = invoke_model(&request.model.provider, &upstream_id, &body).await?;
-				invoke_count = invoke_count.saturating_add(1);
 				let embedding_val = reply
 					.pointer("/embeddings/0/embedding")
 					.or_else(|| reply.get("embedding"))
@@ -258,7 +254,7 @@ pub(super) async fn execute(adapter: &BedrockAdapter, request: EmbeddingRequestI
 		data,
 		usage: UsageBreakdown {
 			input_tokens: input_tokens_u32,
-			requests: invoke_count.max(1),
+			requests: 1,
 			..UsageBreakdown::default()
 		},
 		provider_cost: None,

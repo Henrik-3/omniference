@@ -1,0 +1,8 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_chat/anthropic/top_k_invalid
+input_file: tests/cases/openai_chat/anthropic/top_k_invalid/client_request.json
+---
+{
+  "requests": []
+}

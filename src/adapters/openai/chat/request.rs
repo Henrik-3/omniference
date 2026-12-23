@@ -369,7 +369,8 @@ impl OpenAIAdapter {
 			prompt_cache_retention: None,
 			safety_identifier: ir.safety_identifier.clone(),
 			moderation: None,
-			extra: Default::default(),
+			// Not an OpenAI field, but vLLM, SGLang and similar servers take it; others answer with their own 400.
+			extra: ir.sampling.top_k.map(|top_k| ("top_k".to_string(), top_k.into())).into_iter().collect(),
 		})
 	}
 }

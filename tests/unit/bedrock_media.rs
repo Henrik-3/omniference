@@ -196,7 +196,7 @@ async fn cohere_splits_batches_of_96_and_preserves_order_and_tokens() {
 	assert!(matches!(&response.data[95].embedding, EmbeddingVector::Float(values) if values == &vec![95.0]));
 	assert!(matches!(&response.data[96].embedding, EmbeddingVector::Float(values) if values == &vec![96.0]));
 	assert_eq!(response.usage.input_tokens, 12);
-	assert_eq!(response.usage.requests, 2);
+	assert_eq!(response.usage.requests, 1);
 }
 
 #[tokio::test]
@@ -314,4 +314,57 @@ async fn titan_refuses_input_type() {
 	let request = embedding_request(provider, "amazon.titan-embed-text-v2:0", EmbeddingInput::Text("hello".to_string()), None, Some(raw));
 	adapter.execute_embeddings(request).await.expect("null input_type is absent");
 	assert_eq!(upstream.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn cohere_refuses_an_input_type_that_is_not_a_string() {
+	let mut upstream = FakeUpstream::always(Reply::json(json!({}))).await;
+	let mut raw = Map::new();
+	raw.insert("input_type".to_string(), json!(1));
+	let input = EmbeddingInput::Text("a".to_string());
+	let request = embedding_request(provider_config(upstream.base_url()), "cohere.embed-english-v3", input, None, Some(raw));
+	assert_invalid(BedrockAdapter.execute_embeddings(request).await, "input_type");
+	assert!(upstream.requests().is_empty());
+}
+
+#[tokio::test]
+async fn stability_inference_error_is_an_upstream_failure() {
+	let upstream = FakeUpstream::always(Reply::json(json!({"finish_reasons": ["Inference error"]}))).await;
+	let request = image_request(provider_config(upstream.base_url()), "stability.sd3-5-large-v1:0");
+	let result = BedrockAdapter.execute_image(request).await;
+	assert!(matches!(result, Err(AdapterError::Http(_))), "{:?}", result.err());
+}
+
+#[tokio::test]
+async fn stability_edit_models_are_refused_and_text_to_image_models_are_not() {
+	let mut upstream = FakeUpstream::always(Reply::json(json!({"images": ["aW1hZ2U="]}))).await;
+	let provider = provider_config(upstream.base_url());
+	for model in ["us.stability.stable-image-remove-background-v1:0", "stability.stable-fast-upscale-v1:0"] {
+		assert_invalid(BedrockAdapter.execute_image(image_request(provider.clone(), model)).await, model);
+	}
+	assert!(upstream.requests().is_empty());
+	for model in [
+		"stability.sd3-5-large-v1:0",
+		"stability.stable-image-core-v1:1",
+		"us.stability.stable-image-ultra-v1:1",
+	] {
+		BedrockAdapter.execute_image(image_request(provider.clone(), model)).await.expect(model);
+	}
+}
+
+#[tokio::test]
+async fn image_fields_bedrock_cannot_honour_are_refused() {
+	let mut upstream = FakeUpstream::always(Reply::json(json!({"images": ["aW1hZ2U="]}))).await;
+	let provider = provider_config(upstream.base_url());
+	let request = |raw: Value| ImageRequestIR {
+		raw_request: raw.as_object().cloned(),
+		..image_request(provider.clone(), "stability.sd3-5-large-v1:0")
+	};
+	assert_invalid(BedrockAdapter.execute_image(request(json!({"seed": 7}))).await, "seed");
+	assert_invalid(BedrockAdapter.execute_image(request(json!({"aspect_ratio": 1}))).await, "aspect_ratio");
+	assert!(upstream.requests().is_empty());
+
+	let accepted = request(json!({"model": "m", "prompt": "a red fox", "user": "u", "style": null, "aspect_ratio": "16:9"}));
+	BedrockAdapter.execute_image(accepted).await.expect("known fields");
+	assert_eq!(upstream.requests()[0].json["aspect_ratio"], "16:9");
 }
