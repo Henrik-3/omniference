@@ -373,6 +373,9 @@ pub(crate) async fn image(request: ImageRequestIR) -> Result<ImageResponse, Adap
 		raw_request,
 		..
 	} = request;
+	if operation == ImageOperation::Upscale {
+		return Err(AdapterError::invalid("the OpenAI Images API does not support image upscaling"));
+	}
 	let input_count = input_images.len() as u32;
 	let default_n = raw_request.is_none().then_some(1);
 	let mut fields = raw_request.unwrap_or_default();
@@ -381,6 +384,8 @@ pub(crate) async fn image(request: ImageRequestIR) -> Result<ImageResponse, Adap
 	set_if_some(&mut fields, "n", options.n.or(default_n).map(Value::from));
 	for (name, value) in [
 		("size", options.size),
+		("resolution", options.resolution),
+		("aspect_ratio", options.aspect_ratio),
 		("quality", options.quality),
 		("output_format", options.output_format),
 		("background", options.background),

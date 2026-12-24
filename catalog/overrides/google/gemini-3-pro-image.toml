@@ -1,0 +1,10 @@
+provider = "google"
+id = "gemini-3-pro-image"
+
+# Google's model list does not say which image options a model takes: https://aistudio.google.com/docs/image-generation
+[image]
+aspect_ratios = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]
+resolutions = ["1K", "2K", "4K"]
+output_formats = ["png", "jpeg"]
+max_images = 1
+max_input_images = 14

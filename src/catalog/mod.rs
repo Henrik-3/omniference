@@ -238,6 +238,7 @@ impl Catalog {
 	pub async fn is_free(&self, provider: &ProviderConfig, model_id: &str) -> bool {
 		match self.effective_pricing(provider, model_id).await {
 			Some(pricing) => [
+				pricing.optional.output_text,
 				pricing.optional.input_audio,
 				pricing.optional.output_audio,
 				pricing.optional.per_audio_second,
@@ -339,6 +340,7 @@ fn entry_from_discovered_model(model: &DiscoveredModel) -> CatalogEntry {
 		reasoning_budget: model.reasoning_budget.clone(),
 		reasoning_disabled: false,
 		aliases: Vec::new(),
+		image: model.image.clone(),
 	}
 }
 
@@ -353,6 +355,7 @@ fn apply_entry_to_model(model: &mut DiscoveredModel, entry: CatalogEntry) {
 	model.capabilities = entry.capabilities;
 	model.pricing = entry.pricing;
 	model.reasoning_budget = entry.reasoning_budget;
+	model.image = entry.image;
 }
 
 impl CatalogData {

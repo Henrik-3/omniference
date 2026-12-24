@@ -107,7 +107,12 @@ impl ChatAdapter for OpenRouterAdapter {
 	}
 
 	async fn execute_image(&self, mut request: ImageRequestIR) -> Result<ImageResponse, AdapterError> {
-		crate::adapters::common::image::require_single_unmasked(&request)?;
+		if request.operation == ImageOperation::Upscale {
+			return Err(AdapterError::invalid("OpenRouter does not support image upscaling"));
+		}
+		if request.mask.is_some() {
+			return Err(AdapterError::invalid("OpenRouter does not support image masks"));
+		}
 		add_attribution(&mut request.model.provider.endpoint.extra_headers, None);
 		let endpoint_config = &request.model.provider.endpoint;
 		let api_key = endpoint_config
@@ -121,6 +126,7 @@ impl ChatAdapter for OpenRouterAdapter {
 		let options = &request.options;
 		for (name, value) in [
 			("size", &options.size),
+			("resolution", &options.resolution),
 			("aspect_ratio", &options.aspect_ratio),
 			("quality", &options.quality),
 			("background", &options.background),
@@ -132,9 +138,6 @@ impl ChatAdapter for OpenRouterAdapter {
 		}
 		if let Some(n) = options.n {
 			body["n"] = json!(n);
-		}
-		if body.get("output_format").is_none() {
-			body["output_format"] = json!("png");
 		}
 		body["model"] = json!(request.model.model_id);
 		body["prompt"] = json!(request.prompt);
@@ -201,6 +204,7 @@ impl ChatAdapter for OpenRouterAdapter {
 				} else {
 					vec![ModelCapabilities::ImageGeneration]
 				};
+				discovered.image = model.get("supported_parameters").filter(|parameters| parameters.is_object()).map(image_support);
 				Some(discovered)
 			})
 			.collect())
@@ -223,6 +227,31 @@ impl ChatAdapter for OpenRouterAdapter {
 			.and_then(|vendor| vendor.responses_part())
 			.unwrap_or(&OpenRouterDialect);
 		super::OpenAIResponsesAdapter.execute_with(ir, cancel, dialect).await
+	}
+}
+
+/// The options in an image model's `supported_parameters`: `{type: "enum", values}` or `{type: "range", min, max}` each.
+fn image_support(parameters: &Value) -> ImageSupport {
+	let values = |name: &str| {
+		parameters
+			.pointer(&format!("/{name}/values"))
+			.and_then(Value::as_array)
+			.into_iter()
+			.flatten()
+			.filter_map(|value| value.as_str().map(str::to_string))
+			.collect()
+	};
+	let bound = |pointer: &str| parameters.pointer(pointer).and_then(Value::as_u64).and_then(|bound| u32::try_from(bound).ok());
+	ImageSupport {
+		aspect_ratios: values("aspect_ratio"),
+		resolutions: values("resolution"),
+		output_formats: values("output_format"),
+		backgrounds: values("background"),
+		qualities: values("quality"),
+		max_images: bound("/n/max"),
+		min_input_images: bound("/input_references/min"),
+		max_input_images: bound("/input_references/max"),
+		..ImageSupport::default()
 	}
 }
 

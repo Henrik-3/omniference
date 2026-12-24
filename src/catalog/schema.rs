@@ -1,4 +1,4 @@
-use crate::types::{Modality, ModelCapabilities, ReasoningBudget};
+use crate::types::{ImageSupport, Modality, ModelCapabilities, ReasoningBudget};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -39,6 +39,9 @@ pub struct OptionalRates {
 	pub cache_write_1h: Option<f64>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub reasoning: Option<f64>,
+	/// Text and thinking output of an image model, whose `output` is the rate of its image tokens.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub output_text: Option<f64>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub input_audio: Option<f64>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -62,6 +65,7 @@ impl OptionalRates {
 		target.cache_write = self.cache_write.or(target.cache_write);
 		target.cache_write_1h = self.cache_write_1h.or(target.cache_write_1h);
 		target.reasoning = self.reasoning.or(target.reasoning);
+		target.output_text = self.output_text.or(target.output_text);
 		target.input_audio = self.input_audio.or(target.input_audio);
 		target.output_audio = self.output_audio.or(target.output_audio);
 		target.per_audio_second = self.per_audio_second.or(target.per_audio_second);
@@ -88,6 +92,7 @@ impl OptionalRates {
 			cache_write: scale(self.cache_write),
 			cache_write_1h: scale(self.cache_write_1h),
 			reasoning: scale(self.reasoning),
+			output_text: scale(self.output_text),
 			input_audio: scale(self.input_audio),
 			output_audio: scale(self.output_audio),
 			..Self::default()
@@ -102,12 +107,13 @@ impl OptionalRates {
 	}
 
 	/// Named rate fields for validation.
-	pub fn named_fields(&self) -> [(&'static str, Option<f64>); 11] {
+	pub fn named_fields(&self) -> [(&'static str, Option<f64>); 12] {
 		[
 			("cache_read", self.cache_read),
 			("cache_write", self.cache_write),
 			("cache_write_1h", self.cache_write_1h),
 			("reasoning", self.reasoning),
+			("output_text", self.output_text),
 			("input_audio", self.input_audio),
 			("output_audio", self.output_audio),
 			("per_audio_second", self.per_audio_second),
@@ -297,6 +303,8 @@ pub struct CatalogEntry {
 	#[serde(default)]
 	pub reasoning_disabled: bool,
 	pub aliases: Vec<String>,
+	#[serde(default)]
+	pub image: Option<ImageSupport>,
 }
 
 impl CatalogEntry {
@@ -310,6 +318,7 @@ impl CatalogEntry {
 			&& self.reasoning_budget.is_none()
 			&& !self.reasoning_disabled
 			&& self.aliases.is_empty()
+			&& self.image.is_none()
 	}
 
 	pub fn merge(self, higher: CatalogEntry) -> CatalogEntry {
@@ -371,6 +380,7 @@ impl CatalogEntry {
 			reasoning_budget,
 			reasoning_disabled,
 			aliases,
+			image: higher.image.or(self.image),
 		}
 	}
 }

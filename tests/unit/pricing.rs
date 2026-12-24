@@ -886,3 +886,22 @@ async fn chat_audio_tokens_are_priced_once() {
 	assert!(close(record.cost.total, 1.2 + 16.0 + 5.0 + 40.0), "{}", record.cost.total);
 	assert_eq!(record.usage.input_tokens, 1_000_000);
 }
+
+#[test]
+fn image_models_price_text_output_apart_from_image_tokens() {
+	let priced = |cost: serde_json::Value| {
+		let feed = serde_json::json!({"google": {"id": "google", "models": {"image": {"id": "image", "type": "image", "cost": cost}}}});
+		omniference::catalog::modelsdev::parse_v2_json(&feed.to_string()).unwrap().remove(0).2.pricing.unwrap()
+	};
+	let usage = UsageBreakdown {
+		output_tokens: 3_000_000,
+		output_text_tokens: 1_000_000,
+		..UsageBreakdown::default()
+	};
+	let both = priced(serde_json::json!({"text": {"input": {"price": 1.5}, "output": {"price": 7.5}}, "image": {"output": {"price": 30}}}));
+	assert_eq!(both.optional.output_text, Some(7.5));
+	assert_eq!(compute(Some(&both), &usage, noon(), None).unwrap().total, 67.5);
+
+	let image_only = priced(serde_json::json!({"text": {"input": {"price": 1.5}}, "image": {"output": {"price": 30}}}));
+	assert_eq!(compute(Some(&image_only), &usage, noon(), None).unwrap().total, 90.0, "without a text price every token costs the image rate");
+}

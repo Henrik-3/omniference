@@ -3,7 +3,7 @@ use omniference::catalog::cost::{CostSkip, UsageBreakdown, compute};
 use omniference::catalog::modelsdev;
 use omniference::catalog::raw::{RawCatalogEntry, RawCost, RawLimit, RawModalities, RawReasoningOption};
 use omniference::catalog::{Catalog, CatalogEntry, ContextTier, ModelPricing, OptionalRates, PricingRates, normalize_model_id};
-use omniference::types::{Modality, ModelCapabilities, ProviderConfig, ProviderEndpoint, ProviderKind, ReasoningBudget};
+use omniference::types::{DiscoveredModel, ImageMask, Modality, ModelCapabilities, ProviderConfig, ProviderEndpoint, ProviderKind, ReasoningBudget};
 use std::time::SystemTime;
 
 fn utc(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> SystemTime {
@@ -991,4 +991,27 @@ async fn pricing_only_lookups_match_full_catalog_lookups() -> anyhow::Result<()>
 		}
 	);
 	Ok(())
+}
+
+#[tokio::test]
+async fn google_image_models_get_their_options_from_the_catalog() {
+	let mut google = openai_provider();
+	google.name = "google".to_string();
+	google.endpoint.kind = ProviderKind::Google;
+	let discovered = |id: &str| DiscoveredModel::text("google", ProviderKind::Google, id, id);
+	let catalog = Catalog::from_env().unwrap();
+
+	let image = catalog.enrich_discovered_model(discovered("gemini-nano-banana-3"), &google).await.image.unwrap();
+	assert!(image.output_formats.contains(&"svg".to_string()));
+	assert!(image.layers);
+	assert_eq!(image.mask, Some(ImageMask::White));
+	assert_eq!(image.upscale_resolutions, ["2K", "4K", "8K"]);
+
+	let older = catalog.enrich_discovered_model(discovered("gemini-3.1-flash-image"), &google).await.image.unwrap();
+	assert_eq!((older.mask, older.layers, older.upscale_resolutions.len()), (None, false, 0));
+
+	google.name = "gateway".to_string();
+	google.endpoint.kind = ProviderKind::OpenAICompat;
+	let elsewhere = catalog.enrich_discovered_model(discovered("gemini-nano-banana-3"), &google).await;
+	assert_eq!(elsewhere.image, None, "another provider serving the model may not take Google's options");
 }

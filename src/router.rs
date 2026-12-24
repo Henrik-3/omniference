@@ -253,7 +253,7 @@ impl Router {
 fn image_protocol(operation: &crate::types::ImageOperation) -> Protocol {
 	match operation {
 		crate::types::ImageOperation::Generate => Protocol::Images,
-		crate::types::ImageOperation::Edit => Protocol::ImageEdits,
+		crate::types::ImageOperation::Edit | crate::types::ImageOperation::Upscale => Protocol::ImageEdits,
 	}
 }
 

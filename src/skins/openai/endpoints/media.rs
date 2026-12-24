@@ -1,11 +1,12 @@
 use crate::skins::common::context::{Metadata, SkinContext, request_metadata};
 use crate::skins::common::{SkinInputError, dispatch_non_chat};
-use crate::skins::openai::errors::invalid_body;
+use crate::skins::openai::errors::{invalid_body, openai_error_response};
 use crate::types::{
-	EmbeddingInput, EmbeddingRequestIR, ImageInput, ImageOperation, ImageOptions, ImageRequestIR, ImageResponse, ModelOperation, ModelRef, OcrDocument, OcrRequestIR,
+	EmbeddingInput, EmbeddingRequestIR, ImageInput, ImageOperation, ImageOptions, ImageOutput, ImageRequestIR, ImageResponse, ModelOperation, ModelRef, OcrDocument, OcrRequestIR,
 	ProviderKind, RerankRequestIR,
 };
 use axum::extract::{State, multipart::Multipart};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::Deserialize;
@@ -183,6 +184,10 @@ struct ImageFields {
 	#[serde(default)]
 	size: Option<String>,
 	#[serde(default)]
+	resolution: Option<String>,
+	#[serde(default)]
+	aspect_ratio: Option<String>,
+	#[serde(default)]
 	quality: Option<String>,
 	#[serde(default)]
 	output_format: Option<String>,
@@ -258,6 +263,10 @@ impl OpenAIImagesSkin {
 				"Invalid value for 'response_format': 'url' is only supported by OpenAI-compatible providers.".into(),
 			));
 		}
+		// OpenAI masks mark the area with transparency, which other providers would read differently.
+		if mask.is_some() && !relays_openai_images(&model) {
+			return Err(ImageSkinError::Invalid("'mask' is only supported by OpenAI-compatible providers.".into()));
+		}
 		Ok(ImageRequestIR {
 			model,
 			operation,
@@ -266,7 +275,8 @@ impl OpenAIImagesSkin {
 			input_images,
 			options: ImageOptions {
 				size: fields.size,
-				aspect_ratio: None,
+				resolution: fields.resolution,
+				aspect_ratio: fields.aspect_ratio,
 				quality: fields.quality,
 				output_format: fields.output_format,
 				background: fields.background,
@@ -298,6 +308,7 @@ impl OpenAIImagesSkin {
 			ModelOperation::ImageGeneration
 		};
 		let meta = request_metadata(metadata);
+		let wants_svg = body.get("output_format").and_then(Value::as_str) == Some("svg");
 		dispatch_non_chat(
 			ctx,
 			body,
@@ -309,7 +320,13 @@ impl OpenAIImagesSkin {
 				Ok::<_, ImageSkinError>(request)
 			},
 			|ctx, request| async move { ctx.image(request).await },
-			|response| axum::Json(render_images(response)).into_response(),
+			|response| {
+				if wants_svg && response.raw.is_none() && !response.images.iter().any(ImageOutput::is_svg) {
+					let error = openai_error_response("The provider did not return an SVG for this request.", "api_error", "svg_missing");
+					return (StatusCode::BAD_GATEWAY, axum::Json(error)).into_response();
+				}
+				axum::Json(render_images(response)).into_response()
+			},
 		)
 		.await
 	}
@@ -329,8 +346,10 @@ fn render_images(response: ImageResponse) -> Value {
 		.duration_since(std::time::UNIX_EPOCH)
 		.map_or(0, |elapsed| elapsed.as_secs());
 	let usage = &response.usage;
+	let format = response.images.first().map(|image| image.media_type.trim_start_matches("image/").trim_end_matches("+xml"));
 	json!({
 		"created": created,
+		"output_format": format,
 		"data": response.images.iter().map(|image| json!({"b64_json": BASE64.encode(&image.bytes)})).collect::<Vec<_>>(),
 		"usage": {
 			"input_tokens": usage.input_tokens,

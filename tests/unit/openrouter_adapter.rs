@@ -3,12 +3,13 @@ use futures_util::StreamExt;
 use omniference::{
 	ChatAdapter,
 	adapters::{
+		AdapterError,
 		dialects::{OpenRouterDialect, ResponsesDialect},
 		openrouter::OpenRouterAdapter,
 	},
 	stream::StreamEvent,
 	types::{
-		ChatRequestIR, ContentPart, Message, Modality, ModelRef, ProviderConfig, ProviderEndpoint, ProviderKind, ProviderRouting, ReasoningBlock, ReasoningConfig, Role,
+		ChatRequestIR, ContentPart, ImageOperation, ImageOptions, ImageOutput, ImageRequestIR, ImageSupport, Message, Modality, ModelRef, ProviderConfig, ProviderEndpoint, ProviderKind, ProviderRouting, ReasoningBlock, ReasoningConfig, Role,
 		ToolSpec,
 	},
 };
@@ -552,7 +553,6 @@ async fn openrouter_execute_image_strips_model_routing_fields() {
 		"seed": 42,
 		"aspect_ratio": "1:1"
 	});
-	use omniference::types::{ImageOperation, ImageOptions, ImageRequestIR};
 	let mut req = ir(&upstream.base_url(), vec![]);
 	req.model.model_id = "openai/gpt-image-1".to_string();
 	let image_req = ImageRequestIR {
@@ -574,4 +574,74 @@ async fn openrouter_execute_image_strips_model_routing_fields() {
 	for forbidden in ["models", "Models", "route", "Route", "Model"] {
 		assert!(sent.get(forbidden).is_none(), "expected {forbidden} to be stripped: {sent}");
 	}
+}
+
+#[tokio::test]
+async fn openrouter_image_options_come_from_the_model_list() {
+	let upstream = FakeUpstream::always(Reply::json(json!({"data": [
+		{
+			"id": "recraft/recraft-vector",
+			"architecture": {"input_modalities": ["text", "image"], "output_modalities": ["image"]},
+			"supported_parameters": {
+				"aspect_ratio": {"type": "enum", "values": ["1:1", "3:4"]},
+				"output_format": {"type": "enum", "values": ["svg"]},
+				"n": {"type": "range", "min": 1, "max": 6},
+				"input_references": {"type": "range", "min": 0, "max": 1, "min_edge": 256},
+				"size": {"type": "boolean"}
+			}
+		},
+		{"id": "plain/image", "architecture": {"input_modalities": ["text"]}, "supported_parameters": []}
+	]})))
+	.await;
+	let endpoint = ir(&upstream.base_url(), vec![]).model.provider.endpoint;
+
+	let models = OpenRouterAdapter.discover_image_models("openrouter", &endpoint).await.unwrap();
+
+	assert_eq!(
+		models[0].image,
+		Some(ImageSupport {
+			aspect_ratios: vec!["1:1".to_string(), "3:4".to_string()],
+			output_formats: vec!["svg".to_string()],
+			max_images: Some(6),
+			min_input_images: Some(0),
+			max_input_images: Some(1),
+			..ImageSupport::default()
+		})
+	);
+	assert_eq!(models[1].image, None);
+}
+
+#[tokio::test]
+async fn openrouter_images_leave_the_format_to_the_model_and_keep_svg_media_types() {
+	let mut upstream = FakeUpstream::always(Reply::json(json!({
+		"data": [{"b64_json": "PHN2Zy8+", "media_type": "image/svg+xml"}, {"b64_json": "PHN2Zy8+", "media_type": "image/svg+xml"}]
+	})))
+	.await;
+	let request = |operation| ImageRequestIR {
+		request_id: None,
+		model: ir(&upstream.base_url(), vec![]).model,
+		operation,
+		prompt: "a cat".to_string(),
+		input_images: Vec::new(),
+		mask: None,
+		options: ImageOptions {
+			n: Some(2),
+			resolution: Some("2K".to_string()),
+			..ImageOptions::default()
+		},
+		raw_request: None,
+		metadata: std::collections::BTreeMap::new(),
+	};
+
+	let response = OpenRouterAdapter.execute_image(request(ImageOperation::Generate)).await.unwrap();
+	assert_eq!(response.images.len(), 2);
+	assert!(response.images.iter().all(ImageOutput::is_svg));
+
+	let refused = OpenRouterAdapter.execute_image(request(ImageOperation::Upscale)).await.unwrap_err();
+	assert!(matches!(refused, AdapterError::Invalid(_)), "{refused:?}");
+
+	let sent = upstream.requests();
+	assert_eq!(sent.len(), 1);
+	assert_eq!((&sent[0].json["n"], &sent[0].json["resolution"]), (&json!(2), &json!("2K")));
+	assert!(sent[0].json.get("output_format").is_none(), "vector models refuse a raster format");
 }

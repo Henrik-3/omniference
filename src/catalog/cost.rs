@@ -16,6 +16,9 @@ pub struct UsageBreakdown {
 	#[serde(default, skip_serializing_if = "is_zero")]
 	pub cache_write_1h_tokens: u32,
 	pub reasoning_tokens: u32,
+	/// The part of `output_tokens` an image model wrote as text or thinking.
+	#[serde(default, skip_serializing_if = "is_zero")]
+	pub output_text_tokens: u32,
 	pub input_audio_tokens: u32,
 	pub output_audio_tokens: u32,
 	#[serde(default)]
@@ -72,6 +75,7 @@ impl ResolvedRates {
 				&mut self.optional.cache_write,
 				&mut self.optional.cache_write_1h,
 				&mut self.optional.reasoning,
+				&mut self.optional.output_text,
 				&mut self.optional.per_character,
 			]);
 		}
@@ -386,20 +390,23 @@ pub fn compute(pricing: Option<&ModelPricing>, usage: &UsageBreakdown, started_a
 		+ millionths(usage.input_audio_tokens, input_audio_rate.unwrap_or(0.0))
 		+ units;
 
-	let output_audio = millionths(usage.output_audio_tokens, output_audio_rate.unwrap_or(0.0));
+	// Without a text rate every output token of an image model is charged at the image rate.
+	let output_text = rates.optional.output_text.map_or(0, |_| usage.output_text_tokens.min(usage.output_tokens));
+	let output_tokens = usage.output_tokens - output_text;
+	let other_output = millionths(output_text, rates.optional.output_text.unwrap_or(0.0)) + millionths(usage.output_audio_tokens, output_audio_rate.unwrap_or(0.0));
 	let (completion, reasoning_cost) = if usage.reasoning_tokens > 0 {
 		if let Some(reasoning_rate) = rates.optional.reasoning {
-			let reasoning_tokens = usage.reasoning_tokens.min(usage.output_tokens);
-			let visible_output = usage.output_tokens - reasoning_tokens;
+			let reasoning_tokens = usage.reasoning_tokens.min(output_tokens);
+			let visible_output = output_tokens - reasoning_tokens;
 			(
-				millionths(visible_output, output_rate) + output_audio,
+				millionths(visible_output, output_rate) + other_output,
 				Some(millionths(reasoning_tokens, reasoning_rate)),
 			)
 		} else {
-			(millionths(usage.output_tokens, output_rate) + output_audio, Some(0.0))
+			(millionths(output_tokens, output_rate) + other_output, Some(0.0))
 		}
 	} else {
-		(millionths(usage.output_tokens, output_rate) + output_audio, None)
+		(millionths(output_tokens, output_rate) + other_output, None)
 	};
 
 	let total = prompt + completion + reasoning_cost.unwrap_or(0.0);

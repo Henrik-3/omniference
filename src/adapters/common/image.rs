@@ -3,17 +3,6 @@ use crate::types::{ImageInput, ImageOutput, ImageResponse, ImageUsage};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{Value, json};
 
-/// Rejects options that providers returning one unmasked image cannot honour.
-pub(crate) fn require_single_unmasked(request: &crate::types::ImageRequestIR) -> Result<(), AdapterError> {
-	if request.options.n.is_some_and(|n| n > 1) {
-		return Err(AdapterError::invalid("this provider returns a single image; n must be 1"));
-	}
-	if request.mask.is_some() {
-		return Err(AdapterError::invalid("this provider does not support image masks"));
-	}
-	Ok(())
-}
-
 pub(crate) fn input_reference(input: &ImageInput) -> Value {
 	let data_url = format!("data:{};base64,{}", input.media_type, BASE64.encode(&input.bytes));
 	json!({
@@ -22,13 +11,20 @@ pub(crate) fn input_reference(input: &ImageInput) -> Value {
 	})
 }
 
-pub(crate) fn output_image(item: &Value) -> Result<ImageOutput, AdapterError> {
+/// `format` is the format the reply names for all its images (`png`, `svg`), for items without a media type.
+pub(crate) fn output_image(item: &Value, format: Option<&str>) -> Result<ImageOutput, AdapterError> {
 	let media = item
 		.get("mime_type")
 		.or_else(|| item.get("mimeType"))
+		.or_else(|| item.get("media_type"))
 		.and_then(Value::as_str)
-		.unwrap_or("image/png")
-		.to_string();
+		.map(str::to_string)
+		.unwrap_or_else(|| match format {
+			Some("svg") => "image/svg+xml".to_string(),
+			Some("jpg") => "image/jpeg".to_string(),
+			Some(format) => format!("image/{format}"),
+			None => "image/png".to_string(),
+		});
 	let data = item
 		.get("b64_json")
 		.or_else(|| item.get("data"))
@@ -49,7 +45,7 @@ pub(crate) fn response_from_openai(value: &Value, input_images: u32) -> Result<I
 		if item.get("url").and_then(Value::as_str).is_some() && item.get("b64_json").and_then(Value::as_str).is_none() {
 			continue;
 		}
-		images.push(output_image(item)?);
+		images.push(output_image(item, value.get("output_format").and_then(Value::as_str))?);
 	}
 	let usage = value.get("usage").unwrap_or(&Value::Null);
 	Ok(ImageResponse {
@@ -58,6 +54,7 @@ pub(crate) fn response_from_openai(value: &Value, input_images: u32) -> Result<I
 		usage: ImageUsage {
 			input_tokens: token_count(usage.get("input_tokens")),
 			output_tokens: token_count(usage.get("output_tokens")),
+			output_text_tokens: token_count(usage.pointer("/output_tokens_details/text_tokens")),
 			input_images,
 			output_images: data.len() as u32,
 			provider_cost: None,

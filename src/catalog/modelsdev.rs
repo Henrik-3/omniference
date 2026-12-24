@@ -127,6 +127,7 @@ fn v2_cost(cost: &Value) -> RawCost {
 				cache_write: text_input.and_then(cache_write),
 				cache_write_1h: text_input.and_then(cache_write_1h),
 				reasoning: text_output.and_then(|output| output.get("reasoning")).and_then(Value::as_f64),
+				output_text: price(side("/image/output")).and(price(text_output)),
 				input_audio: price(side("/audio/input")),
 				output_audio: price(side("/audio/output")),
 				per_audio_second: unit_price("/audio/input", "second").or_else(|| unit_price("/audio/input", "minute").map(|per_minute| per_minute / 60.0)),

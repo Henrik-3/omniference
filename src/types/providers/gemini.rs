@@ -154,14 +154,6 @@ pub enum GeminiResponseFormatItem {
 		#[serde(skip_serializing_if = "Option::is_none")]
 		schema: Option<serde_json::Value>,
 	},
-	Image {
-		#[serde(skip_serializing_if = "Option::is_none")]
-		mime_type: Option<String>,
-		#[serde(skip_serializing_if = "Option::is_none")]
-		aspect_ratio: Option<String>,
-		#[serde(skip_serializing_if = "Option::is_none")]
-		image_size: Option<String>,
-	},
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -204,6 +196,15 @@ pub struct GeminiInteractionUsage {
 	pub total_tokens: u32,
 	#[serde(default)]
 	pub total_tool_use_tokens: u32,
+	#[serde(default)]
+	pub output_tokens_by_modality: Vec<GeminiModalityTokens>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct GeminiModalityTokens {
+	pub modality: String,
+	#[serde(default)]
+	pub tokens: u32,
 }
 
 #[derive(Debug, Deserialize)]

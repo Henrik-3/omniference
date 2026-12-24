@@ -89,6 +89,7 @@ pub fn raw_to_entry(raw: RawCatalogEntry) -> CatalogEntry {
 		reasoning_budget: reasoning_budget_range,
 		reasoning_disabled: raw.reasoning == Some(false),
 		aliases: raw.aliases,
+		image: raw.image,
 	}
 }
 

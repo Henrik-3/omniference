@@ -73,6 +73,7 @@ pub struct RawCatalogEntry {
 	pub capabilities: Vec<String>,
 	#[serde(default)]
 	pub aliases: Vec<String>,
+	pub image: Option<crate::types::ImageSupport>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

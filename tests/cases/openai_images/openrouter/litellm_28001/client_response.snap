@@ -11,6 +11,7 @@ input_file: tests/cases/openai_images/openrouter/litellm_28001/client_request.js
         "b64_json": "iVBORw0KGgo="
       }
     ],
+    "output_format": "png",
     "usage": {
       "input_tokens": 57,
       "output_tokens": 14418,

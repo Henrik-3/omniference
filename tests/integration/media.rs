@@ -414,6 +414,37 @@ async fn image_generation_forwards_the_raw_request() {
 }
 
 #[tokio::test]
+async fn an_svg_request_answered_without_an_svg_fails_but_is_recorded() {
+	let reply = json!({
+		"status": "completed",
+		"steps": [{"type": "model_output", "content": [{"type": "image", "mime_type": "image/png", "data": "AQID"}]}],
+		"usage": {"total_input_tokens": 3, "total_output_tokens": 4}
+	});
+	let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
+		"/v1/models" => Reply::json(json!({"models": [{"name": "models/gemini-3.1-flash-image", "supportedGenerationMethods": ["generateContent"]}]})),
+		_ => Reply::json(reply.clone()),
+	})
+	.await;
+	let (mut server, sink) = server(ProviderKind::Google, upstream.base_url(), ServerSecurityConfig::default()).await;
+	let app = server.app();
+	let request = |format: &str| {
+		post_json(
+			"/api/openai-compatible/v1/images/generations",
+			json!({"model": "up/gemini-3.1-flash-image", "prompt": "cat", "output_format": format}),
+		)
+	};
+
+	let (status, body) = send(&app, request("svg")).await;
+	assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+	assert_eq!(body["error"]["code"], "svg_missing");
+	assert_eq!(sink.records.lock().unwrap()[0].usage.output_tokens, 4);
+
+	let (status, body) = send(&app, request("png")).await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(body["output_format"], "png");
+}
+
+#[tokio::test]
 async fn image_edits_parse_multipart_under_their_own_body_limit() {
 	let mut upstream = upstream().await;
 	let security = ServerSecurityConfig {
@@ -539,6 +570,7 @@ async fn endpoints_reject_models_of_another_kind() {
 fn models_without_kind_facts_are_allowed_everywhere() {
 	use omniference::types::{DiscoveredModel, Modality, ModelCapabilities, ModelOperation};
 	let mut model = DiscoveredModel {
+		image: None,
 		source_model: None,
 		id: "vllm/my-model".into(),
 		name: "my-model".into(),
@@ -572,6 +604,7 @@ fn models_without_kind_facts_are_allowed_everywhere() {
 fn decision_capability_adds_to_chat_while_system_one_excludes_it() {
 	use omniference::types::{DiscoveredModel, Modality, ModelCapabilities, ModelOperation};
 	let model = |capabilities| DiscoveredModel {
+		image: None,
 		source_model: None,
 		id: "up/model".into(),
 		name: "model".into(),
