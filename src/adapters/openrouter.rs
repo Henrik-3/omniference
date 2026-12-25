@@ -106,6 +106,15 @@ impl ChatAdapter for OpenRouterAdapter {
 		crate::adapters::openai::endpoints::speech(request).await
 	}
 
+	/// OpenRouter drops a `suffix` without a word and completes the prompt alone, so it is refused.
+	async fn execute_completion(&self, mut request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, AdapterError> {
+		if request.suffix.is_some() {
+			return Err(AdapterError::invalid("OpenRouter ignores `suffix`; use a provider that fills in the middle"));
+		}
+		add_attribution(&mut request.model.provider.endpoint.extra_headers, None);
+		crate::adapters::openai::endpoints::completion(request, usage_cost).await
+	}
+
 	async fn execute_image(&self, mut request: ImageRequestIR) -> Result<ImageResponse, AdapterError> {
 		crate::adapters::common::image::require_single_unmasked(&request)?;
 		add_attribution(&mut request.model.provider.endpoint.extra_headers, None);

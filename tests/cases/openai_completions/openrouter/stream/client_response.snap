@@ -1,0 +1,50 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_completions/openrouter/stream
+input_file: tests/cases/openai_completions/openrouter/stream/client_request.json
+---
+{
+  "content_type": "text/event-stream",
+  "events": [
+    {
+      "data": {
+        "choices": [
+          {
+            "finish_reason": null,
+            "index": 0,
+            "logprobs": null,
+            "text": "result ="
+          }
+        ],
+        "created": 1766700000,
+        "id": "cmpl-1",
+        "model": "mistralai/codestral-2508",
+        "object": "text_completion"
+      },
+      "event": null
+    },
+    {
+      "data": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "text": " a + b"
+          }
+        ],
+        "created": 1766700000,
+        "id": "cmpl-1",
+        "model": "mistralai/codestral-2508",
+        "object": "text_completion",
+        "usage": null
+      },
+      "event": null
+    },
+    {
+      "data": "[DONE]",
+      "event": null
+    }
+  ],
+  "status": 200
+}

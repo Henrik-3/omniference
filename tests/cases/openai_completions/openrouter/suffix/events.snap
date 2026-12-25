@@ -1,0 +1,9 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_completions/openrouter/suffix
+input_file: tests/cases/openai_completions/openrouter/suffix/client_request.json
+---
+{
+  "failed_at": "execute",
+  "message": "invalid request: OpenRouter ignores `suffix`; use a provider that fills in the middle"
+}

@@ -1,0 +1,24 @@
+---
+source: tests/unit/case_matrix.rs
+description: mistral_fim/openai_compat/stream
+input_file: tests/cases/mistral_fim/openai_compat/stream/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "model": "codestral-2508",
+        "prompt": "def add(",
+        "stream": true,
+        "suffix": "return a + b"
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/fim/completions"
+    }
+  ]
+}

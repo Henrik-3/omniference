@@ -373,6 +373,19 @@ impl OmniferenceService {
 		Ok(account_byte_stream(response, recorder, usage))
 	}
 
+	/// Completes text or fills in the middle; the body is relayed as sent and usage recorded like [`Self::speech`].
+	pub async fn completion(&self, request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
+		let recorder = self
+			.unit_usage_recorder(&request.model.provider, &request.model.model_id, request.metadata.clone())
+			.await;
+		let response = self
+			.router
+			.route_completion(request)
+			.await
+			.map_err(crate::adapters::InferenceError::from_handler_error)?;
+		Ok(account_byte_stream(response, recorder, crate::catalog::UsageBreakdown::default()))
+	}
+
 	/// Records usage and cost for a non-streaming, non-chat request: provider-reported cost is
 	/// authoritative, otherwise catalog pricing applies. Mirrors `CostMiddleware` finalization.
 	pub async fn record_unit_usage(
@@ -919,6 +932,7 @@ fn account_byte_stream(
 		while let Some(event) = body.next().await {
 			match &event {
 				ByteStreamEvent::Usage(reported) => accounting.observe(reported),
+				ByteStreamEvent::Cost(cost) => accounting.provider_cost = Some(*cost),
 				ByteStreamEvent::Error(_) => accounting.finish(CostFinalization::Error),
 				ByteStreamEvent::Data(_) => {}
 			}

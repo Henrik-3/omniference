@@ -601,11 +601,38 @@ fn decision_capability_adds_to_chat_while_system_one_excludes_it() {
 	assert!(ocr.supports(ModelOperation::Ocr) && !ocr.supports(ModelOperation::Chat) && !ocr.supports(ModelOperation::Embeddings));
 	assert_eq!(ocr.model_type(), "ocr");
 	assert!(!luna.supports(ModelOperation::Ocr));
+	assert!(luna.supports(ModelOperation::Completion) && !ocr.supports(ModelOperation::Completion));
 	let mut banana = model(vec![ModelCapabilities::ImageGeneration, ModelCapabilities::Reasoning, ModelCapabilities::Tools]);
 	assert_eq!(banana.model_type(), "chat");
 	banana.output_modalities = vec![Modality::Text, Modality::Image];
 	assert_eq!(banana.model_type(), "image");
 	assert!(banana.supports(ModelOperation::Chat) && banana.supports(ModelOperation::ImageGeneration));
+}
+
+#[tokio::test]
+async fn completions_hide_the_usage_chunk_the_client_did_not_ask_for_and_record_its_tokens() {
+	let chunk = |choices: Value, usage: Value| format!("data: {}\n\n", json!({"id": "c", "object": "text_completion", "choices": choices, "usage": usage}));
+	let body = [
+		chunk(json!([{"index": 0, "text": "a + b", "finish_reason": "stop"}]), Value::Null),
+		chunk(json!([]), json!({"prompt_tokens": 4, "completion_tokens": 6, "total_tokens": 10})),
+		"data: [DONE]\n\n".to_string(),
+	]
+	.concat();
+	let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
+		"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "base-7b"}]})),
+		_ => Reply::sse(body.clone()),
+	})
+	.await;
+	let (mut server, sink) = server(ProviderKind::OpenAICompat, upstream.base_url(), ServerSecurityConfig::default()).await;
+	let app = server.app();
+	let request = post_json("/v1/completions", json!({"model": "up/base-7b", "prompt": "def add(a, b): return ", "stream": true}));
+	let response = app.oneshot(request).await.unwrap();
+	assert_eq!(response.status(), StatusCode::OK);
+	let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+	let text = String::from_utf8_lossy(&bytes);
+	assert!(text.contains("a + b") && text.contains("[DONE]") && !text.contains("completion_tokens"), "{text}");
+	let records = sink.records.lock().unwrap();
+	assert_eq!((records.len(), records[0].usage.input_tokens, records[0].usage.output_tokens), (1, 4, 6));
 }
 
 mod audio {

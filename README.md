@@ -227,6 +227,7 @@ When running as a server, Omniference exposes standard `/v1/*` routes alongside 
   - `POST /v1/responses/input_tokens` - The same for Responses requests
   - `GET /v1/models` - List available models (in the Anthropic shape for requests with `x-api-key` or `anthropic-version`)
   - `POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/images/edits`, `POST /v1/audio/transcriptions`, `POST /v1/audio/translations`, `POST /v1/audio/speech`, `POST /v1/rerank`, `POST /v1/ocr`, `POST /v1/decisions`, `POST /v1/systemone`
+  - `POST /v1/completions`, `POST /v1/fim/completions` - Text completions and Mistral's fill-in-the-middle, for providers that serve them
 - **Prefixed `/api/*` routes**:
   - `POST /api/openai/v1/chat/completions`, `POST /api/openai/v1/responses`, `GET /api/openai/v1/models` (plus embeddings, images, audio, rerank, OCR, decisions, systemone)
   - `POST /api/openai-compatible/v1/chat/completions`, `GET /api/openai-compatible/v1/models` (plus embeddings, images, audio, rerank, OCR, decisions, systemone)

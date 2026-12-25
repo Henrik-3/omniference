@@ -1,0 +1,5 @@
+{
+	"model": "codellama-7b",
+	"prompt": "Hi",
+	"logprobs": 50
+}

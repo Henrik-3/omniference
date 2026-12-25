@@ -10,9 +10,9 @@ use crate::adapters::{
 };
 use crate::catalog::UsageBreakdown;
 use crate::types::{
-	ByteStreamEvent, ByteStreamResponse, DecisionAnswer, DecisionAnswerKind, DecisionInput, DecisionPart, DecisionProbability, DecisionProtocol, DecisionQuestion,
+	ByteStreamEvent, ByteStreamResponse, CompletionOperation, CompletionRequestIR, DecisionAnswer, DecisionAnswerKind, DecisionInput, DecisionPart, DecisionProbability, DecisionProtocol, DecisionQuestion,
 	DecisionQuestionKind, DecisionRequestIR, DecisionResponse, Embedding, EmbeddingRequestIR, EmbeddingResponse, EmbeddingVector, ImageInput, ImageOperation,
-	ImageRequestIR, ImageResponse, ModelRef, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, TranscriptionOperation, TranscriptionRequestIR,
+	ImageRequestIR, ImageResponse, ModelRef, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, Protocol, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, TranscriptionOperation, TranscriptionRequestIR,
 };
 use futures_util::stream::BoxStream;
 use serde::Deserialize;
@@ -533,18 +533,95 @@ pub(crate) async fn transcription(request: TranscriptionRequestIR) -> Result<Byt
 		return Ok(ByteStreamResponse {
 			content_type,
 			provider_cost: header_cost,
-			body: relay(response, timeout, transcription_usage),
+			body: relay(response, timeout, |data| SseReading::usage(transcription_usage(data))),
 		});
 	}
+	whole_body(response, content_type, |value| (transcription_usage(value), header_cost.or_else(|| body_cost(&model, value)))).await
+}
+
+/// A reply read as a whole and relayed unchanged; `read` finds its usage and cost, when it is JSON.
+async fn whole_body(
+	response: reqwest::Response,
+	content_type: String,
+	read: impl FnOnce(&Value) -> (Option<UsageBreakdown>, Option<f64>),
+) -> Result<ByteStreamResponse, AdapterError> {
 	let bytes = bytes::Bytes::from(read_body_limited(response, MAX_RESPONSE_BODY_BYTES).await?);
-	let value = serde_json::from_slice::<Value>(&bytes).ok();
-	let usage = value.as_ref().and_then(transcription_usage);
-	let provider_cost = header_cost.or_else(|| value.as_ref().and_then(|value| body_cost(&model, value)));
+	let (usage, provider_cost) = read(&serde_json::from_slice::<Value>(&bytes).unwrap_or_default());
 	let events = usage.map(ByteStreamEvent::Usage).into_iter().chain([ByteStreamEvent::Data(bytes)]);
 	Ok(ByteStreamResponse {
 		content_type,
 		provider_cost,
 		body: Box::pin(futures_util::stream::iter(events)),
+	})
+}
+
+/// Posts to `{base}/v1/completions`, or Mistral's `{base}/v1/fim/completions`, whose replies look like chat. A stream
+/// reports usage only when `stream_options` asks for it, so it always does and the extra chunk is held back from a
+/// client that did not; Mistral reports it unasked and refuses the field. `usage_cost` reads a cost from `usage`.
+pub(crate) async fn completion(request: CompletionRequestIR, usage_cost: fn(&Value) -> Option<f64>) -> Result<ByteStreamResponse, AdapterError> {
+	let CompletionRequestIR {
+		model,
+		operation,
+		prompt,
+		suffix,
+		stream,
+		raw_request,
+		..
+	} = request;
+	let mut body = raw_request.unwrap_or_default();
+	strip_other_models(&mut body);
+	body.insert("prompt".into(), json!(prompt));
+	set_if_some(&mut body, "suffix", suffix.map(Value::from));
+	if stream || body.contains_key("stream") {
+		body.insert("stream".into(), json!(stream));
+	}
+	let mut hide_usage = false;
+	if stream && operation == CompletionOperation::Complete {
+		let mut options = match body.remove("stream_options") {
+			Some(Value::Object(options)) => options,
+			_ => Map::new(),
+		};
+		hide_usage = options.insert("include_usage".into(), json!(true)) != Some(json!(true));
+		body.insert("stream_options".into(), Value::Object(options));
+	}
+	body.insert("model".into(), json!(model.model_id));
+	let path = match operation {
+		CompletionOperation::Complete => Protocol::Completions.path(),
+		CompletionOperation::Fim => Protocol::Fim.path(),
+	};
+	let (response, header_cost) = open(&model, path, |call| call.json(&body), stream).await?;
+	let content_type = content_type(&response);
+	let timeout = endpoint_timeout(&model.provider.endpoint);
+	let cost = move |value: &Value| header_cost.or_else(|| body_cost(&model, value)).or_else(|| usage_cost(value));
+	if !stream {
+		return whole_body(response, content_type, |value| (completion_usage(value), cost(value))).await;
+	}
+	Ok(ByteStreamResponse {
+		content_type,
+		provider_cost: header_cost,
+		body: relay(response, timeout, move |data| {
+			let usage = completion_usage(data);
+			let only_usage = usage.is_some() && data.get("choices").and_then(Value::as_array).is_some_and(Vec::is_empty);
+			SseReading {
+				cost: usage.is_some().then(|| cost(data)).flatten(),
+				usage,
+				hidden: hide_usage && only_usage,
+			}
+		}),
+	})
+}
+
+/// Text completion usage; DeepSeek names cached tokens `prompt_cache_hit_tokens`.
+fn completion_usage(value: &Value) -> Option<UsageBreakdown> {
+	let usage = value.get("usage").filter(|usage| usage.is_object())?;
+	let detail = |details: &str, key: &str| usage.get(details).and_then(|details| count(details, key));
+	Some(UsageBreakdown {
+		input_tokens: count(usage, "prompt_tokens").unwrap_or(0),
+		output_tokens: count(usage, "completion_tokens").unwrap_or(0),
+		cached_input_tokens: detail("prompt_tokens_details", "cached_tokens").or_else(|| count(usage, "prompt_cache_hit_tokens")).unwrap_or(0),
+		reasoning_tokens: detail("completion_tokens_details", "reasoning_tokens").unwrap_or(0),
+		requests: 1,
+		..UsageBreakdown::default()
 	})
 }
 
@@ -573,7 +650,7 @@ pub(crate) async fn speech(request: SpeechRequestIR) -> Result<ByteStreamRespons
 	Ok(ByteStreamResponse {
 		content_type: content_type(&response),
 		provider_cost,
-		body: relay(response, endpoint_timeout(&model.provider.endpoint), speech_usage),
+		body: relay(response, endpoint_timeout(&model.provider.endpoint), |data| SseReading::usage(speech_usage(data))),
 	})
 }
 
@@ -586,11 +663,30 @@ fn content_type(response: &reqwest::Response) -> String {
 		.to_string()
 }
 
+/// What [`relay`] finds in one SSE event besides the bytes it passes on.
+#[derive(Default)]
+struct SseReading {
+	usage: Option<UsageBreakdown>,
+	cost: Option<f64>,
+	/// Keeps the event from the client.
+	hidden: bool,
+}
+
+impl SseReading {
+	fn usage(usage: Option<UsageBreakdown>) -> Self {
+		Self { usage, ..Self::default() }
+	}
+}
+
 /// Relays the body under the idle-gap timeout. Non-SSE bodies pass through chunk by chunk. SSE
 /// bodies are relayed one complete event at a time, so a failure never lands inside a forwarded
 /// event; usage is emitted before the event that carries it, and an in-band provider error event
 /// ends the stream as an error instead of being relayed raw.
-fn relay(mut response: reqwest::Response, timeout: Option<std::time::Duration>, usage_from: fn(&Value) -> Option<UsageBreakdown>) -> BoxStream<'static, ByteStreamEvent> {
+fn relay(
+	mut response: reqwest::Response,
+	timeout: Option<std::time::Duration>,
+	read: impl Fn(&Value) -> SseReading + Send + Sync + 'static,
+) -> BoxStream<'static, ByteStreamEvent> {
 	let sse = content_type(&response).starts_with("text/event-stream");
 	Box::pin(async_stream::stream! {
 		let mut parser = crate::adapters::common::sse::SseParser::new();
@@ -620,10 +716,16 @@ fn relay(mut response: reqwest::Response, timeout: Option<std::time::Duration>, 
 					yield ByteStreamEvent::Error(AdapterError::http("provider reported an error in the event stream").into());
 					return;
 				}
-				if let Some(usage) = data.as_ref().and_then(usage_from) {
+				let reading = data.as_ref().map(&read).unwrap_or_default();
+				if let Some(usage) = reading.usage {
 					yield ByteStreamEvent::Usage(usage);
 				}
-				yield ByteStreamEvent::Data(sse_frame(&event));
+				if let Some(cost) = reading.cost {
+					yield ByteStreamEvent::Cost(cost);
+				}
+				if !reading.hidden {
+					yield ByteStreamEvent::Data(sse_frame(&event));
+				}
 			}
 		}
 	})

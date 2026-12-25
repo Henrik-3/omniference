@@ -356,6 +356,34 @@ pub struct SpeechRequestIR {
 	pub metadata: BTreeMap<String, String>,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletionOperation {
+	/// OpenAI `/completions`.
+	Complete,
+	/// Mistral `/fim/completions`: the prompt is the code before the cursor, the suffix the code after it.
+	Fim,
+}
+
+/// A text completion. `raw_request` holds the client's body (`echo`, `logprobs`, `max_tokens`, ...); adapters forward
+/// it with `model` rewritten and the set typed fields written over it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CompletionRequestIR {
+	pub model: ModelRef,
+	pub operation: CompletionOperation,
+	/// Text or token IDs, one prompt or several, like an embeddings input.
+	pub prompt: EmbeddingInput,
+	/// The text after the completion, for models that fill in the middle.
+	#[serde(default)]
+	pub suffix: Option<String>,
+	#[serde(default)]
+	pub stream: bool,
+	#[serde(default)]
+	pub raw_request: Option<serde_json::Map<String, serde_json::Value>>,
+	#[serde(default)]
+	pub metadata: BTreeMap<String, String>,
+}
+
 /// One item of a [`ByteStreamResponse`] body.
 #[derive(Debug)]
 pub enum ByteStreamEvent {
@@ -363,12 +391,14 @@ pub enum ByteStreamEvent {
 	Data(bytes::Bytes),
 	/// Usage the provider reported so far; a later report replaces an earlier one.
 	Usage(crate::catalog::UsageBreakdown),
+	/// The cost in US dollars the provider reported in the body.
+	Cost(f64),
 	/// The upstream failed mid-body; no more events follow.
 	Error(crate::adapters::InferenceError),
 }
 
-/// A provider response relayed as bytes (audio, a transcript, or SSE), used by speech-to-text and
-/// text-to-speech. The body is read lazily, so dropping it closes the upstream connection.
+/// A provider response relayed as bytes (audio, a transcript, JSON or SSE), used by speech-to-text,
+/// text-to-speech and text completions. The body is read lazily, so dropping it closes the upstream connection.
 pub struct ByteStreamResponse {
 	pub content_type: String,
 	/// Cost the provider reported in its response headers.
@@ -395,7 +425,7 @@ impl ByteStreamResponse {
 		while let Some(event) = body.next().await {
 			match event {
 				ByteStreamEvent::Data(chunk) => bytes.extend_from_slice(&chunk),
-				ByteStreamEvent::Usage(_) => {}
+				ByteStreamEvent::Usage(_) | ByteStreamEvent::Cost(_) => {}
 				ByteStreamEvent::Error(error) => return Err(error),
 			}
 		}

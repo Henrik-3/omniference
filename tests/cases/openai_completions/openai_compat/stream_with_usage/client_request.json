@@ -1,0 +1,8 @@
+{
+	"model": "codellama-7b",
+	"prompt": "def add(a, b):",
+	"stream": true,
+	"stream_options": {
+		"include_usage": true
+	}
+}

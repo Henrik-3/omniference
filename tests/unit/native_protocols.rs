@@ -164,6 +164,11 @@ fn other_routes_are_the_kinds_own_or_listed() {
 	assert_eq!(route(ProviderKind::OpenAI, Some("openai"), &[], Protocol::Rerank), None);
 	assert_eq!(route(ProviderKind::OpenAI, Some("mistral"), &[], Protocol::Ocr), native(Protocol::Ocr));
 	assert_eq!(route(ProviderKind::OpenAI, Some("mistral"), &[], Protocol::Rerank), None);
+	assert_eq!(route(ProviderKind::OpenAI, Some("mistral"), &[], Protocol::Fim), native(Protocol::Fim));
+	assert_eq!(route(ProviderKind::OpenAI, Some("mistral"), &[], Protocol::Completions), None);
+	assert_eq!(route(ProviderKind::OpenAI, None, &[], Protocol::Completions), None);
+	assert_eq!(route(ProviderKind::OpenAICompat, None, &[Protocol::Completions], Protocol::Completions), native(Protocol::Completions));
+	assert_eq!(route(ProviderKind::OpenRouter, None, &[], Protocol::Completions), native(Protocol::Completions));
 	assert_eq!(route(ProviderKind::OpenAI, Some("mistral"), &[Protocol::Rerank], Protocol::Rerank), native(Protocol::Rerank));
 	assert_eq!(route(ProviderKind::OpenAI, Some("cortecs"), &[], Protocol::Rerank), native(Protocol::Rerank));
 	assert_eq!(route(ProviderKind::OpenAI, Some("cortecs"), &[], Protocol::Decisions), native(Protocol::Decisions));

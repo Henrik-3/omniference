@@ -1,0 +1,11 @@
+{
+	"model": "mistralai/codestral-2508",
+	"prompt": [
+		"Once upon a time",
+		"def add(a, b):"
+	],
+	"max_tokens": 16,
+	"echo": true,
+	"logprobs": 2,
+	"vendor_field": 1
+}

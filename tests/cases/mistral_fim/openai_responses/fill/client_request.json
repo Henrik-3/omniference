@@ -1,0 +1,9 @@
+{
+	"model": "codestral-2508",
+	"prompt": "def add(",
+	"suffix": "return a + b",
+	"max_tokens": 64,
+	"min_tokens": 1,
+	"random_seed": 7,
+	"temperature": 0
+}

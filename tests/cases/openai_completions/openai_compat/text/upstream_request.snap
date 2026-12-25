@@ -1,0 +1,29 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_completions/openai_compat/text
+input_file: tests/cases/openai_completions/openai_compat/text/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "echo": true,
+        "logprobs": 2,
+        "max_tokens": 16,
+        "model": "codellama-7b",
+        "prompt": [
+          "Once upon a time",
+          "def add(a, b):"
+        ],
+        "vendor_field": 1
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/completions"
+    }
+  ]
+}

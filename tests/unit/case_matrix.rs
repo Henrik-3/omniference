@@ -19,12 +19,12 @@ use omniference::{
 	adapters::{AnthropicAdapter, BedrockAdapter, GeminiAdapter, OpenAIAdapter, OpenAIResponsesAdapter, OpenRouterAdapter},
 	server::OmniferenceServer,
 	skins::{
-		AnthropicMessagesSkin, OpenAIAudioSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIImagesSkin, OpenAIOcrSkin, OpenAIRerankSkin, Skin, SystemOneSkin,
+		AnthropicMessagesSkin, OpenAIAudioSkin, OpenAICompletionsSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIImagesSkin, OpenAIOcrSkin, OpenAIRerankSkin, Skin, SystemOneSkin,
 		openai::{OpenAIChatSkin, OpenAIResponsesSkin},
 	},
 	stream::StreamEvent,
 	types::{
-		AudioInput, ByteStreamEvent, ChatRequestIR, ImageInput, ImageOperation, Modality, ModelRef, Protocol, ProviderConfig, ProviderEndpoint, ProviderKind,
+		AudioInput, ByteStreamEvent, ChatRequestIR, CompletionOperation, ImageInput, ImageOperation, Modality, ModelRef, Protocol, ProviderConfig, ProviderEndpoint, ProviderKind,
 		TranscriptionOperation,
 	},
 };
@@ -85,7 +85,7 @@ pub(super) struct Inbound {
 /// The providers with a token counter of their own.
 const COUNTING_PROVIDERS: [&str; 4] = ["openai_responses", "anthropic", "gemini", "bedrock_converse"];
 
-pub(super) const INBOUNDS: [Inbound; 14] = [
+pub(super) const INBOUNDS: [Inbound; 16] = [
 	Inbound {
 		name: "openai_chat",
 		route: "/api/openai-compatible/v1/chat/completions",
@@ -157,6 +157,18 @@ pub(super) const INBOUNDS: [Inbound; 14] = [
 		route: "/api/openai/v1/audio/speech",
 		providers: &AUDIO_PROVIDERS,
 		scenarios: &["audio", "sse", "upstream_error"],
+	},
+	Inbound {
+		name: "openai_completions",
+		route: "/api/openai/v1/completions",
+		providers: &["openai_compat", "openrouter"],
+		scenarios: &["text", "suffix", "stream", "stream_with_usage", "upstream_error"],
+	},
+	Inbound {
+		name: "mistral_fim",
+		route: "/api/openai/v1/fim/completions",
+		providers: &["openai_compat", "openai_responses"],
+		scenarios: &["fill", "stream", "upstream_error"],
 	},
 	Inbound {
 		name: "openai_decisions",
@@ -942,6 +954,11 @@ async fn run_operation_direct(case: &Case, body: &Value, kind: ProviderKind, bas
 			let request = OpenAIAudioSkin::speech_to_ir(object, model).map_err(|error| format!("external_to_ir: {error}"))?;
 			byte_stream_output(adapter.execute_speech(request).await.map_err(|error| error.to_string())?).await
 		}
+		"openai_completions" | "mistral_fim" => {
+			let operation = if case.inbound == "mistral_fim" { CompletionOperation::Fim } else { CompletionOperation::Complete };
+			let request = OpenAICompletionsSkin::external_to_ir(object, operation, model).map_err(|error| format!("external_to_ir: {error}"))?;
+			byte_stream_output(adapter.execute_completion(request).await.map_err(|error| error.to_string())?).await
+		}
 		inbound => {
 			let (fields, operation, images, mask) = if inbound == "openai_image_edits" {
 				let (fields, files) = edit_parts(body)?;
@@ -971,15 +988,21 @@ async fn run_operation_direct(case: &Case, body: &Value, kind: ProviderKind, bas
 async fn byte_stream_output(response: omniference::types::ByteStreamResponse) -> Result<Value, String> {
 	let content_type = response.content_type.clone();
 	let mut body = response.body;
+	let mut cost = response.provider_cost;
 	let (mut bytes, mut usage) = (Vec::new(), Vec::new());
 	while let Some(event) = body.next().await {
 		match event {
 			ByteStreamEvent::Data(chunk) => bytes.extend_from_slice(&chunk),
 			ByteStreamEvent::Usage(reported) => usage.push(reported),
+			ByteStreamEvent::Cost(reported) => cost = Some(reported),
 			ByteStreamEvent::Error(error) => return Err(error.to_string()),
 		}
 	}
-	Ok(json!({"content_type": content_type, "body": String::from_utf8_lossy(&bytes), "usage": usage}))
+	let mut output = json!({"content_type": content_type, "body": String::from_utf8_lossy(&bytes), "usage": usage});
+	if let Some(cost) = cost {
+		output["provider_cost"] = json!(cost);
+	}
+	Ok(output)
 }
 
 /// Embeddings, images and audio: the same direct-vs-HTTP comparison and snapshots as chat, with the
