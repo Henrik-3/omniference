@@ -96,7 +96,7 @@ header Foundry's Messages endpoint takes. Microsoft Entra ID tokens (managed ide
 are not refreshed by Omniference; a static token works until it expires.
 
 Behind the `OpenAI` kind, `azure` serves Responses, embeddings, images, image edits, transcriptions,
-translations and speech without listing them (`ProviderKind::own_protocols`); Chat Completions is listed
+translations, speech, stored responses and conversations without listing them (`ProviderKind::own_protocols`); Chat Completions is listed
 per endpoint like for every other vendor. A Foundry deployment that has no Responses support answers
 `400 Model not supported`: give it its own `openai_compat` provider.
 

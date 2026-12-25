@@ -95,6 +95,10 @@ pub enum Protocol {
 	ChatModerations,
 	/// Cohere v2 rerank (`/v2/rerank`), outbound only: rerank requests arrive in [`Self::Rerank`] and are converted.
 	RerankV2,
+	/// Reading, deleting and cancelling stored responses (`/v1/responses/{id}`), by providers that keep them.
+	StoredResponses,
+	/// The OpenAI Conversations API (`/v1/conversations`).
+	Conversations,
 }
 
 impl Protocol {
@@ -102,7 +106,7 @@ impl Protocol {
 	/// In the order an endpoint that does not serve a request's own decision protocol picks one.
 	pub const DECISIONS: [Self; 2] = [Self::Decisions, Self::SystemOne];
 	/// The routes besides chat and decisions; each has one wire format.
-	pub const MEDIA: [Self; 13] = [
+	pub const MEDIA: [Self; 15] = [
 		Self::Embeddings,
 		Self::Rerank,
 		Self::Images,
@@ -116,8 +120,10 @@ impl Protocol {
 		Self::Moderations,
 		Self::ChatModerations,
 		Self::RerankV2,
+		Self::StoredResponses,
+		Self::Conversations,
 	];
-	pub const ALL: [Self; 18] = [
+	pub const ALL: [Self; 20] = [
 		Self::Chat,
 		Self::Responses,
 		Self::Messages,
@@ -136,6 +142,8 @@ impl Protocol {
 		Self::Moderations,
 		Self::ChatModerations,
 		Self::RerankV2,
+		Self::StoredResponses,
+		Self::Conversations,
 	];
 
 	/// The protocols a model of `model_type` ([`crate::types::DiscoveredModel::model_type`]) is reached through.
@@ -177,6 +185,8 @@ impl Protocol {
 			Self::Moderations => "/v1/moderations",
 			Self::ChatModerations => "/v1/chat/moderations",
 			Self::RerankV2 => "/v2/rerank",
+			Self::StoredResponses => "/v1/responses/{id}",
+			Self::Conversations => "/v1/conversations",
 		}
 	}
 

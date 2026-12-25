@@ -380,6 +380,24 @@ fn usage_events(
 	events
 }
 
+/// The usage of a Responses object as it is stored; `None` while it has not run or when it reports none.
+pub(crate) fn response_usage(response: &serde_json::Value) -> Option<crate::catalog::UsageBreakdown> {
+	let usage = response.get("usage").filter(|usage| usage.is_object())?;
+	let count = |pointer: &str| usage.pointer(pointer).and_then(serde_json::Value::as_u64).map_or(0, |count| u32::try_from(count).unwrap_or(u32::MAX));
+	let searches = response["output"]
+		.as_array()
+		.map_or(0, |items| items.iter().filter(|item| item["type"] == "web_search_call" && item["status"] == "completed").count());
+	Some(crate::catalog::UsageBreakdown {
+		input_tokens: count("/input_tokens"),
+		output_tokens: count("/output_tokens"),
+		cached_input_tokens: count("/input_tokens_details/cached_tokens"),
+		cache_write_tokens: usage_cache_write_tokens(response),
+		reasoning_tokens: count("/output_tokens_details/reasoning_tokens"),
+		searches: u32::try_from(searches).unwrap_or(u32::MAX),
+		..Default::default()
+	})
+}
+
 /// `usage.input_tokens_details.cache_write_tokens` of a response object (OpenAI and OpenRouter report prompt
 /// cache writes there); the typed usage details only carry `cached_tokens`.
 fn usage_cache_write_tokens(response: &serde_json::Value) -> u32 {

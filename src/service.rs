@@ -383,6 +383,40 @@ impl OmniferenceService {
 		.await
 	}
 
+	/// Reads or changes an object `provider_name` keeps (a stored response, a conversation). Nothing is recorded; see
+	/// [`Self::record_response`] for responses that ran in the background.
+	pub async fn stored(&self, provider_name: &str, call: crate::types::StoredCall) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
+		let provider = self
+			.get_provider(provider_name)
+			.await
+			.ok_or_else(|| crate::adapters::InferenceError::InvalidRequest(format!("unknown provider `{provider_name}`")))?;
+		self.router
+			.route_stored(&provider, call)
+			.await
+			.map_err(crate::adapters::InferenceError::from_handler_error)
+	}
+
+	/// Records the usage of a finished Responses object that was not relayed when it ran, which is how a `background`
+	/// response ends. Reading it again reports the same usage again, so the host calls this once per response. Returns
+	/// `false`, recording nothing, while the response has no usage yet.
+	pub async fn record_response(
+		&self,
+		provider: &ProviderConfig,
+		model: &str,
+		response: &serde_json::Value,
+		started_at: std::time::SystemTime,
+		metadata: std::collections::BTreeMap<String, String>,
+	) -> bool {
+		let Some(usage) = crate::adapters::openai::responses::response_usage(response) else {
+			return false;
+		};
+		let mut recorder = self.unit_usage_recorder(provider, model, metadata).await;
+		recorder.started_at = started_at;
+		recorder.service_tier = response.get("service_tier").and_then(serde_json::Value::as_str).map(str::to_string);
+		recorder.record(usage, None, crate::middleware::cost::CostFinalization::Done);
+		true
+	}
+
 	/// Completes text or fills in the middle; the body is relayed as sent and usage recorded like [`Self::speech`].
 	pub async fn completion(&self, request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
 		let recorder = self
@@ -425,6 +459,7 @@ impl OmniferenceService {
 			provider: provider.name.clone(),
 			model: model.to_string(),
 			started_at: std::time::SystemTime::now(),
+			service_tier: None,
 			metadata,
 		}
 	}
@@ -854,6 +889,7 @@ struct UnitUsageRecorder {
 	provider: String,
 	model: String,
 	started_at: std::time::SystemTime,
+	service_tier: Option<String>,
 	metadata: std::collections::BTreeMap<String, String>,
 }
 
@@ -864,7 +900,7 @@ impl UnitUsageRecorder {
 		self.sink.terminal_usage(terminal, &self.metadata, &usage);
 		let (cost, finalization) = match provider_cost {
 			Some(total) => (Some(cost_details(total)), CostFinalization::ProviderReported),
-			None => match crate::catalog::compute_cost(self.pricing.as_ref(), &usage, self.started_at, None) {
+			None => match crate::catalog::compute_cost(self.pricing.as_ref(), &usage, self.started_at, self.service_tier.as_deref()) {
 				Ok(cost) => (Some(cost), terminal),
 				Err(skip) => {
 					tracing::warn!(provider = %self.provider, model = %self.model, reason = ?skip, "skipping catalog cost computation");
@@ -882,7 +918,7 @@ impl UnitUsageRecorder {
 			finish_reason: None,
 			time_to_first_token: None,
 			started_at: self.started_at,
-			service_tier: None,
+			service_tier: self.service_tier,
 		};
 		if cost.is_some() {
 			self.sink.record_with_context(&record);

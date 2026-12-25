@@ -229,6 +229,11 @@ impl Router {
 		adapter.execute_moderation(request).await.map_err(Into::into)
 	}
 
+	/// Sends a call on a stored object to the provider that keeps it.
+	pub async fn route_stored(&self, provider: &crate::types::ProviderConfig, call: crate::types::StoredCall) -> Result<crate::types::ByteStreamResponse, anyhow::Error> {
+		self.resolve_provider_route(provider, call.protocol)?.execute_stored(provider, call).await.map_err(Into::into)
+	}
+
 	/// Counts a chat request through the adapter that would send it.
 	pub async fn route_count_tokens(&self, ir: ChatRequestIR) -> Result<crate::types::CountTokensResponse, anyhow::Error> {
 		self.chat_adapter(&ir)?.execute_count_tokens(ir).await.map_err(Into::into)
@@ -238,7 +243,17 @@ impl Router {
 	/// protocol the endpoint lists goes out in the OpenAI shape through the OpenAI-compatible adapter, and a route the
 	/// provider does not serve is refused before anything is sent.
 	fn resolve_route(&self, model: &crate::types::ModelRef, protocol: Protocol, request_id: Option<&str>) -> Result<Arc<dyn ChatAdapter>, crate::adapters::AdapterError> {
-		let provider = &model.provider;
+		tracing::info!(
+			request_id = %request_id.unwrap_or("unknown"),
+			model_alias = %model.alias,
+			provider_kind = ?model.provider.endpoint.kind,
+			operation = protocol.path(),
+			"Routing request"
+		);
+		self.resolve_provider_route(&model.provider, protocol)
+	}
+
+	fn resolve_provider_route(&self, provider: &crate::types::ProviderConfig, protocol: Protocol) -> Result<Arc<dyn ChatAdapter>, crate::adapters::AdapterError> {
 		if let Some(adapter) = self.registry.for_provider(&provider.name) {
 			return Ok(adapter);
 		}
@@ -247,7 +262,7 @@ impl Router {
 		};
 		let sent = route.outbound.unwrap_or(protocol);
 		if provider.own_protocols().contains(&sent) || !provider.endpoint.protocols.contains(&sent) {
-			return self.resolve_for(model, protocol.path(), request_id);
+			return self.kind_adapter(provider);
 		}
 		self.registry
 			.get(&ProviderKind::OpenAICompat)
@@ -263,9 +278,14 @@ impl Router {
 			operation,
 			"Routing request"
 		);
+		self.kind_adapter(&model.provider)
+	}
+
+	fn kind_adapter(&self, provider: &crate::types::ProviderConfig) -> Result<Arc<dyn ChatAdapter>, crate::adapters::AdapterError> {
+		let kind = &provider.endpoint.kind;
 		self.registry
-			.resolve(&model.provider.name, kind)
-			.ok_or_else(|| crate::adapters::AdapterError::internal(format!("no adapter for provider {} ({:?})", model.provider.name, kind)))
+			.resolve(&provider.name, kind)
+			.ok_or_else(|| crate::adapters::AdapterError::internal(format!("no adapter for provider {} ({:?})", provider.name, kind)))
 	}
 }
 

@@ -162,6 +162,22 @@ impl SkinContext {
 		}
 	}
 
+	/// Sends a call on a stored object to `provider_name`, which has to be registered.
+	pub async fn stored(&self, provider_name: &str, call: crate::types::StoredCall) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
+		let provider = self.provider_manager.read().await.get_provider(provider_name).cloned();
+		let provider = provider.ok_or_else(|| crate::adapters::InferenceError::InvalidRequest(format!("unknown provider `{provider_name}`")))?;
+		match &self.operations {
+			Operations::Service(service) => service.stored(&provider.name, call).await,
+			Operations::Router(router) => router.route_stored(&provider, call).await.map_err(crate::adapters::InferenceError::from_handler_error),
+		}
+	}
+
+	/// The names of the enabled providers that serve `protocol`.
+	pub(crate) async fn providers_serving(&self, protocol: crate::types::Protocol) -> Vec<String> {
+		let manager = self.provider_manager.read().await;
+		manager.list_providers().into_iter().filter(|provider| provider.enabled && provider.route(protocol).is_some()).map(|provider| provider.name.clone()).collect()
+	}
+
 	pub async fn completion(&self, request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
 		match &self.operations {
 			Operations::Service(service) => service.completion(request).await,

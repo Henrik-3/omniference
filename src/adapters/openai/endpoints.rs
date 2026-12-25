@@ -12,7 +12,7 @@ use crate::catalog::UsageBreakdown;
 use crate::types::{
 	ByteStreamEvent, ByteStreamResponse, CompletionOperation, CompletionRequestIR, DecisionAnswer, DecisionAnswerKind, DecisionInput, DecisionPart, DecisionProbability, DecisionProtocol, DecisionQuestion,
 	DecisionQuestionKind, DecisionRequestIR, DecisionResponse, Embedding, EmbeddingRequestIR, EmbeddingResponse, EmbeddingVector, ImageInput, ImageOperation,
-	ImageRequestIR, ImageResponse, ModelRef, ModerationOperation, ModerationRequestIR, ModerationResponse, ModerationResult, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, Protocol, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, TranscriptionOperation, TranscriptionRequestIR,
+	ImageRequestIR, ImageResponse, ModelRef, ModerationOperation, ModerationRequestIR, ModerationResponse, ModerationResult, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, Protocol, ProviderConfig, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, StoredCall, TranscriptionOperation, TranscriptionRequestIR,
 };
 use futures_util::stream::BoxStream;
 use serde::Deserialize;
@@ -511,8 +511,16 @@ async fn open(
 	body: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
 	streaming: bool,
 ) -> Result<(reqwest::Response, Option<f64>), AdapterError> {
-	let endpoint = &model.provider.endpoint;
-	let builder = shared_http_client().post(endpoint.url(path));
+	open_call(&model.provider, shared_http_client().post(model.provider.endpoint.url(path)), body, streaming).await
+}
+
+async fn open_call(
+	provider: &ProviderConfig,
+	builder: reqwest::RequestBuilder,
+	body: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+	streaming: bool,
+) -> Result<(reqwest::Response, Option<f64>), AdapterError> {
+	let endpoint = &provider.endpoint;
 	let mut call = if streaming {
 		provider_headers(builder, endpoint)?
 	} else {
@@ -523,7 +531,7 @@ async fn open(
 	}
 	let response = send_with_timeout(body(call), endpoint, streaming).await?;
 	if !response.status().is_success() {
-		return Err(crate::adapters::common::upstream::http_error(response, endpoint, &model.provider.name).await);
+		return Err(crate::adapters::common::upstream::http_error(response, endpoint, &provider.name).await);
 	}
 	let header_cost = endpoint.reported_cost.as_ref().and_then(|config| config.read_headers(response.headers()));
 	Ok((response, header_cost.map(|cost| cost.total)))
@@ -678,6 +686,39 @@ pub(crate) async fn completion(request: CompletionRequestIR, usage_cost: fn(&Val
 			}
 		}),
 	})
+}
+
+/// Forwards a call on a stored object below `{base}/v1/responses` or `{base}/v1/conversations`. It carries no usage of
+/// its own: a background response's usage belongs to the request that started it.
+pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Result<ByteStreamResponse, AdapterError> {
+	let endpoint = &provider.endpoint;
+	let mut below = String::new();
+	for segment in &call.path {
+		if matches!(segment.as_str(), "" | "." | "..") {
+			return Err(AdapterError::invalid("invalid object ID"));
+		}
+		below.push('/');
+		below.push_str(&crate::adapters::bedrock::path_segment(segment));
+	}
+	let root = if call.protocol == Protocol::StoredResponses { Protocol::Responses } else { call.protocol };
+	let mut url = if below.is_empty() { endpoint.url(root.path()) } else { endpoint.url_below(root.path(), &below) };
+	if let Some(query) = call.query.as_deref().filter(|query| !query.is_empty()) {
+		url.push(if url.contains('?') { '&' } else { '?' });
+		url.push_str(query);
+	}
+	let streaming = call.streams();
+	let builder = shared_http_client().request(call.method, url);
+	let body = call.body;
+	let (response, _) = open_call(provider, builder, |request| if let Some(body) = &body { request.json(body) } else { request }, streaming).await?;
+	let content_type = content_type(&response);
+	if streaming {
+		return Ok(ByteStreamResponse {
+			content_type,
+			provider_cost: None,
+			body: relay(response, endpoint_timeout(endpoint), |_| SseReading::default()),
+		});
+	}
+	whole_body(response, content_type, |_| (None, None)).await
 }
 
 /// Posts to `{base}/v1/moderations` or Mistral's `{base}/v1/chat/moderations`, whose replies share one shape apart from

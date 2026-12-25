@@ -1,0 +1,60 @@
+use super::audio::relay;
+use crate::skins::common::context::SkinContext;
+use crate::skins::openai::errors::invalid_body;
+use crate::types::{Protocol, StoredCall};
+use axum::extract::State;
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use axum::response::Response;
+
+/// Names the provider that keeps a stored object, needed when several registered providers could.
+pub const PROVIDER_HEADER: &str = "x-omniference-provider";
+
+/// `/v1/responses/{id}` (read, delete, cancel, input items) and the Conversations API, forwarded 1:1 to the provider
+/// that keeps the object. The IDs name no model, so the provider comes from [`PROVIDER_HEADER`], else it is the only
+/// one that serves the route. Omniference keeps no record of who created an object: a host with several tenants has to
+/// check that before it forwards a call.
+pub struct OpenAIStoredSkin;
+
+impl OpenAIStoredSkin {
+	/// The call a request makes, read from its path below `responses` or `conversations`; `None` for any other path or
+	/// a body that is not JSON.
+	#[must_use]
+	pub fn call(method: Method, uri: &Uri, body: &[u8]) -> Option<StoredCall> {
+		let mut segments = uri.path().split('/').skip_while(|segment| !matches!(*segment, "responses" | "conversations"));
+		let protocol = if segments.next()? == "responses" { Protocol::StoredResponses } else { Protocol::Conversations };
+		let path = segments
+			.map(|segment| Some(percent_encoding::percent_decode_str(segment).decode_utf8().ok()?.into_owned()))
+			.collect::<Option<Vec<_>>>()?;
+		let body = if body.is_empty() { None } else { Some(serde_json::from_slice(body).ok()?) };
+		Some(StoredCall {
+			protocol,
+			method,
+			path,
+			query: uri.query().map(str::to_string),
+			body,
+		})
+	}
+
+	/// Sends `call` to `provider` and relays its answer.
+	pub async fn send(ctx: &SkinContext, provider: &str, call: StoredCall) -> Response {
+		match ctx.stored(provider, call).await {
+			Ok(response) => relay(response),
+			Err(error) => ctx.handle_inference_error(&error),
+		}
+	}
+
+	pub async fn handle(State(ctx): State<SkinContext>, method: Method, uri: Uri, headers: HeaderMap, body: axum::body::Bytes) -> Response {
+		let invalid = |message: String| invalid_body(StatusCode::BAD_REQUEST, message);
+		let Some(call) = Self::call(method, &uri, &body) else {
+			return invalid("the request body is not valid JSON".to_string());
+		};
+		if let Some(provider) = headers.get(PROVIDER_HEADER).and_then(|name| name.to_str().ok()) {
+			return Self::send(&ctx, provider, call).await;
+		}
+		match ctx.providers_serving(call.protocol).await.as_slice() {
+			[provider] => Self::send(&ctx, provider, call).await,
+			[] => invalid("no registered provider stores responses or conversations".to_string()),
+			several => invalid(format!("several providers store such objects; name one in `{PROVIDER_HEADER}`: {}", several.join(", "))),
+		}
+	}
+}
