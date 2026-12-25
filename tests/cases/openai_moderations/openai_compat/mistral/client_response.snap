@@ -1,0 +1,39 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_moderations/openai_compat/mistral
+input_file: tests/cases/openai_moderations/openai_compat/mistral/client_request.json
+---
+{
+  "body": {
+    "id": "4d71ae51",
+    "model": "mistral-moderation-2603",
+    "results": [
+      {
+        "categories": {
+          "pii": true,
+          "selfharm": false,
+          "sexual": false
+        },
+        "category_scores": {
+          "pii": 0.91,
+          "selfharm": 0.0002,
+          "sexual": 0.001
+        }
+      },
+      {
+        "categories": {
+          "pii": false,
+          "selfharm": false,
+          "sexual": false
+        },
+        "category_scores": {
+          "pii": 0.0024,
+          "selfharm": 0.0002,
+          "sexual": 0.001
+        }
+      }
+    ]
+  },
+  "content_type": "application/json",
+  "status": 200
+}

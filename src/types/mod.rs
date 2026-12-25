@@ -54,6 +54,7 @@ impl ProviderKind {
 					Protocol::Transcriptions,
 					Protocol::Translations,
 					Protocol::Speech,
+					Protocol::Moderations,
 				],
 				Some("mistral") => &[
 					Protocol::Responses,
@@ -62,6 +63,8 @@ impl ProviderKind {
 					Protocol::Speech,
 					Protocol::Ocr,
 					Protocol::Fim,
+					Protocol::Moderations,
+					Protocol::ChatModerations,
 				],
 				Some("azure") => &[
 					Protocol::Responses,
@@ -394,6 +397,8 @@ pub enum ModelOperation {
 	Ocr,
 	/// Text completions and fill-in-the-middle, for the models that chat and for base models.
 	Completion,
+	/// Whether text or images fall into the provider's categories of harmful content.
+	Moderation,
 }
 
 impl ModelOperation {
@@ -409,23 +414,25 @@ impl ModelOperation {
 			Self::Decision => "decisions",
 			Self::Ocr => "ocr",
 			Self::Completion => "text completions",
+			Self::Moderation => "moderation",
 		}
 	}
 }
 
 /// `Decision` is not among them: like image generation, it is added to models that also chat (gpt-6-luna).
-const NON_CHAT_KINDS: [ModelCapabilities; 6] = [
+const NON_CHAT_KINDS: [ModelCapabilities; 7] = [
 	ModelCapabilities::Embeddings,
 	ModelCapabilities::SpeechToText,
 	ModelCapabilities::TextToSpeech,
 	ModelCapabilities::Rerank,
 	ModelCapabilities::SystemOne,
 	ModelCapabilities::Ocr,
+	ModelCapabilities::Moderation,
 ];
 
 /// Values of [`DiscoveredModel::model_type`]: the models.dev `type` names, plus omniference's own
-/// `decision`, `systemone` and `ocr`.
-pub const MODEL_TYPES: [&str; 9] = ["chat", "embedding", "reranking", "transcription", "speech", "image", "decision", "systemone", "ocr"];
+/// `decision`, `systemone`, `ocr` and `moderation`.
+pub const MODEL_TYPES: [&str; 10] = ["chat", "embedding", "reranking", "transcription", "speech", "image", "decision", "systemone", "ocr", "moderation"];
 
 impl DiscoveredModel {
 	/// The model's primary kind, one of [`MODEL_TYPES`]. A model that outputs images counts as `image` even
@@ -445,6 +452,8 @@ impl DiscoveredModel {
 			"systemone"
 		} else if has(ModelCapabilities::Ocr) {
 			"ocr"
+		} else if has(ModelCapabilities::Moderation) {
+			"moderation"
 		} else if has(ModelCapabilities::Decision) && !has(ModelCapabilities::Tools) && !has(ModelCapabilities::Reasoning) {
 			"decision"
 		} else if has(ModelCapabilities::ImageGeneration)
@@ -478,6 +487,7 @@ impl DiscoveredModel {
 			ModelOperation::Rerank => unknown || has(&ModelCapabilities::Rerank),
 			ModelOperation::Decision => unknown || decision || has(&ModelCapabilities::SystemOne),
 			ModelOperation::Ocr => unknown || has(&ModelCapabilities::Ocr),
+			ModelOperation::Moderation => unknown || has(&ModelCapabilities::Moderation),
 		}
 	}
 }
@@ -509,6 +519,7 @@ pub enum ModelCapabilities {
 	Decision,
 	SystemOne,
 	Ocr,
+	Moderation,
 }
 
 /// Skips codes this version does not know, so models saved by another version still load.
@@ -545,6 +556,7 @@ impl ModelCapabilities {
 			Self::Decision => "DECISION",
 			Self::SystemOne => "SYSTEM_ONE",
 			Self::Ocr => "OCR",
+			Self::Moderation => "MODERATION",
 		}
 	}
 	pub fn from_code(s: &str) -> Option<Self> {
@@ -566,6 +578,7 @@ impl ModelCapabilities {
 			"DECISION" => Some(Self::Decision),
 			"SYSTEM_ONE" => Some(Self::SystemOne),
 			"OCR" => Some(Self::Ocr),
+			"MODERATION" => Some(Self::Moderation),
 			_ => None,
 		}
 	}

@@ -19,12 +19,12 @@ use omniference::{
 	adapters::{AnthropicAdapter, BedrockAdapter, GeminiAdapter, OpenAIAdapter, OpenAIResponsesAdapter, OpenRouterAdapter},
 	server::OmniferenceServer,
 	skins::{
-		AnthropicMessagesSkin, OpenAIAudioSkin, OpenAICompletionsSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIImagesSkin, OpenAIOcrSkin, OpenAIRerankSkin, Skin, SystemOneSkin,
+		AnthropicMessagesSkin, OpenAIAudioSkin, OpenAICompletionsSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIImagesSkin, OpenAIModerationsSkin, OpenAIOcrSkin, OpenAIRerankSkin, Skin, SystemOneSkin,
 		openai::{OpenAIChatSkin, OpenAIResponsesSkin},
 	},
 	stream::StreamEvent,
 	types::{
-		AudioInput, ByteStreamEvent, ChatRequestIR, CompletionOperation, ImageInput, ImageOperation, Modality, ModelRef, Protocol, ProviderConfig, ProviderEndpoint, ProviderKind,
+		AudioInput, ByteStreamEvent, ChatRequestIR, CompletionOperation, ImageInput, ImageOperation, Modality, ModelRef, ModerationOperation, Protocol, ProviderConfig, ProviderEndpoint, ProviderKind,
 		TranscriptionOperation,
 	},
 };
@@ -85,7 +85,7 @@ pub(super) struct Inbound {
 /// The providers with a token counter of their own.
 const COUNTING_PROVIDERS: [&str; 4] = ["openai_responses", "anthropic", "gemini", "bedrock_converse"];
 
-pub(super) const INBOUNDS: [Inbound; 16] = [
+pub(super) const INBOUNDS: [Inbound; 18] = [
 	Inbound {
 		name: "openai_chat",
 		route: "/api/openai-compatible/v1/chat/completions",
@@ -169,6 +169,18 @@ pub(super) const INBOUNDS: [Inbound; 16] = [
 		route: "/api/openai/v1/fim/completions",
 		providers: &["openai_compat", "openai_responses"],
 		scenarios: &["fill", "stream", "upstream_error"],
+	},
+	Inbound {
+		name: "openai_moderations",
+		route: "/api/openai/v1/moderations",
+		providers: &["openai_compat", "openai_responses"],
+		scenarios: &["text", "text_and_image", "mistral", "upstream_error"],
+	},
+	Inbound {
+		name: "mistral_chat_moderations",
+		route: "/api/openai/v1/chat/moderations",
+		providers: &["openai_compat", "openai_responses"],
+		scenarios: &["conversation", "upstream_error"],
 	},
 	Inbound {
 		name: "openai_decisions",
@@ -953,6 +965,12 @@ async fn run_operation_direct(case: &Case, body: &Value, kind: ProviderKind, bas
 		"openai_speech" => {
 			let request = OpenAIAudioSkin::speech_to_ir(object, model).map_err(|error| format!("external_to_ir: {error}"))?;
 			byte_stream_output(adapter.execute_speech(request).await.map_err(|error| error.to_string())?).await
+		}
+		"openai_moderations" | "mistral_chat_moderations" => {
+			let operation = if case.inbound == "openai_moderations" { ModerationOperation::Content } else { ModerationOperation::Chat };
+			let request = OpenAIModerationsSkin::external_to_ir(object, operation, model).map_err(|error| format!("external_to_ir: {error}"))?;
+			let response = adapter.execute_moderation(request).await.map_err(|error| error.to_string())?;
+			Ok(json!({"results": response.results, "usage": response.usage, "provider_cost": response.provider_cost}))
 		}
 		"openai_completions" | "mistral_fim" => {
 			let operation = if case.inbound == "mistral_fim" { CompletionOperation::Fim } else { CompletionOperation::Complete };

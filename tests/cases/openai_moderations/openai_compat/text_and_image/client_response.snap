@@ -1,0 +1,38 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_moderations/openai_compat/text_and_image
+input_file: tests/cases/openai_moderations/openai_compat/text_and_image/client_request.json
+---
+{
+  "body": {
+    "id": "modr-2",
+    "model": "omni-moderation-2024-09-26",
+    "results": [
+      {
+        "categories": {
+          "hate": false,
+          "illicit": null,
+          "self-harm": false,
+          "sexual": false,
+          "violence": false
+        },
+        "category_applied_input_types": {
+          "sexual": [
+            "text",
+            "image"
+          ]
+        },
+        "category_scores": {
+          "hate": 0.0,
+          "illicit": null,
+          "self-harm": 0.0,
+          "sexual": 0.002,
+          "violence": 0.0
+        },
+        "flagged": false
+      }
+    ]
+  },
+  "content_type": "application/json",
+  "status": 200
+}

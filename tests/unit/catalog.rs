@@ -837,6 +837,23 @@ fn models_dev_type_maps_to_model_kind_capability() {
 }
 
 #[tokio::test]
+async fn moderation_models_are_free_and_do_not_chat() {
+	let catalog = Catalog::from_env().unwrap();
+	let mut mistral = openai_provider();
+	mistral.name = "mistral".to_string();
+	mistral.catalog_provider_slug = Some("mistral".to_string());
+	for (provider, model) in [
+		(&openai_provider(), "omni-moderation-latest"),
+		(&openai_provider(), "omni-moderation-2024-09-26"),
+		(&mistral, "mistral-moderation-latest"),
+	] {
+		let entry = catalog.lookup(provider, model, None).await.unwrap();
+		assert_eq!(entry.capabilities, vec![ModelCapabilities::Moderation], "{model}");
+		assert!(catalog.is_free(provider, model).await, "{model}");
+	}
+}
+
+#[tokio::test]
 async fn catalog_marks_mistral_ocr_models_with_a_page_rate() {
 	let catalog = Catalog::from_env().unwrap();
 	let mut mistral = openai_provider();

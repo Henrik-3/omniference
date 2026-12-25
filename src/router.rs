@@ -217,6 +217,16 @@ impl Router {
 		adapter.execute_completion(request).await.map_err(Into::into)
 	}
 
+	pub async fn route_moderation(&self, mut request: crate::types::ModerationRequestIR) -> Result<crate::types::ModerationResponse, anyhow::Error> {
+		let protocol = match request.operation {
+			crate::types::ModerationOperation::Content => Protocol::Moderations,
+			crate::types::ModerationOperation::Chat => Protocol::ChatModerations,
+		};
+		let adapter = self.resolve_route(&request.model, protocol, request.metadata.get("request_id").map(String::as_str))?;
+		request.model.model_id = adapter.upstream_model_id(&request.model);
+		adapter.execute_moderation(request).await.map_err(Into::into)
+	}
+
 	/// Counts a chat request through the adapter that would send it.
 	pub async fn route_count_tokens(&self, ir: ChatRequestIR) -> Result<crate::types::CountTokensResponse, anyhow::Error> {
 		self.chat_adapter(&ir)?.execute_count_tokens(ir).await.map_err(Into::into)

@@ -1,0 +1,17 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_moderations/openai_compat/upstream_error
+input_file: tests/cases/openai_moderations/openai_compat/upstream_error/client_request.json
+---
+{
+  "body": {
+    "error": {
+      "code": "400",
+      "message": "Input cannot be an empty array.",
+      "param": "input",
+      "type": "invalid_request_error"
+    }
+  },
+  "content_type": "application/json",
+  "status": 400
+}

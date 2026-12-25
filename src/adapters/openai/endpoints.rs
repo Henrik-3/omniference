@@ -12,7 +12,7 @@ use crate::catalog::UsageBreakdown;
 use crate::types::{
 	ByteStreamEvent, ByteStreamResponse, CompletionOperation, CompletionRequestIR, DecisionAnswer, DecisionAnswerKind, DecisionInput, DecisionPart, DecisionProbability, DecisionProtocol, DecisionQuestion,
 	DecisionQuestionKind, DecisionRequestIR, DecisionResponse, Embedding, EmbeddingRequestIR, EmbeddingResponse, EmbeddingVector, ImageInput, ImageOperation,
-	ImageRequestIR, ImageResponse, ModelRef, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, Protocol, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, TranscriptionOperation, TranscriptionRequestIR,
+	ImageRequestIR, ImageResponse, ModelRef, ModerationOperation, ModerationRequestIR, ModerationResponse, ModerationResult, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, Protocol, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, TranscriptionOperation, TranscriptionRequestIR,
 };
 use futures_util::stream::BoxStream;
 use serde::Deserialize;
@@ -608,6 +608,46 @@ pub(crate) async fn completion(request: CompletionRequestIR, usage_cost: fn(&Val
 				hidden: hide_usage && only_usage,
 			}
 		}),
+	})
+}
+
+/// Posts to `{base}/v1/moderations` or Mistral's `{base}/v1/chat/moderations`, whose replies share one shape apart from
+/// `flagged`, which only OpenAI sends.
+pub(crate) async fn moderation(request: ModerationRequestIR) -> Result<ModerationResponse, AdapterError> {
+	#[derive(Deserialize)]
+	struct WireResult {
+		#[serde(default)]
+		flagged: Option<bool>,
+		categories: std::collections::BTreeMap<String, Option<bool>>,
+		category_scores: std::collections::BTreeMap<String, Option<f64>>,
+	}
+	let mut body = request.raw_request.unwrap_or_default();
+	strip_other_models(&mut body);
+	body.insert("input".into(), request.input);
+	body.insert("model".into(), json!(request.model.model_id));
+	let path = match request.operation {
+		ModerationOperation::Content => Protocol::Moderations.path(),
+		ModerationOperation::Chat => Protocol::ChatModerations.path(),
+	};
+	let (value, provider_cost) = send(&request.model, path, |call| call.json(&body)).await?;
+	let results = value.get("results").ok_or_else(|| AdapterError::http("moderation response did not contain results"))?;
+	let results = Vec::<WireResult>::deserialize(results)
+		.map_err(|error| AdapterError::http(format!("invalid moderation response: {error}")))?
+		.into_iter()
+		.map(|result| {
+			let categories: std::collections::BTreeMap<_, _> = result.categories.into_iter().map(|(name, applies)| (name, applies.unwrap_or(false))).collect();
+			ModerationResult {
+				flagged: result.flagged.unwrap_or_else(|| categories.values().any(|applies| *applies)),
+				categories,
+				category_scores: result.category_scores.into_iter().filter_map(|(name, score)| Some((name, score?))).collect(),
+			}
+		})
+		.collect();
+	Ok(ModerationResponse {
+		results,
+		usage: completion_usage(&value).unwrap_or(UsageBreakdown { requests: 1, ..UsageBreakdown::default() }),
+		provider_cost,
+		raw: value,
 	})
 }
 

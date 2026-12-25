@@ -358,6 +358,47 @@ pub struct SpeechRequestIR {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
+pub enum ModerationOperation {
+	/// `/moderations`: texts, or on OpenAI also images.
+	Content,
+	/// Mistral `/chat/moderations`: the last message of a conversation, read with the messages before it.
+	Chat,
+}
+
+/// A moderation request. `input` stays JSON because its shapes differ per provider and route (a string, strings, content
+/// parts, messages); `raw_request` holds the client's body, forwarded like embeddings.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ModerationRequestIR {
+	pub model: ModelRef,
+	pub operation: ModerationOperation,
+	pub input: serde_json::Value,
+	#[serde(default)]
+	pub raw_request: Option<serde_json::Map<String, serde_json::Value>>,
+	#[serde(default)]
+	pub metadata: BTreeMap<String, String>,
+}
+
+/// The verdict on one input. Category names are the provider's own.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ModerationResult {
+	/// Whether any category applies; providers that do not say so (Mistral) are read from `categories`.
+	pub flagged: bool,
+	pub categories: BTreeMap<String, bool>,
+	pub category_scores: BTreeMap<String, f64>,
+}
+
+/// `raw` is the provider's JSON response, relayed unchanged to clients.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ModerationResponse {
+	pub results: Vec<ModerationResult>,
+	pub usage: crate::catalog::UsageBreakdown,
+	#[serde(default)]
+	pub provider_cost: Option<f64>,
+	pub raw: serde_json::Value,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum CompletionOperation {
 	/// OpenAI `/completions`.
 	Complete,

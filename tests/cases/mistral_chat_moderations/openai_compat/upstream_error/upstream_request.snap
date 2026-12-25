@@ -1,0 +1,22 @@
+---
+source: tests/unit/case_matrix.rs
+description: mistral_chat_moderations/openai_compat/upstream_error
+input_file: tests/cases/mistral_chat_moderations/openai_compat/upstream_error/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "input": "not a conversation",
+        "model": "mistral-moderation-2603"
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/chat/moderations"
+    }
+  ]
+}

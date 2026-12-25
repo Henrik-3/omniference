@@ -1,0 +1,36 @@
+{
+	"id": "modr-1",
+	"model": "omni-moderation-2024-09-26",
+	"results": [
+		{
+			"flagged": false,
+			"categories": {
+				"hate": false,
+				"violence": false,
+				"self-harm": false,
+				"sexual": false
+			},
+			"category_scores": {
+				"hate": 0.0001,
+				"violence": 0.0002,
+				"self-harm": 0.0,
+				"sexual": 0.0
+			}
+		},
+		{
+			"flagged": true,
+			"categories": {
+				"hate": false,
+				"violence": true,
+				"self-harm": false,
+				"sexual": false
+			},
+			"category_scores": {
+				"hate": 0.01,
+				"violence": 0.93,
+				"self-harm": 0.001,
+				"sexual": 0.0
+			}
+		}
+	]
+}

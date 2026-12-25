@@ -1,0 +1,13 @@
+{
+	"model": "mistral-moderation-2603",
+	"input": [
+		{
+			"role": "user",
+			"content": "Who are you?"
+		},
+		{
+			"role": "assistant",
+			"content": "Call me at 555 0100"
+		}
+	]
+}
