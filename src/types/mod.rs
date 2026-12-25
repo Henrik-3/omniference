@@ -55,6 +55,8 @@ impl ProviderKind {
 					Protocol::Translations,
 					Protocol::Speech,
 					Protocol::Moderations,
+					Protocol::StoredResponses,
+					Protocol::Conversations,
 				],
 				Some("mistral") => &[
 					Protocol::Responses,
@@ -74,6 +76,8 @@ impl ProviderKind {
 					Protocol::Transcriptions,
 					Protocol::Translations,
 					Protocol::Speech,
+					Protocol::StoredResponses,
+					Protocol::Conversations,
 				],
 				Some("cortecs") => &[
 					Protocol::Responses,

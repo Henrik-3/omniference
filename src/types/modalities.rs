@@ -425,6 +425,27 @@ pub struct CompletionRequestIR {
 	pub metadata: BTreeMap<String, String>,
 }
 
+/// A call on an object the provider keeps: a stored response, a conversation or its items. It names no model, only the
+/// object, so the caller has to know which provider keeps it.
+#[derive(Clone, Debug)]
+pub struct StoredCall {
+	/// [`crate::types::Protocol::StoredResponses`] or [`crate::types::Protocol::Conversations`].
+	pub protocol: crate::types::Protocol,
+	pub method: axum::http::Method,
+	/// The path below `/v1/responses` or `/v1/conversations`, unescaped: `["resp_1", "cancel"]`.
+	pub path: Vec<String>,
+	pub query: Option<String>,
+	pub body: Option<serde_json::Value>,
+}
+
+impl StoredCall {
+	/// Whether the reply is an event stream: a background response resumed with `?stream=true`.
+	#[must_use]
+	pub fn streams(&self) -> bool {
+		self.query.as_deref().is_some_and(|query| query.split('&').any(|pair| pair == "stream=true"))
+	}
+}
+
 /// One item of a [`ByteStreamResponse`] body.
 #[derive(Debug)]
 pub enum ByteStreamEvent {

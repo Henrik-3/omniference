@@ -80,6 +80,11 @@ pub trait ChatAdapter: Send + Sync {
 		Err(AdapterError::invalid("moderation is not supported by this provider"))
 	}
 
+	/// Reads or changes an object the provider keeps; a stateless provider has none.
+	async fn execute_stored(&self, _provider: &crate::types::ProviderConfig, _call: crate::types::StoredCall) -> Result<crate::types::ByteStreamResponse, AdapterError> {
+		Err(AdapterError::invalid("this provider does not store responses or conversations"))
+	}
+
 	/// Counts the input tokens of a chat request with the provider's own counter. A provider without one refuses:
 	/// an estimate would look like a real count.
 	async fn execute_count_tokens(&self, _ir: ChatRequestIR) -> Result<crate::types::CountTokensResponse, AdapterError> {

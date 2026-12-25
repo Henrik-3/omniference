@@ -161,6 +161,11 @@ impl OmniferenceEngine {
 		self.service.moderation(request).await
 	}
 
+	/// Reads or changes an object a provider keeps, such as a stored response or a conversation.
+	pub async fn stored(&self, provider_name: &str, call: crate::types::StoredCall) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
+		self.service.stored(provider_name, call).await
+	}
+
 	/// Completes text or fills in the middle; the body is relayed as the provider sent it (JSON or SSE) and usage is
 	/// recorded when it ends or is dropped.
 	pub async fn completion(&self, request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {

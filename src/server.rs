@@ -399,6 +399,7 @@ pub fn openai_v1_router(security: &ServerSecurityConfig) -> Router<crate::skins:
 }
 
 fn openai_routes(security: &ServerSecurityConfig) -> Router<crate::skins::common::context::SkinContext> {
+	use crate::skins::OpenAIStoredSkin;
 	let image_limit = DefaultBodyLimit::max(security.max_image_body_bytes);
 	let audio_limit = DefaultBodyLimit::max(security.max_audio_body_bytes);
 	Router::new()
@@ -409,6 +410,16 @@ fn openai_routes(security: &ServerSecurityConfig) -> Router<crate::skins::common
 		.route("/responses/input_tokens", post(crate::skins::openai::OpenAIResponsesSkin::handle_input_tokens))
 		.route("/moderations", post(crate::skins::OpenAIModerationsSkin::handle_moderations).layer(image_limit))
 		.route("/chat/moderations", post(crate::skins::OpenAIModerationsSkin::handle_chat_moderations))
+		.route("/responses/{id}", get(OpenAIStoredSkin::handle).delete(OpenAIStoredSkin::handle))
+		.route("/responses/{id}/cancel", post(OpenAIStoredSkin::handle))
+		.route("/responses/{id}/input_items", get(OpenAIStoredSkin::handle))
+		.route("/conversations", post(OpenAIStoredSkin::handle))
+		.route(
+			"/conversations/{id}",
+			get(OpenAIStoredSkin::handle).post(OpenAIStoredSkin::handle).delete(OpenAIStoredSkin::handle),
+		)
+		.route("/conversations/{id}/items", get(OpenAIStoredSkin::handle).post(OpenAIStoredSkin::handle))
+		.route("/conversations/{id}/items/{item}", get(OpenAIStoredSkin::handle).delete(OpenAIStoredSkin::handle))
 		.route("/embeddings", post(crate::skins::OpenAIEmbeddingsSkin::handle_embeddings))
 		.route("/rerank", post(crate::skins::OpenAIRerankSkin::handle_rerank))
 		.route("/ocr", post(crate::skins::OpenAIOcrSkin::handle_ocr).layer(image_limit))

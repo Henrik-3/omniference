@@ -1,0 +1,154 @@
+//! Stored responses and conversations over HTTP.
+
+use crate::common::upstream::{FakeUpstream, Reply};
+use axum::{body::Body, http::Request, http::StatusCode};
+use omniference::middleware::cost::{CostFinalization, CostRecord, CostSink};
+use omniference::server::OmniferenceServer;
+use omniference::service::OmniferenceService;
+use omniference::stream::CostDetails;
+use omniference::types::{ProviderConfig, ProviderEndpoint, ProviderKind};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use tower::ServiceExt;
+
+#[derive(Default)]
+struct RecordingSink(Mutex<Vec<CostRecord>>);
+
+impl CostSink for RecordingSink {
+	fn record(&self, _provider: &str, _model: &str, _cost: &CostDetails, _finalization: CostFinalization) {}
+
+	fn record_with_context(&self, record: &CostRecord) {
+		self.0.lock().unwrap().push(record.clone());
+	}
+
+	fn record_usage(&self, record: &CostRecord) {
+		self.0.lock().unwrap().push(record.clone());
+	}
+}
+
+fn provider(name: &str, kind: ProviderKind, base_url: String) -> ProviderConfig {
+	ProviderConfig {
+		name: name.to_string(),
+		endpoint: ProviderEndpoint {
+			kind,
+			base_url,
+			api_key: Some("sk-test".to_string()),
+			extra_headers: BTreeMap::new(),
+			timeout: Some(5_000),
+			reported_cost: None,
+			protocols: Vec::new(),
+			paths: Default::default(),
+			chat_protocol: None,
+			options: Default::default(),
+		},
+		enabled: true,
+		catalog_provider_slug: None,
+		profile: None,
+		resolved_profile: None,
+	}
+}
+
+async fn upstream() -> FakeUpstream {
+	FakeUpstream::start(|request| match request.uri.as_str() {
+		"/v1/responses/absent" => Reply::json(json!({"error": {"message": "No response found with id 'absent'.", "type": "invalid_request_error", "code": null}})).status(StatusCode::NOT_FOUND),
+		uri if uri.contains("stream=true") => Reply::sse("event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":9}\n\n"),
+		uri => Reply::json(json!({"method": request.method.as_str(), "uri": uri, "body": request.json})),
+	})
+	.await
+}
+
+async fn app(providers: Vec<ProviderConfig>) -> (axum::Router, OmniferenceService, Arc<RecordingSink>) {
+	let sink = Arc::new(RecordingSink::default());
+	let service = OmniferenceService::with_cost_sink(sink.clone());
+	for provider in providers {
+		service.provider_manager().write().await.register_provider(provider);
+	}
+	(OmniferenceServer::with_service(service.clone()).app(), service, sink)
+}
+
+async fn call(app: &axum::Router, method: &str, uri: &str, provider: Option<&str>, body: Option<Value>) -> (StatusCode, String) {
+	let mut request = Request::builder().method(method).uri(uri).header("content-type", "application/json");
+	if let Some(provider) = provider {
+		request = request.header("x-omniference-provider", provider);
+	}
+	let response = app.clone().oneshot(request.body(body.map_or_else(Body::empty, |body| Body::from(body.to_string()))).unwrap()).await.unwrap();
+	let status = response.status();
+	let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+	(status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[tokio::test]
+async fn every_stored_route_is_forwarded_unchanged() {
+	let upstream = upstream().await;
+	let (app, ..) = app(vec![provider("openai", ProviderKind::OpenAI, upstream.base_url()), provider("router", ProviderKind::OpenRouter, upstream.base_url())]).await;
+	let metadata = json!({"metadata": {"topic": "demo"}});
+	for prefix in ["/v1", "/api/openai/v1"] {
+		for (method, path, body) in [
+			("GET", "/responses/resp_1?include=reasoning.encrypted_content", None),
+			("DELETE", "/responses/resp_1", None),
+			("POST", "/responses/resp_1/cancel", None),
+			("GET", "/responses/resp_1/input_items?limit=5&order=asc", None),
+			("POST", "/conversations", Some(metadata.clone())),
+			("GET", "/conversations/conv_1", None),
+			("POST", "/conversations/conv_1", Some(metadata.clone())),
+			("DELETE", "/conversations/conv_1", None),
+			("POST", "/conversations/conv_1/items", Some(json!({"items": []}))),
+			("GET", "/conversations/conv_1/items?after=msg_1", None),
+			("GET", "/conversations/conv_1/items/msg_1", None),
+			("DELETE", "/conversations/conv_1/items/msg_1", None),
+		] {
+			let (status, answer) = call(&app, method, &format!("{prefix}{path}"), None, body.clone()).await;
+			assert_eq!(status, StatusCode::OK, "{method} {path}: {answer}");
+			let answer: Value = serde_json::from_str(&answer).unwrap();
+			assert_eq!((&answer["method"], &answer["uri"]), (&json!(method), &json!(format!("/v1{path}"))));
+			assert_eq!(answer["body"], body.unwrap_or(Value::Null), "{method} {path}");
+		}
+	}
+	let (status, stream) = call(&app, "GET", "/v1/responses/resp_1?stream=true&starting_after=8", None, None).await;
+	assert_eq!(status, StatusCode::OK);
+	assert!(stream.starts_with("event: response.completed\ndata: "), "{stream}");
+	let (status, missing) = call(&app, "GET", "/v1/responses/absent", None, None).await;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+	assert!(missing.contains("No response found"), "{missing}");
+}
+
+#[tokio::test]
+async fn the_provider_must_be_clear_and_the_id_cannot_leave_the_route() {
+	let upstream = upstream().await;
+	let (app, ..) = app(vec![
+		provider("first", ProviderKind::OpenAI, upstream.base_url()),
+		provider("second", ProviderKind::OpenAI, upstream.base_url()),
+		provider("router", ProviderKind::OpenRouter, upstream.base_url()),
+	])
+	.await;
+	let (status, ambiguous) = call(&app, "GET", "/v1/responses/resp_1", None, None).await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+	assert!(ambiguous.contains("x-omniference-provider"), "{ambiguous}");
+	assert_eq!(call(&app, "GET", "/v1/responses/resp_1", Some("second"), None).await.0, StatusCode::OK);
+	assert_eq!(call(&app, "GET", "/v1/responses/resp_1", Some("router"), None).await.0, StatusCode::BAD_REQUEST);
+	assert_eq!(call(&app, "GET", "/v1/responses/resp_1", Some("absent"), None).await.0, StatusCode::BAD_REQUEST);
+	assert_eq!(call(&app, "DELETE", "/v1/responses/%2e%2e", Some("first"), None).await.0, StatusCode::BAD_REQUEST);
+	let (_, escaped) = call(&app, "GET", "/v1/responses/a%2Fb%3Fc", Some("first"), None).await;
+	assert_eq!(serde_json::from_str::<Value>(&escaped).unwrap()["uri"], "/v1/responses/a%2Fb%3Fc");
+}
+
+#[tokio::test]
+async fn a_finished_background_response_is_recorded_with_its_tier_when_the_host_asks() {
+	let upstream = upstream().await;
+	let openai = provider("openai", ProviderKind::OpenAI, upstream.base_url());
+	let (_, service, sink) = app(vec![openai.clone()]).await;
+	let started = std::time::SystemTime::now();
+	let metadata = BTreeMap::from([("request_id".to_string(), "r1".to_string())]);
+	let queued = json!({"id": "resp_1", "status": "queued", "usage": null});
+	assert!(!service.record_response(&openai, "gpt-5.4", &queued, started, metadata.clone()).await);
+	let done = json!({
+		"id": "resp_1", "status": "completed", "service_tier": "flex", "output": [{"type": "web_search_call", "status": "completed"}],
+		"usage": {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 40}, "output_tokens": 20, "output_tokens_details": {"reasoning_tokens": 5}, "total_tokens": 120}
+	});
+	assert!(service.record_response(&openai, "gpt-5.4", &done, started, metadata.clone()).await);
+	let records = sink.0.lock().unwrap();
+	let [record] = records.as_slice() else { panic!("one record: {records:?}") };
+	assert_eq!((record.usage.input_tokens, record.usage.cached_input_tokens, record.usage.output_tokens, record.usage.reasoning_tokens, record.usage.searches), (100, 40, 20, 5, 1));
+	assert_eq!((record.service_tier.as_deref(), &record.metadata, record.started_at), (Some("flex"), &metadata, started));
+}

@@ -14,4 +14,5 @@ pub mod google_auth;
 pub mod live_reasoning;
 pub mod media;
 pub mod server;
+pub mod stored;
 pub mod service;
