@@ -1,0 +1,9 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_rerank/bedrock_converse/upstream_error
+input_file: tests/cases/openai_rerank/bedrock_converse/upstream_error/client_request.json
+---
+{
+  "failed_at": "execute",
+  "message": "provider error: 400 invalid request: query must not be empty"
+}

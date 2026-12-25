@@ -1,0 +1,9 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_rerank/cohere_v2/max_chunks_per_doc
+input_file: tests/cases/openai_rerank/cohere_v2/max_chunks_per_doc/client_request.json
+---
+{
+  "failed_at": "execute",
+  "message": "invalid request: this rerank provider takes `max_tokens_per_doc` instead of `max_chunks_per_doc`"
+}

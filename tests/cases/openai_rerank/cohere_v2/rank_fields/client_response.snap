@@ -1,0 +1,27 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_rerank/cohere_v2/rank_fields
+input_file: tests/cases/openai_rerank/cohere_v2/rank_fields/client_request.json
+---
+{
+  "body": {
+    "id": "1",
+    "meta": {
+      "billed_units": {
+        "search_units": 1
+      }
+    },
+    "results": [
+      {
+        "index": 1,
+        "relevance_score": 0.9
+      },
+      {
+        "index": 0,
+        "relevance_score": 0.1
+      }
+    ]
+  },
+  "content_type": "application/json",
+  "status": 200
+}

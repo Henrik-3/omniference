@@ -1,0 +1,17 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_rerank/bedrock_converse/ranked
+input_file: tests/cases/openai_rerank/bedrock_converse/ranked/client_request.json
+---
+{
+  "body": {
+    "results": [
+      {
+        "index": 1,
+        "relevance_score": 0.999071
+      }
+    ]
+  },
+  "content_type": "application/json",
+  "status": 200
+}

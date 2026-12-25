@@ -110,7 +110,7 @@ impl ProviderKind {
 		match self {
 			Self::OpenRouter => &[Protocol::Images, Protocol::ImageEdits],
 			Self::Google => &[Protocol::Embeddings, Protocol::Images, Protocol::ImageEdits],
-			Self::Bedrock => &[Protocol::Embeddings, Protocol::Images],
+			Self::Bedrock => &[Protocol::Embeddings, Protocol::Images, Protocol::Rerank],
 			_ => &[],
 		}
 	}

@@ -1,0 +1,7 @@
+{
+	"model": "cohere.rerank-v3-5:0",
+	"query": "",
+	"documents": [
+		"a"
+	]
+}

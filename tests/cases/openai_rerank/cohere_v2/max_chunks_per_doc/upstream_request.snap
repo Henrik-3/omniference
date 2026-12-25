@@ -1,0 +1,8 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_rerank/cohere_v2/max_chunks_per_doc
+input_file: tests/cases/openai_rerank/cohere_v2/max_chunks_per_doc/client_request.json
+---
+{
+  "requests": []
+}

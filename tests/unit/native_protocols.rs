@@ -171,6 +171,9 @@ fn other_routes_are_the_kinds_own_or_listed() {
 	assert_eq!(route(ProviderKind::OpenAI, None, &[], Protocol::ChatModerations), None);
 	assert_eq!(route(ProviderKind::OpenAI, Some("azure"), &[], Protocol::Moderations), None);
 	assert_eq!(route(ProviderKind::OpenAI, None, &[], Protocol::Completions), None);
+	assert_eq!(route(ProviderKind::OpenAICompat, None, &[Protocol::RerankV2], Protocol::Rerank), Some((Some(Protocol::RerankV2), false)));
+	assert_eq!(route(ProviderKind::OpenAICompat, None, &[Protocol::RerankV2, Protocol::Rerank], Protocol::Rerank), native(Protocol::Rerank));
+	assert_eq!(route(ProviderKind::Bedrock, None, &[], Protocol::Rerank), Some((None, false)));
 	assert_eq!(route(ProviderKind::OpenAICompat, None, &[Protocol::Completions], Protocol::Completions), native(Protocol::Completions));
 	assert_eq!(route(ProviderKind::OpenRouter, None, &[], Protocol::Completions), native(Protocol::Completions));
 	assert_eq!(route(ProviderKind::OpenAI, Some("mistral"), &[Protocol::Rerank], Protocol::Rerank), native(Protocol::Rerank));

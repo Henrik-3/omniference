@@ -1,0 +1,7 @@
+{
+	"model": "rerank-v5.0-pro",
+	"query": "",
+	"documents": [
+		"a"
+	]
+}
