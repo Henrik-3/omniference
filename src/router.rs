@@ -6,7 +6,7 @@ use std::{collections::HashMap, sync::Arc};
 /// How a request that arrives in one protocol reaches a provider: forwarded 1:1 when the provider serves that
 /// protocol (its kind's own, [`crate::types::ProviderKind::own_protocols`], or listed on the endpoint), otherwise
 /// converted: a chat request to the endpoint's main chat protocol ([`crate::types::ProviderEndpoint::main_chat_protocol`]), a decision request to another decision protocol the
-/// provider serves, and another route to the kind's own API ([`crate::types::ProviderKind::own_api`]).
+/// provider serves, rerank to Cohere's v2 when only that is listed, and another route to the kind's own API ([`crate::types::ProviderKind::own_api`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Route {
 	pub inbound: Protocol,
@@ -31,6 +31,8 @@ impl Route {
 			converted(chat_protocol)
 		} else if Protocol::DECISIONS.contains(&inbound) {
 			Protocol::DECISIONS.into_iter().find(serves).and_then(|outbound| converted(Some(outbound)))
+		} else if inbound == Protocol::Rerank && serves(&Protocol::RerankV2) {
+			converted(Some(Protocol::RerankV2))
 		} else if kind.own_api().contains(&inbound) {
 			converted(None)
 		} else {
@@ -240,10 +242,11 @@ impl Router {
 		if let Some(adapter) = self.registry.for_provider(&provider.name) {
 			return Ok(adapter);
 		}
-		if provider.route(protocol).is_none() {
+		let Some(route) = provider.route(protocol) else {
 			return Err(crate::adapters::AdapterError::invalid(format!("provider {} does not serve {}", provider.name, protocol.path())));
-		}
-		if provider.own_protocols().contains(&protocol) || !provider.endpoint.protocols.contains(&protocol) {
+		};
+		let sent = route.outbound.unwrap_or(protocol);
+		if provider.own_protocols().contains(&sent) || !provider.endpoint.protocols.contains(&sent) {
 			return self.resolve_for(model, protocol.path(), request_id);
 		}
 		self.registry

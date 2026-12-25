@@ -1,0 +1,25 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_rerank/cohere_v2/upstream_error
+input_file: tests/cases/openai_rerank/cohere_v2/upstream_error/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "documents": [
+          "a"
+        ],
+        "model": "rerank-v5.0-pro",
+        "query": ""
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v2/rerank"
+    }
+  ]
+}

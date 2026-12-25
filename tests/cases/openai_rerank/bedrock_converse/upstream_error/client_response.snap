@@ -1,0 +1,17 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_rerank/bedrock_converse/upstream_error
+input_file: tests/cases/openai_rerank/bedrock_converse/upstream_error/client_request.json
+---
+{
+  "body": {
+    "error": {
+      "code": "400",
+      "message": "invalid request: query must not be empty",
+      "param": null,
+      "type": "invalid_request_error"
+    }
+  },
+  "content_type": "application/json",
+  "status": 400
+}

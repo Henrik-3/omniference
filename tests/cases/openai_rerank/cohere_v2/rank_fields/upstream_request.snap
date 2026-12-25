@@ -1,0 +1,26 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_rerank/cohere_v2/rank_fields
+input_file: tests/cases/openai_rerank/cohere_v2/rank_fields/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "documents": [
+          "title: Nevada\nbody: Carson City",
+          "title: USA\nbody: Washington, D.C."
+        ],
+        "model": "rerank-v5.0-pro",
+        "query": "What is the capital of the United States?"
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v2/rerank"
+    }
+  ]
+}

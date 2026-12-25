@@ -66,8 +66,15 @@ struct WireEmbedding {
 
 /// Posts to `{base}/v1/rerank`, which Jina, vLLM and Cohere v1 serve. Usage
 /// is `usage.total_tokens` (else vLLM/Cohere `meta.billed_units` or `meta.tokens`) and/or search units
-/// (`meta.billed_units.search_units` on Cohere).
+/// (`meta.billed_units.search_units` on Cohere). An endpoint that lists only Cohere's v2 gets `{base}/v2/rerank`.
 pub(crate) async fn rerank(request: RerankRequestIR) -> Result<RerankResponse, AdapterError> {
+	let route = request.model.provider.route(Protocol::Rerank);
+	if route.is_some_and(|route| route.outbound == Some(Protocol::RerankV2)) {
+		let mut body = rerank_v2_body(&request)?;
+		body.insert("model".into(), json!(request.model.model_id));
+		let (value, provider_cost) = send(&request.model, Protocol::RerankV2.path(), |call| call.json(&body)).await?;
+		return rerank_response(with_requested_documents(value, &request), provider_cost);
+	}
 	let mut body = request.raw_request.unwrap_or_default();
 	strip_other_models(&mut body);
 	body.insert("query".into(), json!(request.query));
@@ -76,7 +83,69 @@ pub(crate) async fn rerank(request: RerankRequestIR) -> Result<RerankResponse, A
 	set_if_some(&mut body, "return_documents", request.return_documents.map(Value::from));
 	body.insert("model".into(), json!(request.model.model_id));
 	let (value, provider_cost) = send(&request.model, "v1/rerank", |call| call.json(&body)).await?;
-	let value = bare_rerank_results(value);
+	rerank_response(bare_rerank_results(value), provider_cost)
+}
+
+/// The request in Cohere's v2 body, without `model`. v2 takes only text documents, has no `return_documents` or
+/// `rank_fields`, and limits documents in tokens instead of chunks.
+pub(crate) fn rerank_v2_body(request: &RerankRequestIR) -> Result<Map<String, Value>, AdapterError> {
+	let mut body = request.raw_request.clone().unwrap_or_default();
+	strip_other_models(&mut body);
+	body.remove("model");
+	body.remove("return_documents");
+	let rank_fields = body.remove("rank_fields").and_then(|fields| Vec::<String>::deserialize(fields).ok());
+	if body.remove("max_chunks_per_doc").is_some_and(|value| !value.is_null()) {
+		return Err(AdapterError::invalid("this rerank provider takes `max_tokens_per_doc` instead of `max_chunks_per_doc`"));
+	}
+	let documents = request
+		.documents
+		.iter()
+		.map(|document| document_text(document, rank_fields.as_deref()))
+		.collect::<Result<Vec<_>, _>>()?;
+	body.insert("query".into(), json!(request.query));
+	body.insert("documents".into(), json!(documents));
+	set_if_some(&mut body, "top_n", request.top_n.map(Value::from));
+	Ok(body)
+}
+
+/// A document as text: an object's `rank_fields`, else its `text` (what v1 ranks by default), else all fields; several
+/// fields become YAML lines, the form Cohere recommends for structured data.
+fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<String, AdapterError> {
+	let fields = match document {
+		Value::String(text) => return Ok(text.clone()),
+		Value::Object(fields) => fields,
+		_ => return Err(AdapterError::invalid("rerank documents must be strings or objects")),
+	};
+	if fields.contains_key("image") {
+		return Err(AdapterError::invalid("this rerank provider takes only text documents"));
+	}
+	let plain = |value: &Value| value.as_str().map_or_else(|| value.to_string(), str::to_string);
+	let ranked: Vec<(&String, &Value)> = match rank_fields {
+		Some(names) => names.iter().filter_map(|name| fields.get_key_value(name)).collect(),
+		None => fields.get_key_value("text").map_or_else(|| fields.iter().collect(), |text| vec![text]),
+	};
+	match ranked.as_slice() {
+		[] => Err(AdapterError::invalid("a rerank document has none of the fields to rank by")),
+		[(_, value)] => Ok(plain(value)),
+		several => Ok(several.iter().map(|(name, value)| format!("{name}: {}", plain(value))).collect::<Vec<_>>().join("\n")),
+	}
+}
+
+/// Adds the documents v2 does not return back to the results, as v1 sends them, when the client asked for them.
+pub(crate) fn with_requested_documents(mut value: Value, request: &RerankRequestIR) -> Value {
+	if request.return_documents != Some(true) {
+		return value;
+	}
+	for result in value.get_mut("results").and_then(Value::as_array_mut).into_iter().flatten() {
+		let index = result.get("index").and_then(Value::as_u64).and_then(|index| usize::try_from(index).ok());
+		if let Some(document) = index.and_then(|index| request.documents.get(index)) {
+			result["document"] = if document.is_string() { json!({"text": document}) } else { document.clone() };
+		}
+	}
+	value
+}
+
+pub(crate) fn rerank_response(value: Value, provider_cost: Option<f64>) -> Result<RerankResponse, AdapterError> {
 	let results = value.get("results").ok_or_else(|| AdapterError::http("rerank response did not contain results"))?;
 	let results = Vec::<RerankResult>::deserialize(results).map_err(|error| AdapterError::http(format!("invalid rerank response: {error}")))?;
 	let usage = value.get("usage");
