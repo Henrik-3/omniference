@@ -1,4 +1,4 @@
-//! Vertex AI endpoints that speak OpenAI Chat Completions.
+//! Vertex AI endpoints that speak OpenAI Chat Completions, and Veo.
 use crate::{AdapterError, ConfiguredModel, EndpointOptions, ProviderEndpoint, ProviderKind, google_auth::GoogleAuth};
 
 /// Build a managed open-model endpoint for one project and location.
@@ -14,6 +14,21 @@ pub fn managed_chat(project: &str, location: &str, models: Vec<ConfiguredModel>,
 	};
 	let path = format!("/v1/projects/{project}/locations/{location}/endpoints/openapi/chat/completions");
 	Ok(chat_endpoint(base_url, path, models, auth, pricing_region(location)))
+}
+
+/// Build an endpoint for Veo video models in one project and location, such as `us-central1`.
+/// Supply the exact model IDs, such as `veo-3.1-generate-001`.
+pub fn veo(project: &str, location: &str, mut models: Vec<ConfiguredModel>, auth: GoogleAuth) -> Result<ProviderEndpoint, AdapterError> {
+	let mut endpoint = managed_chat(project, location, Vec::new(), auth)?;
+	for model in &mut models {
+		if model.capabilities.is_empty() {
+			model.capabilities.push(crate::ModelCapabilities::VideoGeneration);
+		}
+	}
+	endpoint.kind = ProviderKind::Google;
+	endpoint.paths = [("/v1/videos".into(), format!("/v1/projects/{project}/locations/{location}/publishers/google/models"))].into();
+	endpoint.options.models = Some(models);
+	Ok(endpoint)
 }
 
 /// The pricing region of a Vertex location; models.dev prices every location but `global` as regional.

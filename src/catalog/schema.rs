@@ -27,7 +27,8 @@ impl ContextTier {
 }
 
 /// Optional pricing rates shared across partial and resolved pricing types: token rates in USD per
-/// million tokens, `per_*` unit rates in USD per unit (audio second, character, request, search, page).
+/// million tokens, `per_*` unit rates in USD per unit (audio second, character, request, search, page, generated video
+/// second).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct OptionalRates {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -53,9 +54,37 @@ pub struct OptionalRates {
 	pub per_search: Option<f64>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub per_page: Option<f64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub per_video_second: Option<f64>,
+	/// Video rates that replace `per_video_second` for some resolutions, or with or without sound.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub video_rates: Vec<VideoRate>,
+}
+
+/// USD per generated second of the videos that match every condition it sets.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct VideoRate {
+	/// The short side (`720p`, `1080p`) or `4k`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub resolution: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub audio: Option<bool>,
+	pub per_second: f64,
 }
 
 impl OptionalRates {
+	/// The rate of one generated second of `video`: the rate with the most conditions that all hold, else the base one.
+	#[must_use]
+	pub fn video_second(&self, video: &super::cost::VideoUsage) -> Option<f64> {
+		let matching = self.video_rates.iter().filter_map(|rate| {
+			let resolution = rate.resolution.as_ref().map(|wanted| video.resolution.as_ref().is_some_and(|given| given.eq_ignore_ascii_case(wanted)));
+			let audio = rate.audio.map(|wanted| video.audio == Some(wanted));
+			let conditions = [resolution, audio];
+			(!conditions.contains(&Some(false))).then(|| (conditions.iter().flatten().count(), rate.per_second))
+		});
+		matching.max_by_key(|(conditions, _)| *conditions).map(|(_, rate)| rate).or(self.per_video_second)
+	}
+
 	/// Overwrites any rate in `target` that is `Some` in `self`.
 	pub fn apply_onto(&self, target: &mut Self) {
 		target.cache_read = self.cache_read.or(target.cache_read);
@@ -69,6 +98,10 @@ impl OptionalRates {
 		target.per_request = self.per_request.or(target.per_request);
 		target.per_search = self.per_search.or(target.per_search);
 		target.per_page = self.per_page.or(target.per_page);
+		target.per_video_second = self.per_video_second.or(target.per_video_second);
+		if !self.video_rates.is_empty() {
+			target.video_rates.clone_from(&self.video_rates);
+		}
 	}
 
 	/// Returns rates taking `self` where set and falling back to `fallback` otherwise.
@@ -96,13 +129,13 @@ impl OptionalRates {
 
 	/// Whether any per-unit (`per_*`) rate is set.
 	pub fn has_unit_rate(&self) -> bool {
-		[self.per_audio_second, self.per_character, self.per_request, self.per_search, self.per_page]
+		[self.per_audio_second, self.per_character, self.per_request, self.per_search, self.per_page, self.per_video_second]
 			.iter()
 			.any(Option::is_some)
 	}
 
 	/// Named rate fields for validation.
-	pub fn named_fields(&self) -> [(&'static str, Option<f64>); 11] {
+	pub fn named_fields(&self) -> [(&'static str, Option<f64>); 12] {
 		[
 			("cache_read", self.cache_read),
 			("cache_write", self.cache_write),
@@ -115,6 +148,7 @@ impl OptionalRates {
 			("per_request", self.per_request),
 			("per_search", self.per_search),
 			("per_page", self.per_page),
+			("per_video_second", self.per_video_second),
 		]
 	}
 }

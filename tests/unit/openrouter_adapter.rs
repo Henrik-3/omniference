@@ -419,7 +419,7 @@ mod discovery {
 		assert!(models[2].capabilities.is_empty());
 		assert_eq!(
 			upstream.requests()[0].uri,
-			"/v1/models/user?output_modalities=text%2Cembeddings%2Crerank%2Cdecisions%2Ctranscription%2Cspeech"
+			"/v1/models/user?output_modalities=text%2Cembeddings%2Crerank%2Cdecisions%2Ctranscription%2Cspeech%2Cvideo"
 		);
 		assert_eq!(upstream.requests()[0].header("x-title"), Some("Omniference"));
 		assert_eq!(upstream.requests()[0].header("http-referer"), Some("https://github.com/Henrik-3/omniference"));

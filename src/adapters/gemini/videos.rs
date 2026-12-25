@@ -1,0 +1,152 @@
+//! Veo on Vertex AI: `:predictLongRunning` starts an operation, `:fetchPredictOperation` reads it. The Gemini API no
+//! longer serves Veo, so the endpoint has to say where its publisher models are, as `vertex::veo` does.
+
+use crate::adapters::{
+	AdapterError,
+	common::video::{dimensions, input_url, object, require_video_variant, resolution, response, unsupported_call},
+	openai::endpoints::{send_to, video_job},
+};
+use crate::types::{ByteStreamResponse, Protocol, ProviderConfig, StoredCall, VideoJob, VideoRequestIR};
+use axum::http::Method;
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64, engine::general_purpose::URL_SAFE_NO_PAD};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+/// Seconds Veo generates when the request names none.
+const DEFAULT_SECONDS: u32 = 8;
+
+/// What a job's ID carries: the operation to ask for, and what Vertex does not repeat about it.
+#[derive(Serialize, Deserialize)]
+struct Job {
+	model: String,
+	operation: String,
+	seconds: u32,
+	resolution: String,
+	audio: bool,
+}
+
+impl Job {
+	fn id(&self) -> Result<String, AdapterError> {
+		let job = serde_json::to_vec(self).map_err(|error| AdapterError::internal(error.to_string()))?;
+		Ok(format!("video_{}", URL_SAFE_NO_PAD.encode(job)))
+	}
+
+	fn of(id: &str) -> Result<Self, AdapterError> {
+		let decoded = id.strip_prefix("video_").and_then(|job| URL_SAFE_NO_PAD.decode(job).ok());
+		let job = decoded.and_then(|job| serde_json::from_slice::<Self>(&job).ok());
+		job.filter(|job| is_segment(&job.model) && is_segment(&job.operation))
+			.ok_or_else(|| AdapterError::invalid("unknown video job"))
+	}
+
+	fn describe(&self) -> Map<String, Value> {
+		Map::from_iter([
+			("model".to_string(), json!(self.model)),
+			("seconds".to_string(), json!(self.seconds.to_string())),
+			("resolution".to_string(), json!(self.resolution)),
+			("generate_audio".to_string(), json!(self.audio)),
+		])
+	}
+}
+
+fn is_segment(value: &str) -> bool {
+	!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-._".contains(&byte)) && !value.starts_with('.')
+}
+
+/// The path of the project's publisher models, `/v1/projects/P/locations/L/publishers/google/models`.
+fn models_path(provider: &ProviderConfig) -> Result<&str, AdapterError> {
+	let path = provider.endpoint.paths.get(Protocol::Videos.path());
+	path.map(|path| path.trim_end_matches('/'))
+		.ok_or_else(|| AdapterError::invalid("Veo is only served by Vertex AI: set the endpoint's `/v1/videos` path to its publisher models"))
+}
+
+fn url(provider: &ProviderConfig, path: &str) -> String {
+	format!("{}/{}", provider.endpoint.base_url.trim_end_matches('/'), path.trim_start_matches('/'))
+}
+
+pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterError> {
+	let provider = &request.model.provider;
+	let models = models_path(provider)?;
+	let model = request.model.model_id.clone();
+	if !is_segment(&model) {
+		return Err(AdapterError::invalid(format!("invalid Veo model `{model}`")));
+	}
+	let mut fields = request.raw_request.unwrap_or_default();
+	let mut take = |name: &str| fields.remove(name).filter(|value| !value.is_null());
+	for known in ["model", "prompt", "seconds", "size", "input_reference", "user"] {
+		take(known);
+	}
+	let resolution = match (take("resolution"), &request.size) {
+		(Some(value), _) => value.as_str().unwrap_or_default().to_ascii_lowercase(),
+		(None, Some(size)) => resolution(size).ok_or_else(|| AdapterError::invalid("`size` must be WIDTHxHEIGHT"))?,
+		(None, None) => "720p".to_string(),
+	};
+	let portrait = request.size.as_deref().and_then(dimensions).map(|(width, height)| height > width);
+	let ratio = take("aspect_ratio").or_else(|| portrait.map(|portrait| json!(if portrait { "9:16" } else { "16:9" })));
+	let audio = take("generate_audio").and_then(|value| value.as_bool().or_else(|| value.as_str()?.parse().ok())).unwrap_or(true);
+	let seconds = request.seconds.unwrap_or(DEFAULT_SECONDS);
+	let mut parameters = json!({"durationSeconds": seconds, "resolution": resolution, "generateAudio": audio, "sampleCount": 1});
+	for (name, value) in [("aspectRatio", ratio), ("negativePrompt", take("negative_prompt")), ("seed", take("seed"))] {
+		if let Some(value) = value {
+			parameters[name] = value;
+		}
+	}
+	if let Some(unknown) = fields.keys().next() {
+		return Err(AdapterError::invalid(format!("Veo does not support `{unknown}`")));
+	}
+	let mut instance = json!({"prompt": request.prompt});
+	if let Some(input) = request.input {
+		let url = input_url(input);
+		instance["image"] = match url.strip_prefix("data:").and_then(|data| data.split_once(";base64,")) {
+			Some((media_type, data)) => json!({"mimeType": media_type, "bytesBase64Encoded": data}),
+			None if url.starts_with("gs://") => json!({"gcsUri": url, "mimeType": if url.ends_with(".png") { "image/png" } else { "image/jpeg" }}),
+			None => return Err(AdapterError::invalid("Veo takes images as uploads, `data:` URLs or `gs://` URIs")),
+		};
+	}
+	let body = json!({"instances": [instance], "parameters": parameters});
+	let reply = send_to(provider, url(provider, &format!("{models}/{model}:predictLongRunning")), &body).await?;
+	let operation = reply["name"].as_str().and_then(|name| name.rsplit('/').next()).filter(|operation| is_segment(operation));
+	let job = Job {
+		model,
+		operation: operation.ok_or_else(|| AdapterError::http("Veo did not name an operation"))?.to_string(),
+		seconds,
+		resolution,
+		audio,
+	};
+	let mut extra = job.describe();
+	extra.insert("prompt".into(), json!(request.prompt));
+	extra.insert("created_at".into(), json!(chrono::Utc::now().timestamp()));
+	video_job(object(&job.id()?, "queued", None, extra))
+}
+
+pub(super) async fn call(provider: &ProviderConfig, call: StoredCall) -> Result<ByteStreamResponse, AdapterError> {
+	if call.method != Method::GET || !(call.path.len() == 1 || call.is_video_download()) {
+		return Err(unsupported_call());
+	}
+	require_video_variant(call.query.as_deref())?;
+	let id = call.path.first().map(String::as_str).unwrap_or_default();
+	let job = Job::of(id)?;
+	let model_path = format!("{}/{}", models_path(provider)?, job.model);
+	let name = model_path.trim_start_matches('/').split_once('/').map_or("", |(_, resource)| resource);
+	let body = json!({"operationName": format!("{name}/operations/{}", job.operation)});
+	let operation = send_to(provider, url(provider, &format!("{model_path}:fetchPredictOperation")), &body).await?;
+	let video = operation.pointer("/response/videos/0");
+	if call.is_video_download() {
+		return download(video);
+	}
+	let failure = operation.pointer("/error/message").and_then(Value::as_str);
+	let (status, error) = match (operation["done"] == true, failure, video) {
+		(false, ..) => ("in_progress", None),
+		(true, Some(message), _) => ("failed", Some(("provider_error", message))),
+		(true, None, Some(_)) => ("completed", None),
+		(true, None, None) => ("failed", Some(("content_filter", "the video was filtered by the provider"))),
+	};
+	Ok(response("application/json", object(id, status, error, job.describe()).to_string()))
+}
+
+fn download(video: Option<&Value>) -> Result<ByteStreamResponse, AdapterError> {
+	let video = video.ok_or_else(|| AdapterError::invalid("the video is not ready"))?;
+	let data = video["bytesBase64Encoded"].as_str();
+	let data = data.ok_or_else(|| AdapterError::http("Veo stored the video in Cloud Storage instead of returning it"))?;
+	let bytes = BASE64.decode(data).map_err(|error| AdapterError::http(format!("invalid video data: {error}")))?;
+	Ok(response(video["mimeType"].as_str().unwrap_or("video/mp4"), bytes))
+}

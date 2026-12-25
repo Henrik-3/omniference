@@ -252,6 +252,21 @@ LIVE_VERTEX_MANAGED=1 LIVE_VERTEX_LOCATION=global LIVE_VERTEX_MANAGED_MODEL=zai-
   cargo test --features google-auth --test omniference_tests live_vertex_managed -- --ignored --nocapture
 ```
 
+## Veo on Vertex AI
+
+`vertex::veo` builds the provider for Veo video models in one project and location. Clients use `POST /v1/videos` and poll the job it answers with.
+
+```rust
+let endpoint = omniference::vertex::veo(
+    "my-project",
+    "us-central1",
+    vec![ConfiguredModel { id: "veo-3.1-generate-001".into(), ..Default::default() }],
+    google_auth,
+)?;
+```
+
+`seconds`, `size` or `resolution` with `aspect_ratio`, `generate_audio` (on by default), `negative_prompt`, `seed` and a first frame as `input_reference` (an upload, a `data:` URL or a `gs://` URI) are supported. Omniference does not keep the video: Vertex returns it whole with every read of a finished job, so poll until it is done and then download it once. Set `catalog_provider_slug = "google-vertex"` for prices per second.
+
 ## Dedicated Vertex AI deployments
 
 Use `vertex::dedicated_chat` with `google-auth` for an existing [Model Garden dedicated public endpoint](https://docs.cloud.google.com/gemini-enterprise-agent-platform/machine-learning/predictions/using-dedicated-endpoints) serving OpenAI Chat Completions. The OpenAI-compatible adapter uses its native Chat protocol. Custom `predict` and `rawPredict` payloads are outside its scope.

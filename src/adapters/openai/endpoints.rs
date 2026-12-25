@@ -12,7 +12,7 @@ use crate::catalog::UsageBreakdown;
 use crate::types::{
 	ByteStreamEvent, ByteStreamResponse, CompletionOperation, CompletionRequestIR, DecisionAnswer, DecisionAnswerKind, DecisionInput, DecisionPart, DecisionProbability, DecisionProtocol, DecisionQuestion,
 	DecisionQuestionKind, DecisionRequestIR, DecisionResponse, Embedding, EmbeddingRequestIR, EmbeddingResponse, EmbeddingVector, ImageInput, ImageOperation,
-	ImageRequestIR, ImageResponse, ModelRef, ModerationOperation, ModerationRequestIR, ModerationResponse, ModerationResult, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, Protocol, ProviderConfig, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, StoredCall, TranscriptionOperation, TranscriptionRequestIR,
+	ImageRequestIR, ImageResponse, ModelRef, ModerationOperation, ModerationRequestIR, ModerationResponse, ModerationResult, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, Protocol, ProviderConfig, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, StoredCall, TranscriptionOperation, TranscriptionRequestIR, VideoInput, VideoJob, VideoRequestIR,
 };
 use futures_util::stream::BoxStream;
 use serde::Deserialize;
@@ -503,6 +503,12 @@ pub(crate) async fn send(
 	Ok((value, cost))
 }
 
+/// Posts JSON to a full `url` of `provider` and reads the JSON reply.
+pub(crate) async fn send_to(provider: &ProviderConfig, url: String, body: &Value) -> Result<Value, AdapterError> {
+	let (response, _) = open_call(provider, shared_http_client().post(url), |call| call.json(body), false).await?;
+	read_json_limited(response, "Failed to parse response").await
+}
+
 /// Sends the request and checks its status. A `streaming` call has no total timeout: the endpoint
 /// timeout bounds the wait for headers here and each idle gap in [`relay`].
 async fn open(
@@ -688,8 +694,57 @@ pub(crate) async fn completion(request: CompletionRequestIR, usage_cost: fn(&Val
 	})
 }
 
-/// Forwards a call on a stored object below `{base}/v1/responses` or `{base}/v1/conversations`. It carries no usage of
-/// its own: a background response's usage belongs to the request that started it.
+/// Posts to `{base}/v1/videos` as JSON, or as a form when the client sent one or uploads an image.
+pub(crate) async fn video(request: VideoRequestIR) -> Result<VideoJob, AdapterError> {
+	let VideoRequestIR {
+		model,
+		prompt,
+		seconds,
+		size,
+		input,
+		form,
+		raw_request,
+		..
+	} = request;
+	let mut fields = raw_request.unwrap_or_default();
+	strip_other_models(&mut fields);
+	fields.insert("prompt".into(), json!(prompt));
+	fields.insert("model".into(), json!(model.model_id));
+	set_if_some(&mut fields, "size", size.map(Value::from));
+	if let Some(seconds) = seconds {
+		// OpenAI's `seconds` is a string, other servers take a number: a number stays one.
+		let number = fields.get("seconds").is_some_and(Value::is_number);
+		fields.insert("seconds".into(), if number { json!(seconds) } else { json!(seconds.to_string()) });
+	}
+	let file = match input {
+		Some(VideoInput::File(file)) => Some(file_part(file, "input_reference".to_string())?),
+		Some(VideoInput::Url(url)) => {
+			fields.insert("input_reference".into(), json!({"image_url": url}));
+			None
+		}
+		None => None,
+	};
+	let path = Protocol::Videos.path();
+	let (raw, _) = if form || file.is_some() {
+		let mut body = text_form(fields);
+		if let Some(file) = file {
+			body = body.part("input_reference", file);
+		}
+		send(&model, path, |call| call.multipart(body)).await?
+	} else {
+		send(&model, path, |call| call.json(&fields)).await?
+	};
+	video_job(raw)
+}
+
+pub(crate) fn video_job(raw: Value) -> Result<VideoJob, AdapterError> {
+	let id = raw.get("id").and_then(Value::as_str).filter(|id| !id.is_empty());
+	let id = id.ok_or_else(|| AdapterError::http("video response did not contain a job id"))?.to_string();
+	Ok(VideoJob { id, raw })
+}
+
+/// Forwards a call on a stored object below `{base}/v1/responses`, `{base}/v1/conversations` or `{base}/v1/videos`. It
+/// carries no usage of its own: what a background response or a video used belongs to the request that started it.
 pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Result<ByteStreamResponse, AdapterError> {
 	let endpoint = &provider.endpoint;
 	let mut below = String::new();

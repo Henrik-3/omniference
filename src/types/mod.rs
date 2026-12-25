@@ -112,8 +112,8 @@ impl ProviderKind {
 	#[must_use]
 	pub fn own_api(&self) -> &'static [Protocol] {
 		match self {
-			Self::OpenRouter => &[Protocol::Images, Protocol::ImageEdits],
-			Self::Google => &[Protocol::Embeddings, Protocol::Images, Protocol::ImageEdits],
+			Self::OpenRouter => &[Protocol::Images, Protocol::ImageEdits, Protocol::Videos],
+			Self::Google => &[Protocol::Embeddings, Protocol::Images, Protocol::ImageEdits, Protocol::Videos],
 			Self::Bedrock => &[Protocol::Embeddings, Protocol::Images, Protocol::Rerank],
 			_ => &[],
 		}
@@ -403,6 +403,8 @@ pub enum ModelOperation {
 	Completion,
 	/// Whether text or images fall into the provider's categories of harmful content.
 	Moderation,
+	/// A video generated from text or an image, as a job.
+	VideoGeneration,
 }
 
 impl ModelOperation {
@@ -419,12 +421,13 @@ impl ModelOperation {
 			Self::Ocr => "ocr",
 			Self::Completion => "text completions",
 			Self::Moderation => "moderation",
+			Self::VideoGeneration => "video generation",
 		}
 	}
 }
 
 /// `Decision` is not among them: like image generation, it is added to models that also chat (gpt-6-luna).
-const NON_CHAT_KINDS: [ModelCapabilities; 7] = [
+const NON_CHAT_KINDS: [ModelCapabilities; 8] = [
 	ModelCapabilities::Embeddings,
 	ModelCapabilities::SpeechToText,
 	ModelCapabilities::TextToSpeech,
@@ -432,11 +435,12 @@ const NON_CHAT_KINDS: [ModelCapabilities; 7] = [
 	ModelCapabilities::SystemOne,
 	ModelCapabilities::Ocr,
 	ModelCapabilities::Moderation,
+	ModelCapabilities::VideoGeneration,
 ];
 
 /// Values of [`DiscoveredModel::model_type`]: the models.dev `type` names, plus omniference's own
 /// `decision`, `systemone`, `ocr` and `moderation`.
-pub const MODEL_TYPES: [&str; 10] = ["chat", "embedding", "reranking", "transcription", "speech", "image", "decision", "systemone", "ocr", "moderation"];
+pub const MODEL_TYPES: [&str; 11] = ["chat", "embedding", "reranking", "transcription", "speech", "image", "video", "decision", "systemone", "ocr", "moderation"];
 
 impl DiscoveredModel {
 	/// The model's primary kind, one of [`MODEL_TYPES`]. A model that outputs images counts as `image` even
@@ -458,6 +462,8 @@ impl DiscoveredModel {
 			"ocr"
 		} else if has(ModelCapabilities::Moderation) {
 			"moderation"
+		} else if has(ModelCapabilities::VideoGeneration) {
+			"video"
 		} else if has(ModelCapabilities::Decision) && !has(ModelCapabilities::Tools) && !has(ModelCapabilities::Reasoning) {
 			"decision"
 		} else if has(ModelCapabilities::ImageGeneration)
@@ -491,6 +497,7 @@ impl DiscoveredModel {
 			ModelOperation::Rerank => unknown || has(&ModelCapabilities::Rerank),
 			ModelOperation::Decision => unknown || decision || has(&ModelCapabilities::SystemOne),
 			ModelOperation::Ocr => unknown || has(&ModelCapabilities::Ocr),
+			ModelOperation::VideoGeneration => unknown || has(&ModelCapabilities::VideoGeneration),
 			ModelOperation::Moderation => unknown || has(&ModelCapabilities::Moderation),
 		}
 	}
@@ -524,6 +531,7 @@ pub enum ModelCapabilities {
 	SystemOne,
 	Ocr,
 	Moderation,
+	VideoGeneration,
 }
 
 /// Skips codes this version does not know, so models saved by another version still load.
@@ -561,6 +569,7 @@ impl ModelCapabilities {
 			Self::SystemOne => "SYSTEM_ONE",
 			Self::Ocr => "OCR",
 			Self::Moderation => "MODERATION",
+			Self::VideoGeneration => "VIDEO_GENERATION",
 		}
 	}
 	pub fn from_code(s: &str) -> Option<Self> {
@@ -583,6 +592,7 @@ impl ModelCapabilities {
 			"SYSTEM_ONE" => Some(Self::SystemOne),
 			"OCR" => Some(Self::Ocr),
 			"MODERATION" => Some(Self::Moderation),
+			"VIDEO_GENERATION" => Some(Self::VideoGeneration),
 			_ => None,
 		}
 	}

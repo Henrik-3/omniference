@@ -9,19 +9,24 @@ use axum::response::Response;
 /// Names the provider that keeps a stored object, needed when several registered providers could.
 pub const PROVIDER_HEADER: &str = "x-omniference-provider";
 
-/// `/v1/responses/{id}` (read, delete, cancel, input items) and the Conversations API, forwarded 1:1 to the provider
+/// `/v1/responses/{id}` (read, delete, cancel, input items), the Conversations API and `/v1/videos/{id}` (read, delete,
+/// download), sent to the provider
 /// that keeps the object. The IDs name no model, so the provider comes from [`PROVIDER_HEADER`], else it is the only
 /// one that serves the route. Omniference keeps no record of who created an object: a host with several tenants has to
 /// check that before it forwards a call.
 pub struct OpenAIStoredSkin;
 
 impl OpenAIStoredSkin {
-	/// The call a request makes, read from its path below `responses` or `conversations`; `None` for any other path or
+	/// The call a request makes, read from its path below `responses`, `conversations` or `videos`; `None` for any other path or
 	/// a body that is not JSON.
 	#[must_use]
 	pub fn call(method: Method, uri: &Uri, body: &[u8]) -> Option<StoredCall> {
-		let mut segments = uri.path().split('/').skip_while(|segment| !matches!(*segment, "responses" | "conversations"));
-		let protocol = if segments.next()? == "responses" { Protocol::StoredResponses } else { Protocol::Conversations };
+		let mut segments = uri.path().split('/').skip_while(|segment| !matches!(*segment, "responses" | "conversations" | "videos"));
+		let protocol = match segments.next()? {
+			"responses" => Protocol::StoredResponses,
+			"conversations" => Protocol::Conversations,
+			_ => Protocol::Videos,
+		};
 		let path = segments
 			.map(|segment| Some(percent_encoding::percent_decode_str(segment).decode_utf8().ok()?.into_owned()))
 			.collect::<Option<Vec<_>>>()?;
@@ -53,8 +58,8 @@ impl OpenAIStoredSkin {
 		}
 		match ctx.providers_serving(call.protocol).await.as_slice() {
 			[provider] => Self::send(&ctx, provider, call).await,
-			[] => invalid("no registered provider stores responses or conversations".to_string()),
-			several => invalid(format!("several providers store such objects; name one in `{PROVIDER_HEADER}`: {}", several.join(", "))),
+			[] => invalid("no registered provider keeps such objects".to_string()),
+			several => invalid(format!("several providers keep such objects; name one in `{PROVIDER_HEADER}`: {}", several.join(", "))),
 		}
 	}
 }

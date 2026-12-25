@@ -2,6 +2,7 @@ mod count_tokens;
 mod embeddings;
 mod request;
 mod stream;
+mod videos;
 
 use crate::{
 	adapters::{AdapterError, ChatAdapter},
@@ -67,6 +68,14 @@ impl ChatAdapter for GeminiAdapter {
 
 	async fn execute_count_tokens(&self, ir: ChatRequestIR) -> Result<CountTokensResponse, AdapterError> {
 		count_tokens::count_tokens(self, ir).await
+	}
+
+	async fn execute_video(&self, request: VideoRequestIR) -> Result<VideoJob, AdapterError> {
+		videos::create(request).await
+	}
+
+	async fn execute_stored(&self, provider: &ProviderConfig, call: StoredCall) -> Result<ByteStreamResponse, AdapterError> {
+		videos::call(provider, call).await
 	}
 
 	async fn execute_embeddings(&self, request: EmbeddingRequestIR) -> Result<EmbeddingResponse, AdapterError> {

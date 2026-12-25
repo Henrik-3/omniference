@@ -11,12 +11,12 @@ pub mod schema;
 pub mod snapshot;
 
 pub use cortecs_meta::{CortecsMetrics, CortecsModel, CortecsPricing, CortecsProviderDetails, fetch_cortecs_models};
-pub use cost::{CostSkip, PricingError, ResolvedRates, UsageBreakdown, compute as compute_cost};
+pub use cost::{CostSkip, PricingError, ResolvedRates, UsageBreakdown, VideoUsage, compute as compute_cost};
 pub use openrouter_meta::{
 	EndpointPercentiles, OpenRouterCatalogModel, OpenRouterCatalogPricing, OpenRouterEndpoint, OpenRouterModelEndpoints, OpenRouterProvider, fetch_model_endpoints,
 	OpenRouterPricingOverride, endpoint_pricing, fetch_providers, fetch_public_models, fetch_user_models, pricing_from_catalog,
 };
-pub use schema::{CatalogEntry, ContextTier, Limits, ModelPricing, OptionalRates, PRICING_REGIONS, PricingRates, RegionMultiplier, ServiceTierPricing, TimeWindow, Weekday};
+pub use schema::{CatalogEntry, ContextTier, Limits, ModelPricing, OptionalRates, PRICING_REGIONS, PricingRates, RegionMultiplier, ServiceTierPricing, TimeWindow, VideoRate, Weekday};
 
 use crate::types::{DiscoveredModel, Modality, ModelCapabilitiesWithModalities, ProviderConfig};
 use schema::CatalogKey;
@@ -245,6 +245,7 @@ impl Catalog {
 				pricing.optional.per_request,
 				pricing.optional.per_search,
 				pricing.optional.per_page,
+				pricing.optional.per_video_second,
 			]
 				.into_iter()
 				.flatten()

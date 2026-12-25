@@ -383,8 +383,44 @@ impl OmniferenceService {
 		.await
 	}
 
-	/// Reads or changes an object `provider_name` keeps (a stored response, a conversation). Nothing is recorded; see
-	/// [`Self::record_response`] for responses that ran in the background.
+	/// Starts a video job. Nothing is recorded, since a failed job is free: see [`Self::record_video`].
+	pub async fn video(&self, request: crate::types::VideoRequestIR) -> Result<crate::types::VideoJob, crate::adapters::InferenceError> {
+		self.router.route_video(request).await.map_err(crate::adapters::InferenceError::from_handler_error)
+	}
+
+	/// Records a completed video job. `finished` is the job as the provider reports it last; what it leaves out
+	/// (OpenRouter repeats neither length nor size) is read from `created`, the job as it was started. The host calls this
+	/// once per job, since every later poll reports the same. Returns `false`, recording nothing, unless the job completed.
+	pub async fn record_video(
+		&self,
+		provider: &ProviderConfig,
+		model: &str,
+		(created, finished): (&serde_json::Value, &serde_json::Value),
+		started_at: std::time::SystemTime,
+		metadata: std::collections::BTreeMap<String, String>,
+	) -> bool {
+		if finished["status"] != "completed" {
+			return false;
+		}
+		let usage = crate::catalog::UsageBreakdown {
+			requests: 1,
+			video: crate::adapters::common::video::usage(created, finished),
+			..Default::default()
+		};
+		let reported = provider.endpoint.reported_cost.as_ref().and_then(|config| config.read_body(finished)).map(|cost| cost.total);
+		let openrouter = finished.pointer("/usage/cost").filter(|_| provider.endpoint.kind == crate::types::ProviderKind::OpenRouter);
+		let mut recorder = self.unit_usage_recorder(provider, model, metadata).await;
+		recorder.started_at = started_at;
+		recorder.record(
+			usage,
+			reported.or_else(|| openrouter?.as_f64()),
+			crate::middleware::cost::CostFinalization::Done,
+		);
+		true
+	}
+
+	/// Reads or changes an object `provider_name` keeps (a stored response, a conversation, a video job). Nothing is
+	/// recorded; see [`Self::record_response`] and [`Self::record_video`].
 	pub async fn stored(&self, provider_name: &str, call: crate::types::StoredCall) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
 		let provider = self
 			.get_provider(provider_name)

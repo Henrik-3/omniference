@@ -162,6 +162,13 @@ impl SkinContext {
 		}
 	}
 
+	pub async fn video(&self, request: crate::types::VideoRequestIR) -> Result<crate::types::VideoJob, crate::adapters::InferenceError> {
+		match &self.operations {
+			Operations::Service(service) => service.video(request).await,
+			Operations::Router(router) => router.route_video(request).await.map_err(crate::adapters::InferenceError::from_handler_error),
+		}
+	}
+
 	/// Sends a call on a stored object to `provider_name`, which has to be registered.
 	pub async fn stored(&self, provider_name: &str, call: crate::types::StoredCall) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
 		let provider = self.provider_manager.read().await.get_provider(provider_name).cloned();

@@ -11,7 +11,8 @@ use omniference::{
 	ConfiguredModel, OmniferenceServer, ProviderEndpoint,
 	catalog::ModelPricing,
 	google_auth::GoogleAuth,
-	vertex::{dedicated_chat, managed_chat},
+	types::{ModelCapabilities, Protocol, ProviderKind},
+	vertex::{dedicated_chat, managed_chat, veo},
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -51,6 +52,27 @@ async fn chat(server: &mut OmniferenceServer, body: &Value, expected: StatusCode
 	} else {
 		serde_json::from_slice(&bytes).unwrap()
 	}
+}
+
+#[tokio::test]
+async fn veo_is_signed_and_reached_at_the_projects_publisher_models() {
+	let tokens = FakeUpstream::always(token("access")).await;
+	let mut upstream = FakeUpstream::always(Reply::json(json!({"name": "projects/p/locations/us-central1/publishers/google/models/veo/operations/op-1"}))).await;
+	let mut endpoint = veo("project-1", "us-central1", models("veo-3.1-generate-001"), credentials(&tokens)).unwrap();
+	assert_eq!((&endpoint.kind, endpoint.base_url.as_str()), (&ProviderKind::Google, "https://us-central1-aiplatform.googleapis.com"));
+	assert_eq!(endpoint.options.models.as_ref().unwrap()[0].capabilities, [ModelCapabilities::VideoGeneration]);
+	let path = &endpoint.paths[Protocol::Videos.path()];
+	assert_eq!(path, "/v1/projects/project-1/locations/us-central1/publishers/google/models");
+	assert!(veo("p/q", "us-central1", Vec::new(), credentials(&tokens)).is_err());
+
+	let start = format!("{path}/veo-3.1-generate-001:predictLongRunning");
+	endpoint.base_url = upstream.base_url();
+	let mut server = OmniferenceServer::new();
+	register(&mut server, "vertex", endpoint).await;
+	let request = Request::post("/v1/videos").header("content-type", "application/json");
+	let request = request.body(Body::from(json!({"model": "vertex/assistant", "prompt": "a cat"}).to_string())).unwrap();
+	assert_eq!(server.app().oneshot(request).await.unwrap().status(), StatusCode::OK);
+	assert_eq!(upstream.requests_to(&start)[0].header("authorization"), Some("Bearer access"));
 }
 
 #[tokio::test]

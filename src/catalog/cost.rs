@@ -29,6 +29,21 @@ pub struct UsageBreakdown {
 	/// Document pages read by OCR.
 	#[serde(default, skip_serializing_if = "is_zero")]
 	pub pages: u32,
+	/// The video a request generated.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub video: Option<VideoUsage>,
+}
+
+/// What a generated video is billed by.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct VideoUsage {
+	pub seconds: f64,
+	/// The short side (`720p`, `1080p`) or `4k`, when known.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub resolution: Option<String>,
+	/// Whether it has sound, when known.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub audio: Option<bool>,
 }
 
 fn is_zero(count: &u32) -> bool {
@@ -83,7 +98,15 @@ impl ResolvedRates {
 			]);
 		}
 		if all {
-			rates.extend([&mut self.optional.per_request, &mut self.optional.per_search, &mut self.optional.per_page]);
+			rates.extend([
+				&mut self.optional.per_request,
+				&mut self.optional.per_search,
+				&mut self.optional.per_page,
+				&mut self.optional.per_video_second,
+			]);
+			for rate in &mut self.optional.video_rates {
+				rate.per_second *= factor;
+			}
 		}
 		for rate in rates {
 			*rate = rate.map(|rate| rate * factor);
@@ -367,6 +390,10 @@ pub fn compute(pricing: Option<&ModelPricing>, usage: &UsageBreakdown, started_a
 	} else {
 		0.0
 	};
+	let video = match &usage.video {
+		Some(video) => video.seconds * rates.optional.video_second(video).ok_or(CostSkip::MissingRate { class: "per_video_second" })?,
+		None => 0.0,
+	};
 	// Unit charges are input-side, so they count toward the prompt cost. A request fee is optional
 	// because every non-chat call reports one request.
 	let units = usage.input_audio_seconds * audio_second_rate
@@ -386,20 +413,20 @@ pub fn compute(pricing: Option<&ModelPricing>, usage: &UsageBreakdown, started_a
 		+ millionths(usage.input_audio_tokens, input_audio_rate.unwrap_or(0.0))
 		+ units;
 
-	let output_audio = millionths(usage.output_audio_tokens, output_audio_rate.unwrap_or(0.0));
+	let output_media = millionths(usage.output_audio_tokens, output_audio_rate.unwrap_or(0.0)) + video;
 	let (completion, reasoning_cost) = if usage.reasoning_tokens > 0 {
 		if let Some(reasoning_rate) = rates.optional.reasoning {
 			let reasoning_tokens = usage.reasoning_tokens.min(usage.output_tokens);
 			let visible_output = usage.output_tokens - reasoning_tokens;
 			(
-				millionths(visible_output, output_rate) + output_audio,
+				millionths(visible_output, output_rate) + output_media,
 				Some(millionths(reasoning_tokens, reasoning_rate)),
 			)
 		} else {
-			(millionths(usage.output_tokens, output_rate) + output_audio, Some(0.0))
+			(millionths(usage.output_tokens, output_rate) + output_media, Some(0.0))
 		}
 	} else {
-		(millionths(usage.output_tokens, output_rate) + output_audio, None)
+		(millionths(usage.output_tokens, output_rate) + output_media, None)
 	};
 
 	let total = prompt + completion + reasoning_cost.unwrap_or(0.0);
