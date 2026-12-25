@@ -104,7 +104,7 @@ fn coarse_modalities(values: Option<&Value>) -> Vec<String> {
 	kinds
 }
 
-// shortcut: per-image and per-output-second prices and batch multipliers are not read: the pricing
+// shortcut: per-image prices and batch multipliers are not read: the pricing
 // model has no such rates; map them when it does (batch: HEN-145).
 fn v2_cost(cost: &Value) -> RawCost {
 	let side = |pointer: &str| cost.pointer(pointer).filter(|side| side.get("unit").is_none());
@@ -131,6 +131,8 @@ fn v2_cost(cost: &Value) -> RawCost {
 				output_audio: price(side("/audio/output")),
 				per_audio_second: unit_price("/audio/input", "second").or_else(|| unit_price("/audio/input", "minute").map(|per_minute| per_minute / 60.0)),
 				per_character: unit_price("/text/input", "character").map(|per_million| per_million / 1_000_000.0),
+				per_video_second: unit_price("/video/output", "second"),
+				video_rates: video_rates(cost),
 				per_search: cost.pointer("/web_search/price").and_then(Value::as_f64).map(|per_thousand| per_thousand / 1000.0),
 				..super::schema::OptionalRates::default()
 			},
@@ -148,12 +150,43 @@ fn v2_cost(cost: &Value) -> RawCost {
 		raw.rates.optional.input_audio,
 		raw.rates.optional.per_audio_second,
 		raw.rates.optional.per_character,
+		raw.rates.optional.per_video_second,
 	];
 	if raw.rates.input.is_some() || raw.rates.output.is_some() || other_rates.iter().any(Option::is_some) {
 		raw.rates.input.get_or_insert(0.0);
 		raw.rates.output.get_or_insert(0.0);
 	}
 	raw
+}
+
+/// Overrides of the price per generated second whose conditions are only resolution and sound.
+// shortcut: overrides by `mode`, `duration` or an input video are skipped, so such requests are priced at the base rate;
+// read them when requests of those models carry the same fields.
+fn video_rates(cost: &Value) -> Vec<super::schema::VideoRate> {
+	let overrides = cost
+		.pointer("/video/output")
+		.filter(|side| side.get("unit").and_then(Value::as_str) == Some("second"))
+		.and_then(|side| side.get("overrides")?.as_array());
+	overrides
+		.into_iter()
+		.flatten()
+		.filter_map(|over| {
+			let mut rate = super::schema::VideoRate {
+				resolution: None,
+				audio: None,
+				per_second: over.get("price")?.as_f64()?,
+			};
+			for (name, condition) in over.get("when")?.as_object()? {
+				let equals = condition.get("equals")?;
+				match name.as_str() {
+					"resolution" => rate.resolution = Some(equals.as_str()?.to_ascii_lowercase()),
+					"generate_audio" => rate.audio = Some(equals.as_bool()?),
+					_ => return None,
+				}
+			}
+			Some(rate)
+		})
+		.collect()
 }
 
 /// Implicit cache prices, else explicit ones (providers that cache only on request list those alone).

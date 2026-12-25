@@ -229,6 +229,7 @@ When running as a server, Omniference exposes standard `/v1/*` routes alongside 
   - `POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/images/edits`, `POST /v1/audio/transcriptions`, `POST /v1/audio/translations`, `POST /v1/audio/speech`, `POST /v1/rerank`, `POST /v1/ocr`, `POST /v1/decisions`, `POST /v1/systemone`
   - `GET`/`DELETE /v1/responses/{id}`, `POST /v1/responses/{id}/cancel`, `GET /v1/responses/{id}/input_items` and `/v1/conversations` - Stored responses and conversations of OpenAI, Azure and servers that list them; with several such providers, name one in the `x-omniference-provider` header
   - `POST /v1/completions`, `POST /v1/fim/completions` - Text completions and Mistral's fill-in-the-middle, for providers that serve them
+  - `POST /v1/videos`, `GET`/`DELETE /v1/videos/{id}`, `GET /v1/videos/{id}/content` - Video jobs in OpenAI's shape, for OpenRouter, Veo on Vertex AI and servers with that API
   - `POST /v1/moderations`, `POST /v1/chat/moderations` - OpenAI and Mistral moderation, and Mistral's for conversations
 - **Prefixed `/api/*` routes**:
   - `POST /api/openai/v1/chat/completions`, `POST /api/openai/v1/responses`, `GET /api/openai/v1/models` (plus embeddings, images, audio, rerank, OCR, decisions, systemone)

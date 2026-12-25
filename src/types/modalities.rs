@@ -425,24 +425,70 @@ pub struct CompletionRequestIR {
 	pub metadata: BTreeMap<String, String>,
 }
 
-/// A call on an object the provider keeps: a stored response, a conversation or its items. It names no model, only the
+/// The image a video starts from.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum VideoInput {
+	/// An uploaded file, sent on as one.
+	File(super::ImageInput),
+	/// A `data:` or HTTP(S) URL.
+	Url(String),
+}
+
+/// A request for a video job in OpenAI's shape. `raw_request` holds the client's body or form fields; providers with that
+/// shape get them with `model` rewritten and the set typed fields written over them.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VideoRequestIR {
+	pub model: ModelRef,
+	pub prompt: String,
+	#[serde(default)]
+	pub seconds: Option<u32>,
+	/// `WIDTHxHEIGHT`.
+	#[serde(default)]
+	pub size: Option<String>,
+	#[serde(default)]
+	pub input: Option<VideoInput>,
+	/// The client sent a form; it is forwarded as one, since some servers take nothing else.
+	#[serde(default)]
+	pub form: bool,
+	#[serde(default)]
+	pub raw_request: Option<serde_json::Map<String, serde_json::Value>>,
+	#[serde(default)]
+	pub metadata: BTreeMap<String, String>,
+}
+
+/// The job a provider started, as an OpenAI `video` object: `id`, `status` (`queued`, `in_progress`, `completed`,
+/// `failed`) and what the provider adds. It is polled, downloaded and deleted through [`StoredCall`]s to `Videos`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VideoJob {
+	pub id: String,
+	pub raw: serde_json::Value,
+}
+
+/// A call on an object the provider keeps: a stored response, a conversation or its items, a video job. It names no model, only the
 /// object, so the caller has to know which provider keeps it.
 #[derive(Clone, Debug)]
 pub struct StoredCall {
-	/// [`crate::types::Protocol::StoredResponses`] or [`crate::types::Protocol::Conversations`].
+	/// [`crate::types::Protocol::StoredResponses`], [`crate::types::Protocol::Conversations`] or
+	/// [`crate::types::Protocol::Videos`].
 	pub protocol: crate::types::Protocol,
 	pub method: axum::http::Method,
-	/// The path below `/v1/responses` or `/v1/conversations`, unescaped: `["resp_1", "cancel"]`.
+	/// The path below `/v1/responses`, `/v1/conversations` or `/v1/videos`, unescaped: `["resp_1", "cancel"]`.
 	pub path: Vec<String>,
 	pub query: Option<String>,
 	pub body: Option<serde_json::Value>,
 }
 
 impl StoredCall {
-	/// Whether the reply is an event stream: a background response resumed with `?stream=true`.
+	/// `GET /v1/videos/{id}/content`.
+	#[must_use]
+	pub fn is_video_download(&self) -> bool {
+		self.protocol == crate::types::Protocol::Videos && matches!(self.path.as_slice(), [_, content] if content == "content")
+	}
+
+	/// Whether the reply is relayed as it arrives: a background response resumed with `?stream=true`, or a video.
 	#[must_use]
 	pub fn streams(&self) -> bool {
-		self.query.as_deref().is_some_and(|query| query.split('&').any(|pair| pair == "stream=true"))
+		self.is_video_download() || self.query.as_deref().is_some_and(|query| query.split('&').any(|pair| pair == "stream=true"))
 	}
 }
 
