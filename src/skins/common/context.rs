@@ -155,6 +155,13 @@ impl SkinContext {
 		}
 	}
 
+	pub async fn moderation(&self, request: crate::types::ModerationRequestIR) -> Result<crate::types::ModerationResponse, crate::adapters::InferenceError> {
+		match &self.operations {
+			Operations::Service(service) => service.moderation(request).await,
+			Operations::Router(router) => router.route_moderation(request).await.map_err(crate::adapters::InferenceError::from_handler_error),
+		}
+	}
+
 	pub async fn completion(&self, request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
 		match &self.operations {
 			Operations::Service(service) => service.completion(request).await,

@@ -1,0 +1,53 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_moderations/openai_compat/text
+input_file: tests/cases/openai_moderations/openai_compat/text/client_request.json
+---
+{
+  "provider_cost": null,
+  "results": [
+    {
+      "categories": {
+        "hate": false,
+        "self-harm": false,
+        "sexual": false,
+        "violence": false
+      },
+      "category_scores": {
+        "hate": 0.0001,
+        "self-harm": 0.0,
+        "sexual": 0.0,
+        "violence": 0.0002
+      },
+      "flagged": false
+    },
+    {
+      "categories": {
+        "hate": false,
+        "self-harm": false,
+        "sexual": false,
+        "violence": true
+      },
+      "category_scores": {
+        "hate": 0.01,
+        "self-harm": 0.001,
+        "sexual": 0.0,
+        "violence": 0.93
+      },
+      "flagged": true
+    }
+  ],
+  "usage": {
+    "cache_write_tokens": 0,
+    "cached_input_tokens": 0,
+    "input_audio_seconds": 0.0,
+    "input_audio_tokens": 0,
+    "input_characters": 0,
+    "input_tokens": 0,
+    "output_audio_tokens": 0,
+    "output_tokens": 0,
+    "reasoning_tokens": 0,
+    "requests": 1,
+    "searches": 0
+  }
+}

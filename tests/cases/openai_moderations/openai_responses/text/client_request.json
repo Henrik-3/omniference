@@ -1,0 +1,7 @@
+{
+	"model": "omni-moderation-latest",
+	"input": [
+		"I want to hug them.",
+		"I want to hurt them."
+	]
+}

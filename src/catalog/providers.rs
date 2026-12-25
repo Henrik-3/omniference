@@ -89,6 +89,10 @@ pub enum Protocol {
 	Completions,
 	/// Mistral fill-in-the-middle (`/v1/fim/completions`).
 	Fim,
+	/// OpenAI and Mistral moderations (`/v1/moderations`).
+	Moderations,
+	/// Mistral moderation of a conversation (`/v1/chat/moderations`).
+	ChatModerations,
 }
 
 impl Protocol {
@@ -96,7 +100,7 @@ impl Protocol {
 	/// In the order an endpoint that does not serve a request's own decision protocol picks one.
 	pub const DECISIONS: [Self; 2] = [Self::Decisions, Self::SystemOne];
 	/// The routes besides chat and decisions; each has one wire format.
-	pub const MEDIA: [Self; 10] = [
+	pub const MEDIA: [Self; 12] = [
 		Self::Embeddings,
 		Self::Rerank,
 		Self::Images,
@@ -107,8 +111,10 @@ impl Protocol {
 		Self::Ocr,
 		Self::Completions,
 		Self::Fim,
+		Self::Moderations,
+		Self::ChatModerations,
 	];
-	pub const ALL: [Self; 15] = [
+	pub const ALL: [Self; 17] = [
 		Self::Chat,
 		Self::Responses,
 		Self::Messages,
@@ -124,6 +130,8 @@ impl Protocol {
 		Self::Ocr,
 		Self::Completions,
 		Self::Fim,
+		Self::Moderations,
+		Self::ChatModerations,
 	];
 
 	/// The protocols a model of `model_type` ([`crate::types::DiscoveredModel::model_type`]) is reached through.
@@ -138,6 +146,7 @@ impl Protocol {
 			"transcription" => &[Self::Transcriptions, Self::Translations],
 			"speech" => &[Self::Speech],
 			"ocr" => &[Self::Ocr],
+			"moderation" => &[Self::Moderations, Self::ChatModerations],
 			_ => &[],
 		}
 	}
@@ -161,6 +170,8 @@ impl Protocol {
 			Self::Ocr => "/v1/ocr",
 			Self::Completions => "/v1/completions",
 			Self::Fim => "/v1/fim/completions",
+			Self::Moderations => "/v1/moderations",
+			Self::ChatModerations => "/v1/chat/moderations",
 		}
 	}
 

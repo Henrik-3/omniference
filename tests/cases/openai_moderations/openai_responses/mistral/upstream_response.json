@@ -1,0 +1,30 @@
+{
+	"id": "4d71ae51",
+	"model": "mistral-moderation-2603",
+	"results": [
+		{
+			"categories": {
+				"sexual": false,
+				"selfharm": false,
+				"pii": true
+			},
+			"category_scores": {
+				"sexual": 0.001,
+				"selfharm": 0.0002,
+				"pii": 0.91
+			}
+		},
+		{
+			"categories": {
+				"sexual": false,
+				"selfharm": false,
+				"pii": false
+			},
+			"category_scores": {
+				"sexual": 0.001,
+				"selfharm": 0.0002,
+				"pii": 0.0024
+			}
+		}
+	]
+}
