@@ -612,6 +612,39 @@ async fn openrouter_image_options_come_from_the_model_list() {
 }
 
 #[tokio::test]
+async fn openrouter_images_with_an_own_key_report_the_upstream_cost_and_their_tokens() {
+	let upstream = FakeUpstream::always(Reply::json(json!({
+		"created": 0,
+		"data": [{"b64_json": "AQID", "media_type": "image/jpeg"}],
+		"usage": {
+			"prompt_tokens": 4,
+			"completion_tokens": 1733,
+			"cost": 0,
+			"is_byok": true,
+			"cost_details": {"upstream_inference_cost": 0.0382035},
+			"completion_tokens_details": {"reasoning_tokens": 613, "image_tokens": 1120}
+		}
+	})))
+	.await;
+	let request = ImageRequestIR {
+		request_id: None,
+		model: ir(&upstream.base_url(), vec![]).model,
+		operation: ImageOperation::Generate,
+		prompt: "a grey dot".to_string(),
+		input_images: Vec::new(),
+		mask: None,
+		options: ImageOptions::default(),
+		raw_request: None,
+		metadata: std::collections::BTreeMap::new(),
+	};
+
+	let usage = OpenRouterAdapter.execute_image(request).await.unwrap().usage;
+
+	assert_eq!((usage.input_tokens, usage.output_tokens, usage.output_text_tokens), (4, 1733, 613));
+	assert_eq!(usage.provider_cost, Some(0.0382035));
+}
+
+#[tokio::test]
 async fn openrouter_images_leave_the_format_to_the_model_and_keep_svg_media_types() {
 	let mut upstream = FakeUpstream::always(Reply::json(json!({
 		"data": [{"b64_json": "PHN2Zy8+", "media_type": "image/svg+xml"}, {"b64_json": "PHN2Zy8+", "media_type": "image/svg+xml"}]
@@ -629,7 +662,7 @@ async fn openrouter_images_leave_the_format_to_the_model_and_keep_svg_media_type
 			resolution: Some("2K".to_string()),
 			..ImageOptions::default()
 		},
-		raw_request: None,
+		raw_request: json!({"provider": "{\"only\": [\"recraft\"]}"}).as_object().cloned(),
 		metadata: std::collections::BTreeMap::new(),
 	};
 
@@ -644,4 +677,5 @@ async fn openrouter_images_leave_the_format_to_the_model_and_keep_svg_media_type
 	assert_eq!(sent.len(), 1);
 	assert_eq!((&sent[0].json["n"], &sent[0].json["resolution"]), (&json!(2), &json!("2K")));
 	assert!(sent[0].json.get("output_format").is_none(), "vector models refuse a raster format");
+	assert_eq!(sent[0].json["provider"], json!({"only": ["recraft"]}), "a multipart text field is read as the object it holds");
 }

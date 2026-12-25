@@ -180,7 +180,8 @@ fn cache_write_1h(prices: &Value) -> Option<f64> {
 	cache_price(prices, "write")?.get("1h")?.as_f64()
 }
 
-fn apply_override_price(pointer: &str, over: &Value, rates: &mut PricingRates) {
+/// `image_priced` models have their image token rate in `output`, so a text override leaves it alone.
+fn apply_override_price(pointer: &str, over: &Value, image_priced: bool, rates: &mut PricingRates) {
 	let price = over.get("price").and_then(Value::as_f64);
 	match pointer {
 		"/text/input" => {
@@ -190,7 +191,11 @@ fn apply_override_price(pointer: &str, over: &Value, rates: &mut PricingRates) {
 			rates.optional.cache_write_1h = cache_write_1h(over);
 		}
 		"/text/output" => {
-			rates.output = price;
+			if image_priced {
+				rates.optional.output_text = price;
+			} else {
+				rates.output = price;
+			}
 			rates.optional.reasoning = over.get("reasoning").and_then(Value::as_f64);
 		}
 		"/audio/input" => rates.optional.input_audio = price,
@@ -199,12 +204,13 @@ fn apply_override_price(pointer: &str, over: &Value, rates: &mut PricingRates) {
 }
 
 fn for_each_price_override(cost: &Value, mut on_override: impl FnMut(&Value, &dyn Fn(&mut PricingRates))) {
+	let image_priced = cost.pointer("/image/output").is_some_and(|side| side.get("unit").is_none() && side.get("price").is_some_and(Value::is_number));
 	for pointer in ["/text/input", "/text/output", "/audio/input", "/audio/output"] {
 		let Some(side) = cost.pointer(pointer).filter(|side| side.get("unit").is_none()) else {
 			continue;
 		};
 		for over in side.get("overrides").and_then(Value::as_array).into_iter().flatten() {
-			on_override(over, &|rates| apply_override_price(pointer, over, rates));
+			on_override(over, &|rates| apply_override_price(pointer, over, image_priced, rates));
 		}
 	}
 }

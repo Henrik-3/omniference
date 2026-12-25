@@ -48,13 +48,20 @@ pub(crate) fn response_from_openai(value: &Value, input_images: u32) -> Result<I
 		images.push(output_image(item, value.get("output_format").and_then(Value::as_str))?);
 	}
 	let usage = value.get("usage").unwrap_or(&Value::Null);
+	// OpenRouter counts image requests in the Chat Completions fields.
+	let tokens = |images: &str, chat: &str| token_count(usage.get(images).or_else(|| usage.get(chat)));
+	let output_tokens = tokens("output_tokens", "completion_tokens");
+	let output_text_tokens = match usage.pointer("/completion_tokens_details/image_tokens") {
+		Some(image_tokens) => output_tokens.saturating_sub(token_count(Some(image_tokens))),
+		None => token_count(usage.pointer("/output_tokens_details/text_tokens")),
+	};
 	Ok(ImageResponse {
 		images,
 		raw: None,
 		usage: ImageUsage {
-			input_tokens: token_count(usage.get("input_tokens")),
-			output_tokens: token_count(usage.get("output_tokens")),
-			output_text_tokens: token_count(usage.pointer("/output_tokens_details/text_tokens")),
+			input_tokens: tokens("input_tokens", "prompt_tokens"),
+			output_tokens,
+			output_text_tokens,
 			input_images,
 			output_images: data.len() as u32,
 			provider_cost: None,

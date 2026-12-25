@@ -3,7 +3,7 @@ use crate::skins::common::{SkinInputError, dispatch_non_chat};
 use crate::skins::openai::errors::{invalid_body, openai_error_response};
 use crate::types::{
 	EmbeddingInput, EmbeddingRequestIR, ImageInput, ImageOperation, ImageOptions, ImageOutput, ImageRequestIR, ImageResponse, ModelOperation, ModelRef, OcrDocument, OcrRequestIR,
-	ProviderKind, RerankRequestIR,
+	Protocol, ProviderKind, RerankRequestIR,
 };
 use axum::extract::{State, multipart::Multipart};
 use axum::http::StatusCode;
@@ -264,7 +264,7 @@ impl OpenAIImagesSkin {
 			));
 		}
 		// OpenAI masks mark the area with transparency, which other providers would read differently.
-		if mask.is_some() && !relays_openai_images(&model) {
+		if mask.is_some() && !relays_openai_images(&model) && !model.provider.endpoint.protocols.contains(&Protocol::ImageEdits) {
 			return Err(ImageSkinError::Invalid("'mask' is only supported by OpenAI-compatible providers.".into()));
 		}
 		Ok(ImageRequestIR {
@@ -308,7 +308,10 @@ impl OpenAIImagesSkin {
 			ModelOperation::ImageGeneration
 		};
 		let meta = request_metadata(metadata);
-		let wants_svg = body.get("output_format").and_then(Value::as_str) == Some("svg");
+		let wants_svg = body
+			.get("output_format")
+			.and_then(Value::as_str)
+			.is_some_and(|format| format.eq_ignore_ascii_case("svg") || format.eq_ignore_ascii_case("image/svg+xml"));
 		dispatch_non_chat(
 			ctx,
 			body,

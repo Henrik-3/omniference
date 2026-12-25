@@ -122,6 +122,10 @@ impl ChatAdapter for OpenRouterAdapter {
 		// shortcut: multipart edit fields arrive as strings, so numeric extras (seed, output_compression) stay strings; parse them if OpenRouter refuses that
 		let mut raw = request.raw_request.clone().unwrap_or_default();
 		strip_other_models(&mut raw);
+		// Multipart edits can only carry the routing object as text.
+		if let Some(provider) = raw.get("provider").and_then(Value::as_str).and_then(|text| serde_json::from_str::<Value>(text).ok()) {
+			raw.insert("provider".to_string(), provider);
+		}
 		let mut body = Value::Object(raw);
 		let options = &request.options;
 		for (name, value) in [
@@ -160,10 +164,7 @@ impl ChatAdapter for OpenRouterAdapter {
 			return Err(crate::adapters::common::upstream::http_error(response, endpoint_config, &request.model.provider.name).await);
 		}
 		let value: Value = read_json_limited(response, "Failed to parse image response").await?;
-		let provider_cost = value
-			.get("cost")
-			.and_then(Value::as_f64)
-			.or_else(|| value.pointer("/usage/cost").and_then(Value::as_f64));
+		let provider_cost = usage_cost(&value).or_else(|| value.get("cost").and_then(Value::as_f64));
 		let mut result = response_from_openai(&value, request.input_images.len() as u32)?;
 		result.usage.provider_cost = provider_cost;
 		Ok(result)

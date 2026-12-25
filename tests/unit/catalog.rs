@@ -465,7 +465,8 @@ fn models_dev_v2_entries_read_into_the_catalog_shape() {
 		"explicit": {"cost": {"text": {"input": {"price": 1, "cache": {"explicit": {"read": 0.05, "write": {"1h": 2, "5m": 1.5}}}}, "output": {"price": 2}}}},
 		"whisper": {"type": "transcription", "cost": {"audio": {"input": {"price": 0.006, "unit": "minute"}}}},
 		"tts": {"type": "speech", "cost": {"text": {"input": {"price": 15, "unit": "character"}}}},
-		"painter": {"type": "image", "cost": {"text": {"input": {"price": 5}, "output": {"price": 10}}, "image": {"output": {"price": 32}}}}
+		"painter": {"type": "image", "cost": {"text": {"input": {"price": 5}, "output": {"price": 10, "overrides": [
+			{"when": {"context": {"gt": 1000}}, "price": 20}, {"when": {"service_tier": {"equals": "flex"}}, "price": 4}]}}, "image": {"output": {"price": 32}}}}
 	}}}"#;
 	let entries: std::collections::HashMap<String, CatalogEntry> = modelsdev::parse_v2_json(json)
 		.unwrap()
@@ -513,7 +514,12 @@ fn models_dev_v2_entries_read_into_the_catalog_shape() {
 	assert_eq!((whisper.input, whisper.output), (0.0, 0.0));
 	assert!((whisper.optional.per_audio_second.unwrap() - 0.0001).abs() < 1e-12);
 	assert_eq!(entries["tts"].pricing.as_ref().unwrap().optional.per_character, Some(0.000015));
-	assert_eq!(entries["painter"].pricing.as_ref().unwrap().output, 32.0, "image models bill image output tokens");
+	let painter = entries["painter"].pricing.as_ref().unwrap();
+	assert_eq!((painter.output, painter.optional.output_text), (32.0, Some(10.0)), "image models bill image output tokens");
+	let tier = &painter.tiers[0].rates;
+	assert_eq!((tier.output, tier.optional.output_text), (None, Some(20.0)), "a text override keeps the image rate");
+	let flex = &painter.service_tier("flex").unwrap().rates;
+	assert_eq!((flex.output, flex.optional.output_text), (None, Some(4.0)));
 }
 
 #[test]

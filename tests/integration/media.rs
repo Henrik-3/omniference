@@ -6,7 +6,8 @@ use omniference::middleware::cost::{CostFinalization, CostRecord, CostSink};
 use omniference::server::{OmniferenceServer, ServerSecurityConfig};
 use omniference::service::OmniferenceService;
 use omniference::stream::CostDetails;
-use omniference::types::{Protocol, ProviderConfig, ProviderEndpoint, ProviderKind};
+use omniference::skins::OpenAIImagesSkin;
+use omniference::types::{ImageInput, ImageOperation, ModelRef, Protocol, ProviderConfig, ProviderEndpoint, ProviderKind};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -434,14 +435,44 @@ async fn an_svg_request_answered_without_an_svg_fails_but_is_recorded() {
 		)
 	};
 
-	let (status, body) = send(&app, request("svg")).await;
-	assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
-	assert_eq!(body["error"]["code"], "svg_missing");
+	for format in ["svg", "SVG", "image/svg+xml"] {
+		let (status, body) = send(&app, request(format)).await;
+		assert_eq!(status, StatusCode::BAD_GATEWAY, "{format}: {body}");
+		assert_eq!(body["error"]["code"], "svg_missing");
+	}
 	assert_eq!(sink.records.lock().unwrap()[0].usage.output_tokens, 4);
 
 	let (status, body) = send(&app, request("png")).await;
 	assert_eq!(status, StatusCode::OK, "{body}");
 	assert_eq!(body["output_format"], "png");
+}
+
+#[tokio::test]
+async fn masks_reach_a_custom_provider_that_lists_image_edits() {
+	let upstream = upstream().await;
+	let mut custom = provider(ProviderKind::Custom("host".to_string()), upstream.base_url());
+	custom.endpoint.protocols = vec![Protocol::ImageEdits];
+	let model = |provider: &ProviderConfig| ModelRef {
+		alias: "gpt-image-2".to_string(),
+		provider: provider.clone(),
+		model_id: "gpt-image-2".to_string(),
+		source_model: None,
+		input_modalities: Vec::new(),
+		output_modalities: Vec::new(),
+		capabilities: Vec::new(),
+		reasoning_budget: None,
+	};
+	let edit = |provider: &ProviderConfig| {
+		let image = ImageInput {
+			bytes: vec![1],
+			media_type: "image/png".to_string(),
+		};
+		let fields = json!({"model": "up/gpt-image-2", "prompt": "hat"}).as_object().cloned().unwrap();
+		OpenAIImagesSkin::external_to_ir(fields, vec![image.clone()], Some(image), ImageOperation::Edit, model(provider))
+	};
+	assert!(edit(&custom).is_ok_and(|request| request.mask.is_some()));
+	custom.endpoint.protocols.clear();
+	assert!(edit(&custom).is_err());
 }
 
 #[tokio::test]
