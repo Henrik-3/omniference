@@ -24,10 +24,31 @@ pub struct RawCost {
 
 /// A factor on the token rates of `modalities`, or on all of them when empty.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(from = "TierFactorInput")]
 pub struct RawTierFactor {
 	pub factor: f64,
-	#[serde(default)]
 	pub modalities: Vec<Modality>,
+}
+
+/// Override files may give the factor alone (`flex = 0.5`).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum TierFactorInput {
+	All(f64),
+	Named {
+		factor: f64,
+		#[serde(default)]
+		modalities: Vec<Modality>,
+	},
+}
+
+impl From<TierFactorInput> for RawTierFactor {
+	fn from(input: TierFactorInput) -> Self {
+		match input {
+			TierFactorInput::All(factor) => Self { factor, modalities: Vec::new() },
+			TierFactorInput::Named { factor, modalities } => Self { factor, modalities },
+		}
+	}
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

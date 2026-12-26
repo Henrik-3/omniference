@@ -934,6 +934,49 @@ fn a_text_factor_leaves_the_image_rate_of_an_image_model_alone() {
 }
 
 #[test]
+fn a_text_factor_keeps_the_image_rate_without_a_text_price() {
+	let feed = serde_json::json!({"google": {"id": "google", "models": {"image": {"id": "image", "type": "image", "cost": {
+		"text": {"input": {"price": 1.5}},
+		"image": {"output": {"price": 30}},
+		"multipliers": [
+			{"when": {"service_tier": {"equals": "flex"}}, "factor": {"text": 0.5}},
+			{"when": {"region": {"equals": "us"}}, "factor": {"text": 0.5}}
+		]
+	}}}}});
+	let pricing = omniference::catalog::modelsdev::parse_v2_json(&feed.to_string())
+		.unwrap()
+		.remove(0)
+		.2
+		.pricing
+		.unwrap();
+	assert_eq!(pricing.resolve(1, noon(), Some("flex")).output, 30.0);
+	assert_eq!(pricing.in_region(Some("us")).resolve(1, noon(), None).output, 30.0);
+}
+
+#[test]
+fn service_tier_factors_load_as_a_number_or_with_modalities() {
+	let cost: RawCost = toml::from_str(
+		r#"
+		input = 2.0
+		output = 10.0
+		[service_tier_factors]
+		flex = 0.5
+		priority = 2
+		batch = { factor = 0.5, modalities = ["TEXT"] }
+		"#,
+	)
+	.unwrap();
+	let factors: Vec<_> = cost
+		.service_tier_factors
+		.iter()
+		.map(|(name, tier)| (name.as_str(), tier.factor, tier.modalities.len()))
+		.collect();
+	assert_eq!(factors, [("batch", 0.5, 1), ("flex", 0.5, 0), ("priority", 2.0, 0)]);
+	let pricing = raw_to_entry(raw_entry(cost)).pricing.unwrap();
+	assert_eq!(pricing.resolve(1, noon(), Some("flex")).output, 5.0);
+}
+
+#[test]
 fn thinking_of_an_image_model_is_text() {
 	let mut pricing = ModelPricing {
 		input: 1.0,
@@ -960,18 +1003,32 @@ fn thinking_of_an_image_model_is_text() {
 
 #[tokio::test]
 async fn chat_on_an_image_model_prices_text_apart_from_image_tokens() {
-	for (image_tokens, text_tokens, total) in [(Some(0), 1_000_000, 7.5), (Some(600_000), 400_000, 21.0), (None, 0, 25.5)] {
+	// The last price has its text rate only in a context tier.
+	for (image_tokens, text_tokens, total, tiered) in [
+		(Some(0), 1_000_000, 7.5, false),
+		(Some(600_000), 400_000, 21.0, false),
+		(None, 0, 25.5, false),
+		(Some(600_000), 400_000, 21.0, true),
+	] {
 		let catalog = Arc::new(Catalog::default());
 		let mut request = ChatRequestIR::default();
 		request.model.model_id = "image-model".to_string();
-		let pricing = ModelPricing {
-			output: 30.0,
-			optional: OptionalRates {
-				output_text: Some(7.5),
-				..Default::default()
-			},
-			..base()
+		let text_rate = OptionalRates {
+			output_text: Some(7.5),
+			..Default::default()
 		};
+		let mut pricing = ModelPricing { output: 30.0, ..base() };
+		if tiered {
+			pricing.tiers = vec![ContextTier {
+				min_context_tokens: 0,
+				rates: PricingRates {
+					optional: text_rate,
+					..Default::default()
+				},
+			}];
+		} else {
+			pricing.optional = text_rate;
+		}
 		catalog.set_pricing_override(&request.model.provider.name, "image-model", pricing).await;
 		let sink = Arc::new(RecordingSink::default());
 		let middleware = CostMiddleware::with_sink(catalog, sink.clone());
