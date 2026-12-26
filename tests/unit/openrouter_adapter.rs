@@ -455,6 +455,25 @@ mod discovery {
 	}
 
 	#[tokio::test]
+	async fn models_only_the_batch_api_serves_are_left_out() {
+		let model = |id: &str, endpoints: serde_json::Value| json!({"id": id, "name": id, "pricing": {}, "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]}, "endpoints": endpoints});
+		let upstream = FakeUpstream::sequence(vec![Reply::json(json!({
+			"data": [
+				model("acme/chat", json!(["/api/v1/chat/completions", "/api/v1/responses"])),
+				model("acme/chat:batch", json!(["/api/v1/batches"])),
+				model("acme/both", json!(["/api/v1/batches", "/api/v1/responses"])),
+				model("acme/unlisted", json!(null)),
+				model("acme/empty", json!([]))
+			]
+		}))])
+		.await;
+		let models = OpenRouterAdapter.discover_models("openrouter", &endpoint(upstream.base_url())).await.unwrap();
+
+		let ids: Vec<_> = models.iter().map(|model| model.name.as_str()).collect();
+		assert_eq!(ids, ["acme/chat", "acme/both", "acme/unlisted", "acme/empty"]);
+	}
+
+	#[tokio::test]
 	async fn decision_and_audio_models_get_their_kind() {
 		let model = |id: &str, input: &str, output: &str| json!({"id": id, "name": id, "pricing": {"prompt": "0", "completion": "0"}, "architecture": {"input_modalities": [input], "output_modalities": [output]}, "supported_parameters": []});
 		let upstream = FakeUpstream::sequence(vec![Reply::json(json!({

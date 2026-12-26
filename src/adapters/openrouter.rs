@@ -67,6 +67,7 @@ impl ChatAdapter for OpenRouterAdapter {
 		let discovered_models: Vec<DiscoveredModel> = models_response
 			.data
 			.into_iter()
+			.filter(|model| !model.batch_only())
 			.map(|model| {
 				let capabilities = self.live_model_facts(&model);
 				let mut discovered = DiscoveredModel::text(provider_name, ProviderKind::OpenRouter, &model.id, model.name);

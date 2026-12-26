@@ -28,6 +28,18 @@ pub struct OpenRouterModel {
 	pub supported_parameters: Vec<String>,
 	#[serde(default)]
 	pub reasoning: Option<OpenRouterModelReasoning>,
+	/// The API routes that serve the model, such as `/api/v1/chat/completions`.
+	#[serde(default)]
+	pub endpoints: Option<Vec<String>>,
+}
+
+impl OpenRouterModel {
+	/// Whether only the Batch API serves this entry, which every other route refuses with a 404.
+	pub fn batch_only(&self) -> bool {
+		self.endpoints
+			.as_deref()
+			.is_some_and(|routes| !routes.is_empty() && routes.iter().all(|route| route == "/api/v1/batches"))
+	}
 }
 
 /// Reasoning support reported for a model by OpenRouter's `/v1/models`.
