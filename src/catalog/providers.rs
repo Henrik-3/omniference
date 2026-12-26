@@ -180,8 +180,6 @@ pub enum ImageField {
 	OutputFormat,
 	Background,
 	N,
-	/// The API may answer with links unless `response_format` asks for the bytes.
-	ResponseFormat,
 }
 
 /// The `[image]` table: what the vendor's image API can carry, whatever the model behind it takes. A model option
@@ -199,6 +197,9 @@ pub struct ImageApi {
 	/// The most pictures an edit can carry; unset when only the model limits them.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub max_input_images: Option<u32>,
+	/// Whether it may answer with links, so that generations ask for the bytes with `response_format`.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub may_return_links: bool,
 }
 
 impl ImageApi {
@@ -255,8 +256,8 @@ pub struct VendorProfile {
 	/// Name of a code dialect in `DIALECTS`; it may have a part for each protocol.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub dialect: Option<String>,
-	/// Routes besides chat that the vendor serves in the OpenAI shape and its kind does not serve by itself, as if every
-	/// endpoint listed them in [`crate::types::ProviderEndpoint::protocols`].
+	/// Routes besides chat and decisions that the vendor serves in the OpenAI shape and its kind does not serve by itself,
+	/// as if every endpoint listed them in [`crate::types::ProviderEndpoint::protocols`].
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub protocols: Option<Vec<Protocol>>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -437,8 +438,9 @@ fn base_url_host(base_url: &str) -> Option<String> {
 /// Resolves the vendor of `config` against the given profile files, then layers the file profiles
 /// of that vendor and the inline profile. Vendor: the configured `catalog_provider_slug`, else the
 /// profile whose `hosts` match the base URL host most closely (an exact host beats a
-/// `.suffix`, a longer suffix beats a shorter one; a tie is an error), else none. `None` when there is neither a
-/// vendor nor an inline profile, so the provider keeps the generic behaviour.
+/// `.suffix`, a longer suffix beats a shorter one; a tie is an error), else none. Without a vendor, the `[image]`
+/// table of the profile named like the kind's catalog slug (OpenAI, Google) applies, and nothing else of it. `None` when
+/// there is no vendor, inline profile or such table, so the provider keeps the generic behaviour.
 pub fn resolve_with(config: &ProviderConfig, builtin: &[VendorProfile], runtime: &[VendorProfile]) -> Result<Option<ResolvedProfile>, String> {
 	if let Some(inline) = &config.profile {
 		if inline.slug.is_some() || inline.hosts.is_some() {
@@ -475,12 +477,17 @@ pub fn resolve_with(config: &ProviderConfig, builtin: &[VendorProfile], runtime:
 		}
 	};
 
-	if slug.is_none() && config.profile.is_none() {
+	let kind_image = match slug {
+		Some(_) => None,
+		None => super::modelsdev::provider_slug(&config.endpoint.kind, None).and_then(|kind| merged(&kind).image),
+	};
+	if slug.is_none() && config.profile.is_none() && kind_image.is_none() {
 		return Ok(None);
 	}
 
 	let mut profile = slug.as_deref().map(merged).unwrap_or_default();
 	profile.slug.clone_from(&slug);
+	profile.image = profile.image.or(kind_image);
 	if let Some(inline) = &config.profile {
 		profile.layer(inline);
 	}
@@ -527,12 +534,12 @@ pub fn resolve_provider(mut config: ProviderConfig) -> Result<ProviderConfig, St
 	Ok(config)
 }
 
-/// What the image API of `config` can carry: its vendor profile's `[image]` table, else the one of the profile named
-/// like its kind's catalog slug (OpenAI, Google). `None` when no profile describes the API.
+/// What the image API of `config` can carry, from the `[image]` table [`resolve_provider`] found. A provider that was
+/// never resolved gets the checked-in table of its vendor or kind. `None` when no profile describes the API.
 #[must_use]
 pub fn image_api(config: &ProviderConfig) -> Option<&ImageApi> {
-	if let Some(api) = config.resolved_profile.as_deref().and_then(|vendor| vendor.profile.image.as_ref()) {
-		return Some(api);
+	if let Some(resolved) = config.resolved_profile.as_deref() {
+		return resolved.profile.image.as_ref();
 	}
 	let slug = super::modelsdev::provider_slug(&config.endpoint.kind, config.vendor_slug())?;
 	builtin_profiles().ok()?.iter().find(|profile| profile.slug.as_deref() == Some(slug.as_str()))?.image.as_ref()

@@ -345,7 +345,8 @@ pub struct DiscoveredModel {
 	/// The upstream model an inference profile or alias serves, used for model-specific request fields while requests still go to `id`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub source_model: Option<String>,
-	/// The options an image model takes; `None` when the provider serves no image requests for it.
+	/// The options an image model takes; `None` when the provider serves no image requests for it, or is a custom kind
+	/// whose adapter and overrides name none.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub image: Option<ImageSupport>,
 }
@@ -617,6 +618,13 @@ impl ImageSupport {
 			upscale_resolutions: list(self.upscale_resolutions, fallback.upscale_resolutions),
 			layers: self.layers || fallback.layers,
 			tool: self.tool.or(fallback.tool),
+		}
+	}
+
+	pub(crate) fn layered(own: Option<Self>, fallback: Option<Self>) -> Option<Self> {
+		match (own, fallback) {
+			(Some(own), Some(fallback)) => Some(own.or(fallback)),
+			(own, fallback) => own.or(fallback),
 		}
 	}
 }

@@ -2,8 +2,8 @@ use crate::skins::common::context::{Metadata, SkinContext, request_metadata};
 use crate::skins::common::{SkinInputError, dispatch_non_chat};
 use crate::skins::openai::errors::{invalid_body, openai_error_response};
 use crate::types::{
-	EmbeddingInput, EmbeddingRequestIR, ImageInput, ImageOperation, ImageOptions, ImageOutput, ImageRequestIR, ImageResponse, ModelOperation, ModelRef, OcrDocument,
-	OcrRequestIR, Protocol, ProviderKind, RerankRequestIR, image_media_type,
+	EmbeddingInput, EmbeddingRequestIR, ImageInput, ImageOperation, ImageOptions, ImageOutput, ImageRequestIR, ImageResponse, Modality, ModelOperation, ModelRef,
+	OcrDocument, OcrRequestIR, Protocol, ProviderKind, RerankRequestIR, image_media_type,
 };
 use axum::extract::{State, multipart::Multipart};
 use axum::http::StatusCode;
@@ -178,7 +178,7 @@ pub struct OpenAIImagesSkin;
 struct ImageFields {
 	#[allow(dead_code, reason = "required in the body; resolved before conversion")]
 	model: String,
-	prompt: String,
+	prompt: Option<String>,
 	#[serde(default, deserialize_with = "number_or_string")]
 	n: Option<u32>,
 	#[serde(default)]
@@ -254,6 +254,13 @@ impl OpenAIImagesSkin {
 		if operation == ImageOperation::Edit && input_images.is_empty() {
 			return Err(ImageSkinError::Invalid("Missing required parameter: 'image'.".into()));
 		}
+		// A model that reads pictures but no text, such as a background remover, has no prompt to ask for.
+		let promptless = operation == ImageOperation::Edit && model.input_modalities.contains(&Modality::Image) && !model.input_modalities.contains(&Modality::Text);
+		let prompt = match fields.prompt {
+			Some(prompt) => prompt,
+			None if promptless => String::new(),
+			None => return Err(ImageSkinError::Json(serde::de::Error::missing_field("prompt"))),
+		};
 		// Image replies are read as one JSON body; a streamed reply would fail after the provider billed it.
 		if matches!(body.get("stream"), Some(Value::Bool(true))) || body.get("stream").and_then(Value::as_str) == Some("true") {
 			return Err(ImageSkinError::Invalid("Streaming image generation ('stream': true) is not supported.".into()));
@@ -270,7 +277,7 @@ impl OpenAIImagesSkin {
 		Ok(ImageRequestIR {
 			model,
 			operation,
-			prompt: fields.prompt,
+			prompt,
 			request_id: None,
 			input_images,
 			options: ImageOptions {

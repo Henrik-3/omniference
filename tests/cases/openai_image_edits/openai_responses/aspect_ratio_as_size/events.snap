@@ -1,0 +1,22 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_image_edits/openai_responses/aspect_ratio_as_size
+input_file: tests/cases/openai_image_edits/openai_responses/aspect_ratio_as_size/client_request.json
+---
+{
+  "images": [
+    {
+      "base64": "iVBORw0KGgo=",
+      "media_type": "image/png"
+    }
+  ],
+  "raw_relayed": true,
+  "usage": {
+    "input_images": 1,
+    "input_tokens": 9,
+    "output_images": 1,
+    "output_text_tokens": 0,
+    "output_tokens": 272,
+    "provider_cost": null
+  }
+}

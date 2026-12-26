@@ -2,8 +2,9 @@
 
 use crate::common::upstream::{FakeUpstream, Reply};
 use omniference::catalog::Catalog;
-use omniference::catalog::providers::{VendorProfile, resolve_provider};
+use omniference::catalog::providers::{VendorProfile, builtin_profiles, image_api, resolve_provider, resolve_with};
 use omniference::service::OmniferenceService;
+use omniference::skins::OpenAIImagesSkin;
 use omniference::types::{
 	DiscoveredModel, ImageInput, ImageMask, ImageOperation, ImageOptions, ImageRequestIR, ImageSupport, ImageTool, Modality, ModelCapabilities, ModelRef, Protocol,
 	ProviderConfig, ProviderKind,
@@ -80,7 +81,7 @@ async fn openai_image_models_are_found_with_their_options() {
 	assert!(!image.aspect_ratios.contains(&"auto".to_string()), "pixels cannot say auto");
 	assert_eq!(image.qualities, ["auto", "low", "medium", "high", "xhigh", "max"]);
 	assert_eq!(image.backgrounds, ["auto", "transparent", "opaque"]);
-	assert_eq!(image.output_formats, ["png", "jpeg", "webp"], "SVG needs an author model of its own there");
+	assert_eq!(image.output_formats, ["png", "jpeg", "webp", "gif"], "SVG needs an author model of its own there");
 	assert_eq!(
 		(image.max_images, image.max_input_images, image.mask),
 		(Some(10), Some(16), Some(ImageMask::Transparent))
@@ -110,7 +111,7 @@ async fn cortecs_image_models_are_found_with_the_options_its_api_carries() {
 	assert!(upstream.requests().iter().any(|request| request.uri.contains("tag=all")));
 	assert_eq!(image("kimi"), None);
 
-	assert_eq!(image("gemini-2.5-flash-image").unwrap().aspect_ratios, ["auto"], "Cortecs takes no size for it");
+	assert!(image("gemini-2.5-flash-image").unwrap().aspect_ratios.is_empty(), "Cortecs takes no size for it");
 	let gemini = image("gemini-3.1-flash-image").unwrap();
 	assert!(gemini.aspect_ratios.contains(&"16:9".to_string()), "{gemini:?}");
 	assert_eq!(
@@ -212,7 +213,11 @@ async fn google_models_need_a_file_only_for_what_no_list_names() {
 	let mut research = DiscoveredModel::text("up", ProviderKind::Google, "deep-research", "Deep Research");
 	research.output_modalities = vec![Modality::Text, Modality::Image];
 	research.capabilities = vec![ModelCapabilities::Tools, ModelCapabilities::Reasoning];
-	assert_eq!(Catalog::from_env().unwrap().enrich_discovered_model(research, &google()).await.image, None, "it chats");
+	assert_eq!(
+		Catalog::from_env().unwrap().enrich_discovered_model(research, &google()).await.image,
+		None,
+		"it chats"
+	);
 
 	let mut gateway = provider(ProviderKind::OpenAICompat, "http://localhost", None);
 	assert_eq!(options(gateway.clone(), "gemini-nano-banana-3").await, None, "it serves no image requests");
@@ -243,7 +248,13 @@ async fn a_new_vendor_needs_only_a_profile() {
 	let resolved = resolve_provider(vendor.clone()).unwrap();
 	assert_eq!(resolved.endpoint.protocols, [], "a later profile without them must not find them here");
 	let chat = toml::from_str("protocols = [\"messages\"]").unwrap();
-	assert!(resolve_provider(ProviderConfig { profile: Some(chat), ..vendor.clone() }).is_err());
+	assert!(
+		resolve_provider(ProviderConfig {
+			profile: Some(chat),
+			..vendor.clone()
+		})
+		.is_err()
+	);
 
 	// models.dev calls it `xai/...` and OpenRouter `x-ai/...`; the canonical ID links them.
 	let image = options(vendor.clone(), "grok-imagine-image-2.0").await.unwrap();
@@ -268,6 +279,12 @@ async fn azure_models_take_what_the_openai_api_carries() {
 	let image = options(azure.clone(), "gpt-image-2").await.unwrap();
 	assert_eq!((image.mask, image.max_images), (Some(ImageMask::Transparent), Some(10)));
 	assert_eq!(image.output_formats, ["png", "jpeg", "webp"]);
+	for retired_at_openai in ["gpt-image-1.5", "gpt-image-1-mini"] {
+		let image = options(azure.clone(), retired_at_openai).await.unwrap();
+		assert_eq!(image.aspect_ratios, ["1:1", "2:3", "3:2"], "{retired_at_openai}");
+		assert_eq!(image.qualities, ["low", "medium", "high"], "{retired_at_openai}");
+		assert_eq!((image.max_images, image.max_input_images), (Some(10), Some(16)), "{retired_at_openai}");
+	}
 	let unlisted = options(azure, "my-deployment").await.unwrap();
 	assert_eq!((unlisted.max_input_images, unlisted.aspect_ratios.len()), (Some(1), 0));
 }
@@ -285,7 +302,11 @@ async fn a_refreshed_list_replaces_the_built_in_options() {
 		catalog.replace_openrouter_images_json(r#"{"data": []}"#).await.is_err(),
 		"an empty list keeps the old one"
 	);
-	catalog.replace_openrouter_images_json(&list.to_string()).await.unwrap();
+	let list = list.to_string();
+	let mut refresh = std::pin::pin!(catalog.replace_openrouter_images_json(&list));
+	assert!(futures_util::poll!(refresh.as_mut()).is_pending(), "the list was parsed on the async thread");
+	refresh.await.unwrap();
+	catalog.replace_modelsdev_v2_json(omniference::catalog::snapshot::API_V2_JSON).await.unwrap();
 	let mut model = DiscoveredModel::text("up", ProviderKind::Google, "gemini-9-image", "gemini-9-image");
 	model.output_modalities = vec![Modality::Image];
 	let image = catalog.enrich_discovered_model(model, &google).await.image.unwrap();
@@ -338,4 +359,131 @@ async fn openrouter_gets_no_empty_prompt() {
 	service.image(request).await.unwrap();
 	let sent: Vec<_> = upstream.requests().iter().map(|request| request.json.get("prompt").cloned()).collect();
 	assert_eq!(sent, [Some(json!("a cat")), None, None], "the tool refuses an empty prompt with 400, verified live");
+}
+
+#[tokio::test]
+async fn a_size_and_a_ratio_that_contradict_each_other_are_refused() {
+	let mut upstream = FakeUpstream::always(Reply::json(json!({"data": [{"b64_json": "AQID"}]}))).await;
+	let service = OmniferenceService::new();
+	let openai = provider(ProviderKind::OpenAI, &upstream.base_url(), None);
+	let send = |size: &str, ratio: &str, operation| {
+		let options = ImageOptions {
+			size: Some(size.to_string()),
+			aspect_ratio: Some(ratio.to_string()),
+			..ImageOptions::default()
+		};
+		let mut request = image_request(openai.clone(), "gpt-image-2", operation, options);
+		request.raw_request = json!({"prompt": "a cat", "size": size, "aspect_ratio": ratio}).as_object().cloned();
+		service.image(request)
+	};
+	send("auto", "16:9", ImageOperation::Generate).await.unwrap();
+	send("1024x1024", "auto", ImageOperation::Generate).await.unwrap();
+	send("auto", "auto", ImageOperation::Generate).await.unwrap();
+	for operation in [ImageOperation::Generate, ImageOperation::Edit] {
+		let error = send("1024x1024", "16:9", operation).await.unwrap_err();
+		assert!(error.to_string().contains("not both"), "{error}");
+	}
+
+	let sent: Vec<_> = upstream
+		.requests()
+		.iter()
+		.map(|request| (request.json["size"].clone(), request.json.get("aspect_ratio").cloned()))
+		.collect();
+	assert_eq!(sent, [(json!("1536x864"), None), (json!("1024x1024"), None), (json!("auto"), None)]);
+}
+
+#[tokio::test]
+async fn bedrock_models_report_what_the_adapter_can_send() {
+	let bedrock = provider(ProviderKind::Bedrock, "https://bedrock-runtime.us-west-2.amazonaws.com", None);
+	let core = options(bedrock.clone(), "stability.stable-image-core-v1:1").await.unwrap();
+	assert_eq!((core.aspect_ratios.len(), core.max_images, core.max_input_images), (9, Some(1), None));
+	assert_eq!(core.output_formats, ["png", "jpeg"]);
+	assert_eq!(
+		options(bedrock.clone(), "stability.sd3-5-large-v1:0").await.unwrap().output_formats,
+		["png", "jpeg", "webp"]
+	);
+	assert_eq!(
+		options(bedrock.clone(), "us.stability.stable-image-remove-background-v1:0").await,
+		None,
+		"the adapter refuses models that only edit"
+	);
+
+	let mut profile = DiscoveredModel::text("up", ProviderKind::Bedrock, "arn:aws:bedrock:us-west-2:1:application-inference-profile/x", "mine");
+	profile.output_modalities = vec![Modality::Image];
+	let catalog = Catalog::from_env().unwrap();
+	let mut serving = |source: &str| {
+		profile.source_model = Some(source.to_string());
+		catalog.enrich_discovered_model(profile.clone(), &bedrock)
+	};
+	assert_eq!(serving("stability.stable-image-core-v1:1").await.image, Some(core));
+	assert_eq!(serving("stability.stable-fast-upscale-v1:0").await.image, None);
+}
+
+#[tokio::test]
+async fn an_override_describes_the_models_of_a_custom_kind() {
+	let host = provider(ProviderKind::Custom("host".to_string()), "http://localhost", None);
+	let image = options(host.clone(), "recraft/remove-background").await.unwrap();
+	assert_eq!(image.tool, Some(ImageTool::RemoveBackground), "the host's own adapter may serve it");
+	assert_eq!(options(host, "gpt-image-2").await, None, "nobody says that it serves images");
+	let gateway = provider(ProviderKind::OpenAICompat, "http://localhost", None);
+	assert_eq!(options(gateway, "recraft/remove-background").await, None, "it serves no image requests");
+}
+
+#[test]
+fn a_hosts_openai_profile_file_describes_openai_without_a_vendor() {
+	let runtime: VendorProfile = toml::from_str(
+		r#"
+		slug = "openai"
+		[image]
+		fields = ["size", "n"]
+		[request.responses]
+		reject = ["user"]
+		"#,
+	)
+	.unwrap();
+	let mut openai = provider(ProviderKind::OpenAI, "https://api.openai.com", None);
+	openai.resolved_profile = resolve_with(&openai, builtin_profiles().unwrap(), std::slice::from_ref(&runtime))
+		.unwrap()
+		.map(Into::into);
+	assert_eq!(image_api(&openai), runtime.image.as_ref());
+	let resolved = openai.resolved_profile.as_deref().unwrap();
+	assert_eq!(
+		(openai.vendor_slug(), &resolved.profile.request),
+		(None, &Default::default()),
+		"only the table applies"
+	);
+
+	let mistral = provider(ProviderKind::OpenAI, "https://api.mistral.ai", None);
+	let mistral = resolve_provider(mistral).unwrap();
+	assert_eq!(image_api(&mistral), None, "a vendor's own profile stands alone");
+}
+
+#[test]
+fn only_a_model_that_reads_no_text_may_leave_the_prompt_out() {
+	let convert = |inputs: &[Modality], operation| {
+		let request = image_request(
+			provider(ProviderKind::OpenRouter, "http://localhost", None),
+			"recraft/remove-background",
+			ImageOperation::Edit,
+			ImageOptions::default(),
+		);
+		let model = ModelRef {
+			input_modalities: inputs.to_vec(),
+			..request.model
+		};
+		OpenAIImagesSkin::external_to_ir(json!({"model": "m"}).as_object().cloned().unwrap(), request.input_images, None, operation, model)
+	};
+	assert_eq!(convert(&[Modality::Image], ImageOperation::Edit).unwrap().prompt, "");
+	for inputs in [&[Modality::Text, Modality::Image][..], &[]] {
+		assert!(convert(inputs, ImageOperation::Edit).unwrap_err().to_string().contains("missing field `prompt`"));
+	}
+}
+
+#[tokio::test]
+async fn an_alias_is_priced_like_the_model_it_stands_for() {
+	let cortecs = resolve_provider(provider(ProviderKind::OpenAI, "https://api.cortecs.ai", None)).unwrap();
+	let catalog = Catalog::from_env().unwrap();
+	let own = catalog.catalog_pricing(&cortecs, "gpt-5.4").await;
+	assert!(own.is_some());
+	assert_eq!(catalog.lookup_serving_pricing(&cortecs, "gpt:latest", Some("gpt-5.4")).await.into_pricing(), own);
 }

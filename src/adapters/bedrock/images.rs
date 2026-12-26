@@ -30,6 +30,11 @@ fn classify_family(model_id: &str) -> Result<BedrockImageFamily, AdapterError> {
 	}
 }
 
+/// Whether the model with this AWS ID makes pictures here; the others only change one.
+pub(crate) fn generates_images(model_id: &str) -> bool {
+	classify_family(model_id).is_ok()
+}
+
 fn parse_size(size: &str) -> Result<(u32, u32), AdapterError> {
 	let (w, h) = size
 		.split_once('x')

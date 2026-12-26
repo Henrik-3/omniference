@@ -418,10 +418,7 @@ impl CatalogEntry {
 			reasoning_budget,
 			reasoning_disabled,
 			aliases,
-			image: match (higher.image, self.image) {
-				(Some(higher), Some(lower)) => Some(higher.or(lower)),
-				(higher, lower) => higher.or(lower),
-			},
+			image: ImageSupport::layered(higher.image, self.image),
 			canonical_id: higher.canonical_id.or(self.canonical_id),
 			image_formats: if higher.image_formats.is_empty() { self.image_formats } else { higher.image_formats },
 		}

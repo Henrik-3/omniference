@@ -47,7 +47,7 @@ impl PricingLookup {
 #[derive(Clone, Default)]
 pub struct CatalogData {
 	modelsdev: HashMap<CatalogKey, CatalogEntry>,
-	modelsdev_v2: HashMap<CatalogKey, CatalogEntry>,
+	modelsdev_v2: Arc<HashMap<CatalogKey, CatalogEntry>>,
 	checked_in_overrides: Arc<HashMap<CatalogKey, CatalogEntry>>,
 	runtime_overrides: Arc<HashMap<CatalogKey, CatalogEntry>>,
 	pricing_overrides: HashMap<String, HashMap<String, ModelPricing>>,
@@ -131,13 +131,12 @@ impl Catalog {
 		let old_v2 = {
 			let mut data = self.data.write().await;
 			data.aliases.extend(new_aliases);
-			data.image_options = Arc::new(images::index(&data.openrouter_images, &new_v2));
-			std::mem::replace(&mut data.modelsdev_v2, new_v2)
+			std::mem::replace(&mut data.modelsdev_v2, Arc::new(new_v2))
 		};
 		if !old_v2.is_empty() {
 			drop(tokio::task::spawn_blocking(move || drop(old_v2)));
 		}
-		Ok(())
+		self.reindex_images().await
 	}
 
 	/// Replaces the image options read from OpenRouter's public image model list, which other providers' models are
@@ -147,21 +146,40 @@ impl Catalog {
 	///
 	/// Returns an error when the JSON is not an image model list, or lists no model.
 	pub async fn replace_openrouter_images_json(&self, json: &str) -> anyhow::Result<()> {
-		let listed = images::parse_openrouter_images(json)?;
+		let json = json.to_owned();
+		let listed = tokio::task::spawn_blocking(move || images::parse_openrouter_images(&json))
+			.await
+			.map_err(|error| anyhow::anyhow!("image model list task failed: {error}"))??;
 		anyhow::ensure!(!listed.is_empty(), "image model list is empty");
-		let mut data = self.data.write().await;
-		data.image_options = Arc::new(images::index(&listed, &data.modelsdev_v2));
-		data.openrouter_images = Arc::new(listed);
-		Ok(())
+		self.data.write().await.openrouter_images = Arc::new(listed);
+		self.reindex_images().await
+	}
+
+	/// Rebuilds the image option index off the async thread, again when one of its lists was replaced meanwhile.
+	async fn reindex_images(&self) -> anyhow::Result<()> {
+		loop {
+			let (listed, modelsdev) = {
+				let data = self.data.read().await;
+				(Arc::clone(&data.openrouter_images), Arc::clone(&data.modelsdev_v2))
+			};
+			let (index, listed, modelsdev) = tokio::task::spawn_blocking(move || (Arc::new(images::index(&listed, &modelsdev)), listed, modelsdev))
+				.await
+				.map_err(|error| anyhow::anyhow!("image option index task failed: {error}"))?;
+			let mut data = self.data.write().await;
+			if Arc::ptr_eq(&listed, &data.openrouter_images) && Arc::ptr_eq(&modelsdev, &data.modelsdev_v2) {
+				data.image_options = index;
+				return Ok(());
+			}
+		}
 	}
 
 	pub async fn lookup(&self, provider: &ProviderConfig, model_id: &str, live_facts: Option<CatalogEntry>) -> Option<CatalogEntry> {
-		self.data.read().await.lookup_entry(provider, model_id, live_facts)
+		self.data.read().await.lookup_entry(provider, model_id, None, live_facts)
 	}
 
-	/// [`Self::lookup`] for a model that serves `source_model` (a Bedrock inference profile): when `model_id` has no
-	/// price of its own, the source model's catalog entry fills what `model_id` leaves out, so its usage is not priced at
-	/// zero. A host pricing override applies only to `model_id` itself, never through the source model.
+	/// [`Self::lookup`] for a model that serves `source_model` (a Bedrock inference profile, a Cortecs alias): when
+	/// `model_id` has no price of its own, the source model's catalog entry fills what `model_id` leaves out, so its usage
+	/// is not priced at zero. A host pricing override applies only to `model_id` itself, never through the source model.
 	pub async fn lookup_serving(
 		&self,
 		provider: &ProviderConfig,
@@ -170,11 +188,11 @@ impl Catalog {
 		live_facts: Option<CatalogEntry>,
 	) -> Option<CatalogEntry> {
 		let data = self.data.read().await;
-		let own = data.lookup_entry(provider, model_id, live_facts);
+		let own = data.lookup_entry(provider, model_id, source_model, live_facts);
 		let Some(source) = source_model.filter(|_| own.as_ref().is_none_or(|entry| entry.pricing.is_none())) else {
 			return own;
 		};
-		match (data.catalog_entry(provider, source, None), own) {
+		match (data.catalog_entry(provider, source, None, None), own) {
 			(Some(base), Some(own)) => Some(base.merge(own)),
 			(base, own) => base.or(own),
 		}
@@ -359,7 +377,6 @@ fn entry_from_discovered_model(model: &DiscoveredModel) -> CatalogEntry {
 		pricing: model.pricing.clone(),
 		reasoning_budget: model.reasoning_budget.clone(),
 		image: model.image.clone(),
-		canonical_id: model.source_model.clone(),
 		..CatalogEntry::default()
 	}
 }
@@ -379,8 +396,8 @@ fn apply_entry_to_model(model: &mut DiscoveredModel, entry: CatalogEntry) {
 }
 
 impl CatalogData {
-	fn lookup_entry(&self, provider: &ProviderConfig, model_id: &str, live_facts: Option<CatalogEntry>) -> Option<CatalogEntry> {
-		let mut entry = self.catalog_entry(provider, model_id, live_facts).unwrap_or_default();
+	fn lookup_entry(&self, provider: &ProviderConfig, model_id: &str, source_model: Option<&str>, live_facts: Option<CatalogEntry>) -> Option<CatalogEntry> {
+		let mut entry = self.catalog_entry(provider, model_id, source_model, live_facts).unwrap_or_default();
 		if let Some(pricing) = self.pricing_override(provider, model_id) {
 			entry.pricing = Some(pricing);
 		}
@@ -409,7 +426,7 @@ impl CatalogData {
 		]
 	}
 
-	fn catalog_entry(&self, provider: &ProviderConfig, model_id: &str, live_facts: Option<CatalogEntry>) -> Option<CatalogEntry> {
+	fn catalog_entry(&self, provider: &ProviderConfig, model_id: &str, source_model: Option<&str>, live_facts: Option<CatalogEntry>) -> Option<CatalogEntry> {
 		let mut entry = live_facts.unwrap_or_default();
 		let listed_by_provider = entry.image.is_some();
 		for layer in self.layers(provider, model_id).into_iter().rev().flatten() {
@@ -417,30 +434,35 @@ impl CatalogData {
 		}
 
 		if !listed_by_provider {
-			let own = entry.image.take().filter(|_| provider.route(Protocol::Images).is_some());
-			entry.image = match (own, self.public_image_support(provider, model_id, &entry)) {
-				(Some(own), Some(public)) => Some(own.or(public)),
-				(own, public) => own.or(public),
-			};
+			let kind = &provider.endpoint.kind;
+			let served = provider.route(Protocol::Images).is_some()
+				&& (*kind != ProviderKind::Bedrock || crate::adapters::bedrock::generates_images(source_model.unwrap_or(model_id)));
+			// Only the host knows what its own adapter for a custom kind serves, and an override is how it says so.
+			let own = entry.image.take().filter(|_| served || matches!(kind, ProviderKind::Custom(_)));
+			let public = served.then(|| self.public_image_support(provider, model_id, source_model, &entry)).flatten();
+			entry.image = ImageSupport::layered(own, public);
+			let sizes_only = providers::image_api(provider).is_some_and(providers::ImageApi::sizes_only);
+			if let Some(image) = entry.image.as_mut().filter(|_| sizes_only) {
+				image.aspect_ratios.retain(|ratio| images::pixel_size(ratio).is_some());
+			}
 		}
 		entry.pricing = entry.pricing.map(|pricing| pricing.in_region(provider.endpoint.options.region.as_deref()));
 		(!entry.is_empty()).then_some(entry)
 	}
 
-	/// The options of an image model whose provider lists none, from the public lists. `None` for other models and
-	/// for a provider that serves no image requests.
-	fn public_image_support(&self, provider: &ProviderConfig, model_id: &str, entry: &CatalogEntry) -> Option<ImageSupport> {
+	/// The options of an image model whose provider lists none, from the public lists. `None` for other models.
+	fn public_image_support(&self, provider: &ProviderConfig, model_id: &str, source_model: Option<&str>, entry: &CatalogEntry) -> Option<ImageSupport> {
 		// A model that calls tools and only happens to return pictures, such as Gemini Deep Research, is a chat model.
 		let returns_images = entry.output_modalities.contains(&Modality::Image) && !entry.capabilities.contains(&ModelCapabilities::Tools);
 		let makes_images = returns_images || entry.capabilities.contains(&ModelCapabilities::ImageGeneration);
-		if !makes_images || provider.route(Protocol::Images).is_none() {
+		if !makes_images {
 			return None;
 		}
 		if provider.endpoint.kind == ProviderKind::OpenRouter {
 			// The public list is its own: a model it leaves out is a chat model that can return pictures.
 			return self.image_options.get(&normalize_model_id(model_id)).cloned();
 		}
-		let names: Vec<&str> = entry.canonical_id.as_deref().into_iter().chain([model_id]).collect();
+		let names: Vec<&str> = entry.canonical_id.as_deref().into_iter().chain(source_model).chain([model_id]).collect();
 		let edits = entry.input_modalities.contains(&Modality::Image) && provider.route(Protocol::ImageEdits).is_some();
 		Some(images::carried(images::find(&self.image_options, &names), &entry.image_formats, providers::image_api(provider), edits))
 	}
@@ -484,7 +506,9 @@ fn default_text(modalities: Vec<Modality>) -> Vec<Modality> {
 fn embedded_data() -> anyhow::Result<CatalogData> {
 	let mut data = CatalogData::default();
 	insert_modelsdev_into(&mut data.modelsdev, &mut data.aliases, modelsdev::parse_api_json(snapshot::API_JSON)?);
-	insert_modelsdev_into(&mut data.modelsdev_v2, &mut data.aliases, modelsdev::parse_v2_json(snapshot::API_V2_JSON)?);
+	let mut modelsdev_v2 = HashMap::new();
+	insert_modelsdev_into(&mut modelsdev_v2, &mut data.aliases, modelsdev::parse_v2_json(snapshot::API_V2_JSON)?);
+	data.modelsdev_v2 = Arc::new(modelsdev_v2);
 	data.openrouter_images = Arc::new(images::parse_openrouter_images(snapshot::OPENROUTER_IMAGES_JSON)?);
 	data.image_options = Arc::new(images::index(&data.openrouter_images, &data.modelsdev_v2));
 	let mut checked_in = HashMap::new();

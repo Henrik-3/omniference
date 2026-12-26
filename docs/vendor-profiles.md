@@ -74,7 +74,8 @@ Two profiles that match a host equally closely, an unknown dialect name or an in
 
 A profile without a dialect or rules still names the vendor: its slug selects the models.dev prices.
 
-Profiles and dialects only change requests and replies. The lists a caller syncs from a vendor (its
+Profiles and dialects change requests and replies, name routes the vendor serves (`protocols`) and limit the image options
+that discovery reports (`[image]`). The lists a caller syncs from a vendor (its
 models, or the upstream providers it routes to) come from the catalog fetchers instead:
 `catalog::fetch_public_models`, `fetch_user_models`, `fetch_model_endpoints` and `fetch_providers` for
 OpenRouter, and `catalog::fetch_cortecs_models` (`/v1/models?extended=true`) for Cortecs.
@@ -126,13 +127,14 @@ Things to know:
 slug = "example"                 # required, must equal the file name
 hosts = ["api.example.com"]      # optional, matched when no slug is configured; ".example.com" matches subdomains
 dialect = "example"              # optional, a name registered in DIALECTS
-protocols = ["images", "image_edits"]  # optional, routes besides chat that its kind does not serve by itself
+protocols = ["images", "image_edits"]  # optional, routes besides chat and decisions that its kind does not serve by itself
 
 [image]                          # optional, what its image API can carry
 fields = ["size", "quality", "n"]
 output_formats = ["png", "webp"] # optional, when the models list formats that need more than a format name
 mask = "transparent"             # optional, which pixels of a mask change: "transparent" or "white"
 max_input_images = 1             # optional, when an edit carries fewer pictures than the models take
+may_return_links = true          # optional, when replies may hold links; generations then ask for the bytes
 
 [request.chat]
 rename = { "max_completion_tokens" = "max_tokens" }
@@ -169,8 +171,8 @@ into `[headers]`; they belong in the endpoint's `extra_headers` or API key.
 
 `[image]` describes an OpenAI-style image API, never a model: discovery takes a model's options from the public lists
 and reports the ones named here (`size`, `resolution`, `aspect_ratio`, `quality`, `output_format`, `background`, `n`).
-With `size` but no `aspect_ratio`, a ratio is sent as pixels. `response_format` stands for an API that may answer with
-links; generations then ask for the bytes. Without the table a model only generates and changes pictures. A vendor
+With `size` but no `aspect_ratio`, a ratio is sent as pixels, and a request that names both a ratio and a pixel size is
+a 400. Without the table a model only generates and changes pictures. A vendor
 whose models models.dev knows needs nothing else.
 
 ### Layers

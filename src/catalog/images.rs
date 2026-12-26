@@ -108,7 +108,7 @@ pub(super) fn carried(public: Option<&ImageSupport>, formats: &[String], api: Op
 	let when = |field: ImageField, values: &[String]| if api.carries(field) { values.to_vec() } else { Vec::new() };
 	ImageSupport {
 		aspect_ratios: if api.sizes_only() {
-			public.aspect_ratios.iter().filter(|ratio| pixel_size(ratio).is_some()).cloned().collect()
+			public.aspect_ratios.clone()
 		} else {
 			when(ImageField::AspectRatio, &public.aspect_ratios)
 		},

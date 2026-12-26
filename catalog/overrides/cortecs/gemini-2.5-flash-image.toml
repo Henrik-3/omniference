@@ -3,5 +3,6 @@ id = "gemini-2.5-flash-image"
 aliases = ["gemini-2-flash-image:latest"]
 
 # Cortecs refuses every `size` for it ("does not support resolution selection", verified live), so it cannot take a ratio.
+# `auto` keeps the public list's ratios out and is not reported itself, because pixels cannot say it.
 [image]
 aspect_ratios = ["auto"]
