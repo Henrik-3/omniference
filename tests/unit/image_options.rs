@@ -80,10 +80,7 @@ async fn openai_image_models_are_found_with_their_options() {
 	assert!(!image.aspect_ratios.contains(&"auto".to_string()), "pixels cannot say auto");
 	assert_eq!(image.qualities, ["auto", "low", "medium", "high", "xhigh", "max"]);
 	assert_eq!(image.backgrounds, ["auto", "transparent", "opaque"]);
-	assert!(
-		["png", "webp", "svg"].iter().all(|format| image.output_formats.contains(&(*format).to_string())),
-		"{image:?}"
-	);
+	assert_eq!(image.output_formats, ["png", "jpeg", "webp"], "SVG needs an author model of its own there");
 	assert_eq!(
 		(image.max_images, image.max_input_images, image.mask),
 		(Some(10), Some(16), Some(ImageMask::Transparent))

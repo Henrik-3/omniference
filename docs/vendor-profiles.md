@@ -130,6 +130,7 @@ protocols = ["images", "image_edits"]  # optional, routes besides chat that its 
 
 [image]                          # optional, what its image API can carry
 fields = ["size", "quality", "n"]
+output_formats = ["png", "webp"] # optional, when the models list formats that need more than a format name
 mask = "transparent"             # optional, which pixels of a mask change: "transparent" or "white"
 max_input_images = 1             # optional, when an edit carries fewer pictures than the models take
 
