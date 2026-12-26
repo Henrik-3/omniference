@@ -427,7 +427,9 @@ impl CatalogData {
 	/// The options of an image model whose provider lists none, from the public lists. `None` for other models and
 	/// for a provider that serves no image requests.
 	fn public_image_support(&self, provider: &ProviderConfig, model_id: &str, entry: &CatalogEntry) -> Option<ImageSupport> {
-		let makes_images = entry.output_modalities.contains(&Modality::Image) || entry.capabilities.contains(&ModelCapabilities::ImageGeneration);
+		// A model that calls tools and only happens to return pictures, such as Gemini Deep Research, is a chat model.
+		let returns_images = entry.output_modalities.contains(&Modality::Image) && !entry.capabilities.contains(&ModelCapabilities::Tools);
+		let makes_images = returns_images || entry.capabilities.contains(&ModelCapabilities::ImageGeneration);
 		if !makes_images || provider.route(Protocol::Images).is_none() {
 			return None;
 		}

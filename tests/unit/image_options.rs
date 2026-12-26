@@ -210,6 +210,11 @@ async fn google_models_need_a_file_only_for_what_no_list_names() {
 	assert_eq!((newest.mask, newest.layers), (Some(ImageMask::White), true));
 	assert_eq!(newest.upscale_resolutions, ["2K", "4K", "8K"]);
 
+	let mut research = DiscoveredModel::text("up", ProviderKind::Google, "deep-research", "Deep Research");
+	research.output_modalities = vec![Modality::Text, Modality::Image];
+	research.capabilities = vec![ModelCapabilities::Tools, ModelCapabilities::Reasoning];
+	assert_eq!(Catalog::from_env().unwrap().enrich_discovered_model(research, &google()).await.image, None, "it chats");
+
 	let mut gateway = provider(ProviderKind::OpenAICompat, "http://localhost", None);
 	assert_eq!(options(gateway.clone(), "gemini-nano-banana-3").await, None, "it serves no image requests");
 	gateway.endpoint.protocols = vec![Protocol::Images];
