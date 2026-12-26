@@ -24,7 +24,8 @@ adapter with the `openrouter` dialect (or the Responses part of the dialect its 
 `[request.responses]` rules and `[headers]` apply to it too. Its model discovery and image generation stay
 its own. Every OpenRouter adapter call (chat, discovery, images) sends the fixed app attribution headers
 `HTTP-Referer` (the repository URL) and `X-Title: Omniference`; a header of the same name in the endpoint
-`extra_headers` or, for chat, the profile `[headers]` replaces them. The Gemini adapter ignores profiles.
+`extra_headers` or, for chat, the profile `[headers]` replaces them. The Gemini adapter ignores profiles;
+only the image options that discovery reports for it come from the `[image]` table of `google.toml`.
 
 ## How a request passes through
 
@@ -52,7 +53,8 @@ earlier turns are sent back and `usage_cost` reads a provider-reported cost. Mes
 2. the profile whose `hosts` match the host of the base URL most closely, ignoring case (an entry
    starting with `.`, such as `.openai.azure.com`, matches every subdomain of it; an exact host beats
    such an entry, and a longer one beats a shorter one), else
-3. no vendor: the provider keeps the generic behaviour.
+3. no vendor: the provider keeps the generic behaviour. Only `[image]` still applies: the `OpenAI` kind gets the
+   table of `openai.toml` (so a ratio goes out as a pixel `size`) and the `Google` kind the one of `google.toml`.
 
 Two profiles that match a host equally closely, an unknown dialect name or an invalid rule fail registration with
 `ProviderRegistrationError::InvalidProfile`. Library users who build a `ModelRef` by hand call
@@ -135,6 +137,7 @@ output_formats = ["png", "webp"] # optional, when the models list formats that n
 mask = "transparent"             # optional, which pixels of a mask change: "transparent" or "white"
 max_input_images = 1             # optional, when an edit carries fewer pictures than the models take
 may_return_links = true          # optional, when replies may hold links; generations then ask for the bytes
+excluded_publishers = ["acme"]   # optional, publishers whose models only another API of the vendor serves
 
 [request.chat]
 rename = { "max_completion_tokens" = "max_tokens" }
@@ -172,7 +175,8 @@ into `[headers]`; they belong in the endpoint's `extra_headers` or API key.
 `[image]` describes an OpenAI-style image API, never a model: discovery takes a model's options from the public lists
 and reports the ones named here (`size`, `resolution`, `aspect_ratio`, `quality`, `output_format`, `background`, `n`).
 With `size` but no `aspect_ratio`, a ratio is sent as pixels, and a request that names both a ratio and a pixel size is
-a 400. Without the table a model only generates and changes pictures. A vendor
+a 400. A model of an excluded publisher (the first part of its models.dev `canonical_id`) reports no image options,
+because this API does not serve it (Azure's MAI models). Without the table a model only generates and changes pictures. A vendor
 whose models models.dev knows needs nothing else.
 
 ### Layers

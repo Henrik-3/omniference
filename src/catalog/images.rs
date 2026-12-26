@@ -20,7 +20,6 @@ pub(super) fn parse_openrouter_images(json: &str) -> anyhow::Result<Vec<(String,
 		.ok_or_else(|| anyhow::anyhow!("image model list has no `data`"))?;
 	Ok(models
 		.iter()
-		.filter(|model| model.get("supported_parameters").is_some_and(Value::is_object))
 		.filter_map(|model| Some((model.get("id")?.as_str()?.to_string(), openrouter_support(model))))
 		.collect())
 }
@@ -60,8 +59,8 @@ pub(crate) fn openrouter_inputs(model: &Value) -> Vec<&str> {
 	modalities.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect()
 }
 
-/// Indexes OpenRouter's list under every name another provider's model can be found by. A bare name that two models
-/// share finds neither.
+/// Indexes OpenRouter's list under every name another provider's model can be found by. A bare name shared by models
+/// with different options finds none of them.
 pub(super) fn index(listed: &[(String, ImageSupport)], modelsdev: &HashMap<CatalogKey, CatalogEntry>) -> ImageOptionIndex {
 	let mut index = ImageOptionIndex::with_capacity(listed.len() * 4);
 	let mut bare: HashMap<String, Option<&ImageSupport>> = HashMap::with_capacity(listed.len() * 2);

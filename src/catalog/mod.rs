@@ -174,7 +174,12 @@ impl Catalog {
 	}
 
 	pub async fn lookup(&self, provider: &ProviderConfig, model_id: &str, live_facts: Option<CatalogEntry>) -> Option<CatalogEntry> {
-		self.data.read().await.lookup_entry(provider, model_id, None, live_facts)
+		let model = ServedModel {
+			provider,
+			id: model_id,
+			source: None,
+		};
+		self.data.read().await.lookup_entry(model, live_facts)
 	}
 
 	/// [`Self::lookup`] for a model that serves `source_model` (a Bedrock inference profile, a Cortecs alias): when
@@ -188,11 +193,21 @@ impl Catalog {
 		live_facts: Option<CatalogEntry>,
 	) -> Option<CatalogEntry> {
 		let data = self.data.read().await;
-		let own = data.lookup_entry(provider, model_id, source_model, live_facts);
+		let model = ServedModel {
+			provider,
+			id: model_id,
+			source: source_model,
+		};
+		let own = data.lookup_entry(model, live_facts);
 		let Some(source) = source_model.filter(|_| own.as_ref().is_none_or(|entry| entry.pricing.is_none())) else {
 			return own;
 		};
-		match (data.catalog_entry(provider, source, None, None), own) {
+		let source = ServedModel {
+			id: source,
+			source: None,
+			..model
+		};
+		match (data.catalog_entry(source, None), own) {
 			(Some(base), Some(own)) => Some(base.merge(own)),
 			(base, own) => base.or(own),
 		}
@@ -395,10 +410,18 @@ fn apply_entry_to_model(model: &mut DiscoveredModel, entry: CatalogEntry) {
 	model.image = entry.image;
 }
 
+/// A model of one provider, with the model it serves when it is an alias or an inference profile.
+#[derive(Clone, Copy)]
+struct ServedModel<'a> {
+	provider: &'a ProviderConfig,
+	id: &'a str,
+	source: Option<&'a str>,
+}
+
 impl CatalogData {
-	fn lookup_entry(&self, provider: &ProviderConfig, model_id: &str, source_model: Option<&str>, live_facts: Option<CatalogEntry>) -> Option<CatalogEntry> {
-		let mut entry = self.catalog_entry(provider, model_id, source_model, live_facts).unwrap_or_default();
-		if let Some(pricing) = self.pricing_override(provider, model_id) {
+	fn lookup_entry(&self, model: ServedModel<'_>, live_facts: Option<CatalogEntry>) -> Option<CatalogEntry> {
+		let mut entry = self.catalog_entry(model, live_facts).unwrap_or_default();
+		if let Some(pricing) = self.pricing_override(model.provider, model.id) {
 			entry.pricing = Some(pricing);
 		}
 		(!entry.is_empty()).then_some(entry)
@@ -426,43 +449,69 @@ impl CatalogData {
 		]
 	}
 
-	fn catalog_entry(&self, provider: &ProviderConfig, model_id: &str, source_model: Option<&str>, live_facts: Option<CatalogEntry>) -> Option<CatalogEntry> {
-		let mut entry = live_facts.unwrap_or_default();
-		let listed_by_provider = entry.image.is_some();
-		for layer in self.layers(provider, model_id).into_iter().rev().flatten() {
-			entry = entry.merge(layer.clone());
-		}
+	/// The [layers](Self::layers) of a model, merged over `live_facts`.
+	fn merged_layers(&self, provider: &ProviderConfig, model_id: &str, live_facts: CatalogEntry) -> CatalogEntry {
+		self.layers(provider, model_id)
+			.into_iter()
+			.rev()
+			.flatten()
+			.fold(live_facts, |entry, layer| entry.merge(layer.clone()))
+	}
 
+	fn catalog_entry(&self, model: ServedModel<'_>, live_facts: Option<CatalogEntry>) -> Option<CatalogEntry> {
+		let live_facts = live_facts.unwrap_or_default();
+		let listed_by_provider = live_facts.image.is_some();
+		let mut entry = self.merged_layers(model.provider, model.id, live_facts);
 		if !listed_by_provider {
-			let kind = &provider.endpoint.kind;
-			let served = provider.route(Protocol::Images).is_some()
-				&& (*kind != ProviderKind::Bedrock || crate::adapters::bedrock::generates_images(source_model.unwrap_or(model_id)));
-			// Only the host knows what its own adapter for a custom kind serves, and an override is how it says so.
-			let own = entry.image.take().filter(|_| served || matches!(kind, ProviderKind::Custom(_)));
-			let public = served.then(|| self.public_image_support(provider, model_id, source_model, &entry)).flatten();
-			entry.image = ImageSupport::layered(own, public);
-			let sizes_only = providers::image_api(provider).is_some_and(providers::ImageApi::sizes_only);
-			if let Some(image) = entry.image.as_mut().filter(|_| sizes_only) {
-				image.aspect_ratios.retain(|ratio| images::pixel_size(ratio).is_some());
-			}
+			entry.image = self.image_support(model, &entry);
 		}
-		entry.pricing = entry.pricing.map(|pricing| pricing.in_region(provider.endpoint.options.region.as_deref()));
+		entry.pricing = entry.pricing.map(|pricing| pricing.in_region(model.provider.endpoint.options.region.as_deref()));
 		(!entry.is_empty()).then_some(entry)
 	}
 
+	/// The image options of a model whose provider lists none: its own override, the one of the model it serves, then the
+	/// public lists. `None` when the provider serves no image requests for it.
+	fn image_support(&self, model: ServedModel<'_>, entry: &CatalogEntry) -> Option<ImageSupport> {
+		let provider = model.provider;
+		let kind = &provider.endpoint.kind;
+		let api = providers::image_api(provider);
+		let source = model
+			.source
+			.map(|source| self.merged_layers(provider, source, CatalogEntry::default()))
+			.unwrap_or_default();
+		let canonical_id = entry.canonical_id.as_deref().or(source.canonical_id.as_deref());
+		let served = provider.route(Protocol::Images).is_some()
+			&& (*kind != ProviderKind::Bedrock || crate::adapters::bedrock::generates_images(model.source.unwrap_or(model.id)))
+			&& !api.zip(canonical_id).is_some_and(|(api, canonical_id)| api.excludes(canonical_id));
+		// Only the host knows what its own adapter for a custom kind serves, and an override is how it says so.
+		if !served && !matches!(kind, ProviderKind::Custom(_)) {
+			return None;
+		}
+		let own = ImageSupport::layered(entry.image.clone(), source.image);
+		let public = served.then(|| self.public_image_support(model, canonical_id, entry)).flatten();
+		let mut image = ImageSupport::layered(own, public)?;
+		if api.is_some_and(providers::ImageApi::sizes_only) {
+			image.aspect_ratios.retain(|ratio| images::pixel_size(ratio).is_some());
+		}
+		Some(image)
+	}
+
 	/// The options of an image model whose provider lists none, from the public lists. `None` for other models.
-	fn public_image_support(&self, provider: &ProviderConfig, model_id: &str, source_model: Option<&str>, entry: &CatalogEntry) -> Option<ImageSupport> {
+	fn public_image_support(&self, model: ServedModel<'_>, canonical_id: Option<&str>, entry: &CatalogEntry) -> Option<ImageSupport> {
+		let provider = model.provider;
+		let generates = entry.capabilities.contains(&ModelCapabilities::ImageGeneration);
 		// A model that calls tools and only happens to return pictures, such as Gemini Deep Research, is a chat model.
 		let returns_images = entry.output_modalities.contains(&Modality::Image) && !entry.capabilities.contains(&ModelCapabilities::Tools);
-		let makes_images = returns_images || entry.capabilities.contains(&ModelCapabilities::ImageGeneration);
-		if !makes_images {
+		if !generates && !returns_images {
 			return None;
 		}
 		if provider.endpoint.kind == ProviderKind::OpenRouter {
-			// The public list is its own: a model it leaves out is a chat model that can return pictures.
-			return self.image_options.get(&normalize_model_id(model_id)).cloned();
+			// The public list is its own: a model it leaves out is a chat model that can return pictures, unless models.dev
+			// or OpenRouter says that it is an image model.
+			let listed = self.image_options.get(&normalize_model_id(model.id)).cloned();
+			return listed.or_else(|| generates.then(ImageSupport::default));
 		}
-		let names: Vec<&str> = entry.canonical_id.as_deref().into_iter().chain(source_model).chain([model_id]).collect();
+		let names: Vec<&str> = canonical_id.into_iter().chain(model.source).chain([model.id]).collect();
 		let edits = entry.input_modalities.contains(&Modality::Image) && provider.route(Protocol::ImageEdits).is_some();
 		Some(images::carried(images::find(&self.image_options, &names), &entry.image_formats, providers::image_api(provider), edits))
 	}

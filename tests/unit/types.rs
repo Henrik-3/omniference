@@ -188,7 +188,7 @@ fn discovered_model_text_sets_expected_defaults() {
 
 #[cfg(test)]
 mod image_output_tests {
-	use omniference::types::{ImageMask, ImageOutput, ImageSupport};
+	use omniference::types::{ImageMask, ImageOutput, ImageSupport, ImageTool};
 
 	#[test]
 	fn image_support_fills_in_the_options_a_catalog_file_leaves_out() {
@@ -200,6 +200,23 @@ mod image_output_tests {
 		};
 		assert_eq!(support, expected);
 		assert_eq!(serde_json::from_value::<ImageSupport>(serde_json::to_value(&support).unwrap()).unwrap(), expected);
+	}
+
+	#[test]
+	fn image_support_keeps_its_own_options_over_the_fallback() {
+		let own: ImageSupport = serde_json::from_value(serde_json::json!({"tool": "remove_background", "qualities": ["high"]})).unwrap();
+		assert_eq!(own.tool, Some(ImageTool::RemoveBackground));
+		let fallback = ImageSupport {
+			qualities: vec!["low".to_string()],
+			max_images: Some(4),
+			tool: Some(ImageTool::Unknown),
+			..ImageSupport::default()
+		};
+		let expected = ImageSupport {
+			max_images: Some(4),
+			..own.clone()
+		};
+		assert_eq!(own.or(fallback), expected);
 	}
 
 	#[test]

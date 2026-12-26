@@ -21,7 +21,7 @@ fn provider(kind: ProviderKind, base_url: &str, vendor: Option<&str>) -> Provide
 	config
 }
 
-/// The options `provider`'s model `id` gets from the catalog, `inputs` being what the provider says it reads.
+/// The options an image model called `id` gets from the catalog at `provider`.
 async fn options(provider: ProviderConfig, id: &str) -> Option<ImageSupport> {
 	let provider = resolve_provider(provider).unwrap();
 	let mut model = DiscoveredModel::text("up", provider.endpoint.kind.clone(), id, id);
@@ -93,7 +93,10 @@ async fn openai_image_models_are_found_with_their_options() {
 async fn cortecs_image_models_are_found_with_the_options_its_api_carries() {
 	let mut upstream = FakeUpstream::start(|request| {
 		let image = |id: &str, tags: &[&str], inputs: &[&str]| json!({"id": id, "tags": tags, "input_modalities": inputs, "output_modalities": ["image"]});
-		let mut data = vec![json!({"id": "kimi", "tags": ["Instruct"], "input_modalities": ["text"], "output_modalities": ["text"]})];
+		let chat = |id: &str| json!({"id": id, "tags": ["Instruct"], "input_modalities": ["text"], "output_modalities": ["text"]});
+		let mut chat_alias = chat("gpt:latest");
+		chat_alias["resolved_model"] = json!("gpt-5.4");
+		let mut data = vec![chat("kimi"), chat_alias];
 		if request.uri.contains("tag=all") {
 			data.push(image("gemini-3.1-flash-image", &["Image-Gen", "Image-Edit"], &["text", "image"]));
 			data.push(image("gemini-2.5-flash-image", &["Image-Gen", "Image-Edit"], &["text", "image"]));
@@ -101,6 +104,9 @@ async fn cortecs_image_models_are_found_with_the_options_its_api_carries() {
 			data.push(image("stable-diffusion-xl-base-1.0", &["Image-Gen"], &["text"]));
 			let mut alias = image("flux-2:latest", &["Image-Gen"], &["text"]);
 			alias["resolved_model"] = json!("flux-2-klein-4b");
+			data.push(alias);
+			let mut alias = image("gemini-image:latest", &["Image-Gen", "Image-Edit"], &["text", "image"]);
+			alias["resolved_model"] = json!("gemini-2.5-flash-image");
 			data.push(alias);
 		}
 		Reply::json(json!({"object": "list", "data": data}))
@@ -111,7 +117,12 @@ async fn cortecs_image_models_are_found_with_the_options_its_api_carries() {
 	assert!(upstream.requests().iter().any(|request| request.uri.contains("tag=all")));
 	assert_eq!(image("kimi"), None);
 
+	let chat_alias = models.iter().find(|model| model.id == "up/gpt:latest").unwrap();
+	assert_eq!(chat_alias.source_model.as_deref(), Some("gpt-5.4"), "only the second list names it");
+	assert!(chat_alias.pricing.is_some());
+
 	assert!(image("gemini-2.5-flash-image").unwrap().aspect_ratios.is_empty(), "Cortecs takes no size for it");
+	assert_eq!(image("gemini-image:latest"), image("gemini-2.5-flash-image"), "an alias has its model's file");
 	let gemini = image("gemini-3.1-flash-image").unwrap();
 	assert!(gemini.aspect_ratios.contains(&"16:9".to_string()), "{gemini:?}");
 	assert_eq!(
@@ -285,6 +296,9 @@ async fn azure_models_take_what_the_openai_api_carries() {
 		assert_eq!(image.qualities, ["low", "medium", "high"], "{retired_at_openai}");
 		assert_eq!((image.max_images, image.max_input_images), (Some(10), Some(16)), "{retired_at_openai}");
 	}
+	for served_elsewhere in ["mai-image-2.6", "mai-image-2.7-flash"] {
+		assert_eq!(options(azure.clone(), served_elsewhere).await, None, "only `/mai/v1` serves {served_elsewhere}");
+	}
 	let unlisted = options(azure, "my-deployment").await.unwrap();
 	assert_eq!((unlisted.max_input_images, unlisted.aspect_ratios.len()), (Some(1), 0));
 }
@@ -346,6 +360,27 @@ async fn a_model_without_a_prompt_is_a_tool() {
 		Some(ImageSupport::default()),
 		"it can be asked for a picture, whatever its options"
 	);
+}
+
+#[tokio::test]
+async fn openrouter_image_models_without_listed_options_still_take_requests() {
+	let openrouter = provider(ProviderKind::OpenRouter, "https://openrouter.ai/api", None);
+	assert_eq!(options(openrouter.clone(), "some/new-image").await, Some(ImageSupport::default()));
+	let mut chat = DiscoveredModel::text("up", ProviderKind::OpenRouter, "some/chat", "some/chat");
+	chat.output_modalities = vec![Modality::Text, Modality::Image];
+	let catalog = Catalog::from_env().unwrap();
+	assert_eq!(
+		catalog.enrich_discovered_model(chat, &openrouter).await.image,
+		None,
+		"it only happens to return pictures"
+	);
+
+	let list = json!({"data": [{"id": "some/undescribed-tool", "architecture": {"input_modalities": ["image"]}}]});
+	catalog.replace_openrouter_images_json(&list.to_string()).await.unwrap();
+	let mut tool = DiscoveredModel::text("up", ProviderKind::OpenRouter, "some/undescribed-tool", "tool");
+	tool.output_modalities = vec![Modality::Image];
+	let image = catalog.enrich_discovered_model(tool, &openrouter).await.image.unwrap();
+	assert_eq!(image.tool, Some(ImageTool::Unknown));
 }
 
 #[tokio::test]

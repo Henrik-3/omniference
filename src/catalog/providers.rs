@@ -200,12 +200,21 @@ pub struct ImageApi {
 	/// Whether it may answer with links, so that generations ask for the bytes with `response_format`.
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub may_return_links: bool,
+	/// Publishers (as in models.dev's `canonical_id`) whose models the vendor serves only through another API.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub excluded_publishers: Vec<String>,
 }
 
 impl ImageApi {
 	#[must_use]
 	pub fn carries(&self, field: ImageField) -> bool {
 		self.fields.contains(&field)
+	}
+
+	pub(crate) fn excludes(&self, canonical_id: &str) -> bool {
+		canonical_id
+			.split_once('/')
+			.is_some_and(|(publisher, _)| self.excluded_publishers.iter().any(|excluded| excluded == publisher))
 	}
 
 	/// Whether an aspect ratio has to go out as a pixel size.
