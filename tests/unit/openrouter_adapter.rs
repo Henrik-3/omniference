@@ -622,7 +622,7 @@ async fn openrouter_images_with_an_own_key_report_the_upstream_cost_and_their_to
 			"cost": 0,
 			"is_byok": true,
 			"cost_details": {"upstream_inference_cost": 0.0382035},
-			"completion_tokens_details": {"reasoning_tokens": 613, "image_tokens": 1120}
+			"completion_tokens_details": {"reasoning_tokens": 600, "image_tokens": 1120}
 		}
 	})))
 	.await;
@@ -642,6 +642,34 @@ async fn openrouter_images_with_an_own_key_report_the_upstream_cost_and_their_to
 
 	assert_eq!((usage.input_tokens, usage.output_tokens, usage.output_text_tokens), (4, 1733, 613));
 	assert_eq!(usage.provider_cost, Some(0.0382035));
+}
+
+#[tokio::test]
+async fn image_usage_counts_that_are_null_are_read_as_absent() {
+	let upstream = FakeUpstream::always(Reply::json(json!({
+		"data": [{"b64_json": "AQID"}],
+		"usage": {
+			"input_tokens": null, "prompt_tokens": 4,
+			"output_tokens": null, "completion_tokens": 1733,
+			"completion_tokens_details": {"reasoning_tokens": 600, "image_tokens": null}
+		}
+	})))
+	.await;
+	let request = ImageRequestIR {
+		request_id: None,
+		model: ir(&upstream.base_url(), vec![]).model,
+		operation: ImageOperation::Generate,
+		prompt: "a grey dot".to_string(),
+		input_images: Vec::new(),
+		mask: None,
+		options: ImageOptions::default(),
+		raw_request: None,
+		metadata: std::collections::BTreeMap::new(),
+	};
+
+	let usage = OpenRouterAdapter.execute_image(request).await.unwrap().usage;
+
+	assert_eq!((usage.input_tokens, usage.output_tokens, usage.output_text_tokens), (4, 1733, 600));
 }
 
 #[tokio::test]

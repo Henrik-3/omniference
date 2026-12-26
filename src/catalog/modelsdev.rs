@@ -1,5 +1,5 @@
 use super::convert::raw_to_entry;
-use super::raw::{RawCatalogEntry, RawCost, RawCostTier, RawModalities, RawProvider, RawReasoningOption, RawTierSelector};
+use super::raw::{RawCatalogEntry, RawCost, RawCostTier, RawModalities, RawProvider, RawReasoningOption, RawTierFactor, RawTierSelector};
 use super::schema::{CatalogEntry, ContextTier, PricingRates, RegionMultiplier, ServiceTierPricing, TimeWindow, Weekday};
 use crate::types::{Modality, ProviderKind};
 use serde_json::Value;
@@ -107,8 +107,9 @@ fn coarse_modalities(values: Option<&Value>) -> Vec<String> {
 // shortcut: per-image and per-output-second prices and batch multipliers are not read: the pricing
 // model has no such rates; map them when it does (batch: HEN-145).
 fn v2_cost(cost: &Value) -> RawCost {
-	let side = |pointer: &str| cost.pointer(pointer).filter(|side| side.get("unit").is_none());
+	let side = |pointer: &str| token_priced(cost, pointer);
 	let price = |side: Option<&Value>| side.and_then(|side| side.get("price")).and_then(Value::as_f64);
+	let image_output = image_token_price(cost);
 	let unit_price = |pointer: &str, unit: &str| {
 		cost.pointer(pointer)
 			.filter(|side| side.get("unit").and_then(Value::as_str) == Some(unit))
@@ -121,13 +122,13 @@ fn v2_cost(cost: &Value) -> RawCost {
 		rates: PricingRates {
 			input: price(text_input),
 			// Only image models price image output by the token, and their output tokens are image tokens.
-			output: price(side("/image/output")).or(price(text_output)),
+			output: image_output.or(price(text_output)),
 			optional: super::schema::OptionalRates {
 				cache_read: text_input.and_then(cache_read),
 				cache_write: text_input.and_then(cache_write),
 				cache_write_1h: text_input.and_then(cache_write_1h),
 				reasoning: text_output.and_then(|output| output.get("reasoning")).and_then(Value::as_f64),
-				output_text: price(side("/image/output")).and(price(text_output)),
+				output_text: image_output.and(price(text_output)),
 				input_audio: price(side("/audio/input")),
 				output_audio: price(side("/audio/output")),
 				per_audio_second: unit_price("/audio/input", "second").or_else(|| unit_price("/audio/input", "minute").map(|per_minute| per_minute / 60.0)),
@@ -155,6 +156,15 @@ fn v2_cost(cost: &Value) -> RawCost {
 		raw.rates.output.get_or_insert(0.0);
 	}
 	raw
+}
+
+/// The prices at `pointer` when they are per token.
+fn token_priced<'a>(cost: &'a Value, pointer: &str) -> Option<&'a Value> {
+	cost.pointer(pointer).filter(|side| side.get("unit").is_none())
+}
+
+fn image_token_price(cost: &Value) -> Option<f64> {
+	token_priced(cost, "/image/output")?.get("price")?.as_f64()
 }
 
 /// Implicit cache prices, else explicit ones (providers that cache only on request list those alone).
@@ -204,9 +214,9 @@ fn apply_override_price(pointer: &str, over: &Value, image_priced: bool, rates: 
 }
 
 fn for_each_price_override(cost: &Value, mut on_override: impl FnMut(&Value, &dyn Fn(&mut PricingRates))) {
-	let image_priced = cost.pointer("/image/output").is_some_and(|side| side.get("unit").is_none() && side.get("price").is_some_and(Value::is_number));
+	let image_priced = image_token_price(cost).is_some();
 	for pointer in ["/text/input", "/text/output", "/audio/input", "/audio/output"] {
-		let Some(side) = cost.pointer(pointer).filter(|side| side.get("unit").is_none()) else {
+		let Some(side) = token_priced(cost, pointer) else {
 			continue;
 		};
 		for over in side.get("overrides").and_then(Value::as_array).into_iter().flatten() {
@@ -266,7 +276,7 @@ fn service_tier_of(when: &Value) -> Option<(&str, Option<u32>)> {
 }
 
 /// Service tier multipliers with a single factor and no other condition.
-fn service_tier_factors(cost: &Value) -> BTreeMap<String, f64> {
+fn service_tier_factors(cost: &Value) -> BTreeMap<String, RawTierFactor> {
 	cost.get("multipliers")
 		.and_then(Value::as_array)
 		.into_iter()
@@ -275,7 +285,8 @@ fn service_tier_factors(cost: &Value) -> BTreeMap<String, f64> {
 			let (tier, None) = service_tier_of(multiplier.get("when")?)? else {
 				return None;
 			};
-			Some((tier.to_string(), multiplier.get("factor").and_then(modality_factor)?.0))
+			let (factor, modalities) = multiplier.get("factor").and_then(modality_factor)?;
+			Some((tier.to_string(), RawTierFactor { factor, modalities }))
 		})
 		.collect()
 }

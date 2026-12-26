@@ -1476,6 +1476,33 @@ mod gemini_interactions {
 	}
 
 	#[tokio::test]
+	async fn chat_reports_the_image_tokens_of_a_modality_breakdown() {
+		for (breakdown, expected) in [
+			(json!([{"modality": "text", "tokens": 5}]), Some(0)),
+			(json!([{"modality": "image", "tokens": 4}, {"modality": "text", "tokens": 1}]), Some(4)),
+			(json!(null), None),
+		] {
+			let upstream = FakeUpstream::always(Reply::json(json!({
+				"status": "completed",
+				"steps": [{"type": "model_output", "content": [{"type": "text", "text": "Hi"}]}],
+				"usage": {"total_output_tokens": 5, "output_tokens_by_modality": breakdown}
+			})))
+			.await;
+			let events: Vec<_> = GeminiAdapter
+				.execute_chat(request(upstream.base_url(), false), CancellationToken::new())
+				.await
+				.unwrap()
+				.collect()
+				.await;
+			let image_tokens = events.iter().find_map(|event| match event {
+				StreamEvent::OpenAIMetadata { completion_tokens_details, .. } => completion_tokens_details.as_ref().map(|details| details.image_tokens),
+				_ => None,
+			});
+			assert_eq!(image_tokens, Some(expected));
+		}
+	}
+
+	#[tokio::test]
 	async fn image_masks_and_upscaling_use_the_beta_fields() {
 		let reply = json!({"status": "completed", "steps": [{"type": "model_output", "content": [{"type": "image", "mime_type": "image/png", "data": "AQID"}]}]});
 		let mut upstream = FakeUpstream::always(Reply::json(reply)).await;
@@ -1544,6 +1571,13 @@ mod gemini_interactions {
 			resolution: Some("2K".to_string()),
 			..Default::default()
 		};
+		let other_ratio = ImageOptions {
+			size: Some("1024x1024".to_string()),
+			aspect_ratio: Some("16:9".to_string()),
+			..Default::default()
+		};
+		let mut numeric_resolution = request(ImageOperation::Generate, "a", ImageOptions::default());
+		numeric_resolution.raw_request = json!({"resolution": 1024}).as_object().cloned();
 		let refused = [
 			masked_svg,
 			mask_without_image,
@@ -1551,6 +1585,8 @@ mod gemini_interactions {
 			request(ImageOperation::Upscale, "sharper", ImageOptions::default()),
 			request(ImageOperation::Upscale, "", svg_options()),
 			request(ImageOperation::Generate, "a", both_sizes),
+			request(ImageOperation::Generate, "a", other_ratio),
+			numeric_resolution,
 		];
 		for request in refused {
 			let error = GeminiAdapter.execute_image(request).await.unwrap_err();

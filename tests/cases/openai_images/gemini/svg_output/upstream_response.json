@@ -1,0 +1,30 @@
+{
+	"id": "int_image_svg",
+	"status": "completed",
+	"steps": [
+		{
+			"type": "model_output",
+			"content": [
+				{
+					"type": "image",
+					"mime_type": "image/svg+xml",
+					"data": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4="
+				},
+				{
+					"type": "image",
+					"mime_type": "image/png",
+					"data": "iVBORw0KGgo="
+				}
+			]
+		}
+	],
+	"usage": {
+		"total_input_tokens": 9,
+		"total_output_tokens": 2680,
+		"total_thought_tokens": 100,
+		"output_tokens_by_modality": [
+			{ "modality": "text", "tokens": 1000 },
+			{ "modality": "image", "tokens": 1680 }
+		]
+	}
+}

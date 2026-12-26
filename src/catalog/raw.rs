@@ -1,6 +1,7 @@
 use super::schema::{PricingRates, RegionMultiplier, ServiceTierPricing, TimeWindow};
-use std::collections::BTreeMap;
+use crate::types::Modality;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RawCost {
@@ -16,9 +17,17 @@ pub struct RawCost {
 	pub service_tiers: BTreeMap<String, ServiceTierPricing>,
 	/// Service tiers priced as a factor on the token rates, context tiers included.
 	#[serde(default)]
-	pub service_tier_factors: BTreeMap<String, f64>,
+	pub service_tier_factors: BTreeMap<String, RawTierFactor>,
 	#[serde(default)]
 	pub regions: Vec<RegionMultiplier>,
+}
+
+/// A factor on the token rates of `modalities`, or on all of them when empty.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct RawTierFactor {
+	pub factor: f64,
+	#[serde(default)]
+	pub modalities: Vec<Modality>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

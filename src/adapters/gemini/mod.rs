@@ -191,6 +191,7 @@ impl GeminiAdapter {
 					audio_tokens: 0,
 					accepted_prediction_tokens: 0,
 					rejected_prediction_tokens: 0,
+					image_tokens: usage.image_output_tokens(),
 				}),
 			},
 		]

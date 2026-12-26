@@ -1,9 +1,12 @@
 //! Image generation, editing, SVG layering and upscaling through the Interactions API.
 
 use super::GeminiAdapter;
-use crate::adapters::{AdapterError, ChatAdapter};
 use crate::adapters::common::image::output_image;
-use crate::types::{GeminiInteraction, GeminiInteractionContent, GeminiInteractionStep, GeminiInteractionUsage, ImageOperation, ImageRequestIR, ImageResponse, ImageUsage};
+use crate::adapters::{AdapterError, ChatAdapter};
+use crate::types::{
+	GeminiInteraction, GeminiInteractionContent, GeminiInteractionStep, GeminiInteractionUsage, ImageOperation, ImageRequestIR, ImageResponse, ImageUsage,
+	image_media_type,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{Value, json};
 
@@ -69,6 +72,13 @@ fn request_body(model: String, request: &ImageRequestIR) -> Result<(Value, bool)
 	if options.quality.is_some() {
 		return Err(AdapterError::invalid("Gemini Interactions does not support image quality"));
 	}
+	// The skin leaves values of another type in the raw body, which Gemini does not get.
+	for name in ["resolution", "aspect_ratio"] {
+		let raw = request.raw_request.as_ref().and_then(|raw| raw.get(name));
+		if raw.is_some_and(|value| !value.is_null() && !value.is_string()) {
+			return Err(AdapterError::invalid(format!("`{name}` must be a string")));
+		}
+	}
 	if options.size.is_some() && options.resolution.is_some() {
 		return Err(AdapterError::invalid("set either the image size or the resolution, not both"));
 	}
@@ -106,6 +116,12 @@ fn request_body(model: String, request: &ImageRequestIR) -> Result<(Value, bool)
 	}
 
 	let (image_size, derived_ratio) = image_size(options.resolution.as_deref().or(options.size.as_deref()))?;
+	match (options.aspect_ratio.as_deref(), derived_ratio) {
+		(Some(ratio), Some(derived)) if ratio != derived => {
+			return Err(AdapterError::invalid(format!("the image size has the aspect ratio {derived}, not {ratio}")));
+		}
+		_ => {}
+	}
 	let mut response_format = json!({"type": "image"});
 	for (name, value) in [
 		("mime_type", format.and_then(OutputFormat::mime_type)),
@@ -143,17 +159,8 @@ fn request_body(model: String, request: &ImageRequestIR) -> Result<(Value, bool)
 
 /// Google bills text and thinking apart from image tokens; without a breakdown only the thinking is known to be text.
 fn text_tokens(usage: &GeminiInteractionUsage) -> u64 {
-	let thoughts = u64::from(usage.total_thought_tokens);
-	if usage.output_tokens_by_modality.is_empty() {
-		return thoughts;
-	}
-	let image: u64 = usage
-		.output_tokens_by_modality
-		.iter()
-		.filter(|count| count.modality.eq_ignore_ascii_case("image"))
-		.map(|count| u64::from(count.tokens))
-		.sum();
-	u64::from(usage.total_output_tokens).saturating_sub(image) + thoughts
+	let text = usage.image_output_tokens().map_or(0, |image| usage.total_output_tokens.saturating_sub(image));
+	u64::from(text) + u64::from(usage.total_thought_tokens)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -175,10 +182,10 @@ impl OutputFormat {
 }
 
 fn output_format(format: &str) -> Result<OutputFormat, AdapterError> {
-	match format.to_ascii_lowercase().as_str() {
-		"jpg" | "jpeg" | "image/jpeg" => Ok(OutputFormat::Jpeg),
-		"png" | "image/png" => Ok(OutputFormat::Png),
-		"svg" | "image/svg+xml" => Ok(OutputFormat::Svg),
+	match image_media_type(format).as_str() {
+		"image/jpeg" => Ok(OutputFormat::Jpeg),
+		"image/png" => Ok(OutputFormat::Png),
+		"image/svg+xml" => Ok(OutputFormat::Svg),
 		_ => Err(AdapterError::invalid(format!("unsupported Gemini image output format: {format}"))),
 	}
 }

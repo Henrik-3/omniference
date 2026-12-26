@@ -2,8 +2,8 @@ use crate::skins::common::context::{Metadata, SkinContext, request_metadata};
 use crate::skins::common::{SkinInputError, dispatch_non_chat};
 use crate::skins::openai::errors::{invalid_body, openai_error_response};
 use crate::types::{
-	EmbeddingInput, EmbeddingRequestIR, ImageInput, ImageOperation, ImageOptions, ImageOutput, ImageRequestIR, ImageResponse, ModelOperation, ModelRef, OcrDocument, OcrRequestIR,
-	Protocol, ProviderKind, RerankRequestIR,
+	EmbeddingInput, EmbeddingRequestIR, ImageInput, ImageOperation, ImageOptions, ImageOutput, ImageRequestIR, ImageResponse, ModelOperation, ModelRef, OcrDocument,
+	OcrRequestIR, Protocol, ProviderKind, RerankRequestIR, image_media_type,
 };
 use axum::extract::{State, multipart::Multipart};
 use axum::http::StatusCode;
@@ -183,9 +183,9 @@ struct ImageFields {
 	n: Option<u32>,
 	#[serde(default)]
 	size: Option<String>,
-	#[serde(default)]
+	#[serde(default, deserialize_with = "text_only")]
 	resolution: Option<String>,
-	#[serde(default)]
+	#[serde(default, deserialize_with = "text_only")]
 	aspect_ratio: Option<String>,
 	#[serde(default)]
 	quality: Option<String>,
@@ -311,7 +311,7 @@ impl OpenAIImagesSkin {
 		let wants_svg = body
 			.get("output_format")
 			.and_then(Value::as_str)
-			.is_some_and(|format| format.eq_ignore_ascii_case("svg") || format.eq_ignore_ascii_case("image/svg+xml"));
+			.is_some_and(|format| image_media_type(format) == "image/svg+xml");
 		dispatch_non_chat(
 			ctx,
 			body,
@@ -349,16 +349,23 @@ fn render_images(response: ImageResponse) -> Value {
 		.duration_since(std::time::UNIX_EPOCH)
 		.map_or(0, |elapsed| elapsed.as_secs());
 	let usage = &response.usage;
-	let format = response.images.first().map(|image| image.media_type.trim_start_matches("image/").trim_end_matches("+xml"));
 	json!({
 		"created": created,
-		"output_format": format,
+		"output_format": response.images.first().map(ImageOutput::format),
 		"data": response.images.iter().map(|image| json!({"b64_json": BASE64.encode(&image.bytes)})).collect::<Vec<_>>(),
 		"usage": {
 			"input_tokens": usage.input_tokens,
 			"output_tokens": usage.output_tokens,
 			"total_tokens": usage.input_tokens + usage.output_tokens,
 		},
+	})
+}
+
+/// A value of another type stays in the raw body for the adapter to forward or refuse.
+fn text_only<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+	Ok(match Value::deserialize(deserializer)? {
+		Value::String(text) => Some(text),
+		_ => None,
 	})
 }
 

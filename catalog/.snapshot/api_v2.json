@@ -171742,6 +171742,88 @@
         "name": "Nano Banana 2.1",
         "type": "image"
       },
+      "gemini-nano-banana-3": {
+        "capabilities": {
+          "reasoning": {
+            "default": {
+              "type": "effort",
+              "value": "medium"
+            },
+            "effort": [
+              "minimal",
+              "medium",
+              "high"
+            ],
+            "supported": true
+          },
+          "tools": {
+            "supported": false
+          }
+        },
+        "cost": {
+          "image": {
+            "output": {
+              "price": 30
+            }
+          },
+          "multipliers": [
+            {
+              "factor": {
+                "image": 0.5,
+                "text": 0.5
+              },
+              "when": {
+                "batch": {
+                  "equals": true
+                }
+              }
+            }
+          ],
+          "text": {
+            "input": {
+              "price": 1.5
+            },
+            "output": {
+              "price": 7.5
+            }
+          },
+          "web_search": {
+            "price": 14
+          }
+        },
+        "id": "gemini-nano-banana-3",
+        "limit": {
+          "context": 131072,
+          "output": 65536
+        },
+        "modalities": {
+          "input": [
+            "text",
+            "image/png",
+            "image/jpeg",
+            "image/webp",
+            "image/heic",
+            "image/heif",
+            "video/mp4",
+            "video/mpeg",
+            "video/mov",
+            "video/avi",
+            "video/x-flv",
+            "video/mpg",
+            "video/webm",
+            "video/wmv",
+            "video/3gpp"
+          ],
+          "output": [
+            "text",
+            "image/png",
+            "image/jpeg",
+            "image/svg+xml"
+          ]
+        },
+        "name": "Nano Banana 3",
+        "type": "image"
+      },
       "gemini-omni-1.1-flash": {
         "capabilities": {
           "reasoning": {

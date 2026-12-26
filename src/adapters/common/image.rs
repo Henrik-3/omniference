@@ -1,5 +1,5 @@
 use crate::adapters::AdapterError;
-use crate::types::{ImageInput, ImageOutput, ImageResponse, ImageUsage};
+use crate::types::{ImageInput, ImageOutput, ImageResponse, ImageUsage, image_media_type};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{Value, json};
 
@@ -19,12 +19,7 @@ pub(crate) fn output_image(item: &Value, format: Option<&str>) -> Result<ImageOu
 		.or_else(|| item.get("media_type"))
 		.and_then(Value::as_str)
 		.map(str::to_string)
-		.unwrap_or_else(|| match format {
-			Some("svg") => "image/svg+xml".to_string(),
-			Some("jpg") => "image/jpeg".to_string(),
-			Some(format) => format!("image/{format}"),
-			None => "image/png".to_string(),
-		});
+		.unwrap_or_else(|| image_media_type(format.unwrap_or("png")));
 	let data = item
 		.get("b64_json")
 		.or_else(|| item.get("data"))
@@ -49,17 +44,19 @@ pub(crate) fn response_from_openai(value: &Value, input_images: u32) -> Result<I
 	}
 	let usage = value.get("usage").unwrap_or(&Value::Null);
 	// OpenRouter counts image requests in the Chat Completions fields.
-	let tokens = |images: &str, chat: &str| token_count(usage.get(images).or_else(|| usage.get(chat)));
-	let output_tokens = tokens("output_tokens", "completion_tokens");
-	let output_text_tokens = match usage.pointer("/completion_tokens_details/image_tokens") {
+	let count = |pointer: &str| usage.pointer(pointer).filter(|count| !count.is_null());
+	let tokens = |images: &str, chat: &str| token_count(count(images).or_else(|| count(chat)));
+	let output_tokens = tokens("/output_tokens", "/completion_tokens");
+	let output_text_tokens = match count("/completion_tokens_details/image_tokens") {
 		Some(image_tokens) => output_tokens.saturating_sub(token_count(Some(image_tokens))),
-		None => token_count(usage.pointer("/output_tokens_details/text_tokens")),
+		// Without a split only the thinking is known to be text.
+		None => tokens("/output_tokens_details/text_tokens", "/completion_tokens_details/reasoning_tokens"),
 	};
 	Ok(ImageResponse {
 		images,
 		raw: None,
 		usage: ImageUsage {
-			input_tokens: tokens("input_tokens", "prompt_tokens"),
+			input_tokens: tokens("/input_tokens", "/prompt_tokens"),
 			output_tokens,
 			output_text_tokens,
 			input_images,

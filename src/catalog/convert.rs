@@ -1,5 +1,5 @@
-use super::raw::{RawCatalogEntry, RawCost, RawCostTier};
-use super::schema::{CatalogEntry, ContextTier, Limits, ModelPricing, ServiceTierPricing};
+use super::raw::{RawCatalogEntry, RawCost, RawCostTier, RawTierFactor};
+use super::schema::{CatalogEntry, ContextTier, Limits, ModelPricing, PricingRates, ServiceTierPricing};
 use crate::types::{Modality, ModelCapabilities, ReasoningBudget};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -107,23 +107,24 @@ fn cost_to_pricing(cost: RawCost) -> Option<ModelPricing> {
 		regions: cost.regions,
 	};
 	for (name, factor) in cost.service_tier_factors {
-		let tier = scaled_service_tier(&pricing, factor);
+		let tier = scaled_service_tier(&pricing, &factor);
 		pricing.service_tiers.entry(name).or_insert(tier);
 	}
 	Some(pricing)
 }
 
-/// A service tier billed at `factor` times every token rate of `pricing`, its context tiers included;
+/// A service tier billed at `factor` times the token rates of `pricing` it names, context tiers included;
 /// per-unit rates stay those of the base price.
-fn scaled_service_tier(pricing: &ModelPricing, factor: f64) -> ServiceTierPricing {
+fn scaled_service_tier(pricing: &ModelPricing, factor: &RawTierFactor) -> ServiceTierPricing {
+	let scaled = |rates: &PricingRates| rates.scale_modalities(factor.factor, &factor.modalities, pricing.optional.output_text.is_some());
 	ServiceTierPricing {
-		rates: pricing.base_rates().scale_tokens(factor),
+		rates: scaled(&pricing.base_rates()),
 		tiers: pricing
 			.tiers
 			.iter()
 			.map(|tier| ContextTier {
 				min_context_tokens: tier.min_context_tokens,
-				rates: tier.rates.scale_tokens(factor),
+				rates: scaled(&tier.rates),
 			})
 			.collect(),
 	}

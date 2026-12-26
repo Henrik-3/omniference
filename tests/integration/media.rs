@@ -415,6 +415,18 @@ async fn image_generation_forwards_the_raw_request() {
 }
 
 #[tokio::test]
+async fn image_options_of_another_type_are_relayed_unchanged() {
+	let mut upstream = upstream().await;
+	let (mut server, _sink) = server(ProviderKind::OpenAICompat, upstream.base_url(), ServerSecurityConfig::default()).await;
+	let body = json!({"model": "up/gpt-image-2", "prompt": "cat", "resolution": 1024, "aspect_ratio": 1.5});
+	let (status, reply) = send(&server.app(), post_json("/api/openai-compatible/v1/images/generations", body)).await;
+	assert_eq!(status, StatusCode::OK, "{reply}");
+	let requests = upstream.requests();
+	let sent = &requests.last().unwrap().json;
+	assert_eq!((&sent["resolution"], &sent["aspect_ratio"]), (&json!(1024), &json!(1.5)));
+}
+
+#[tokio::test]
 async fn an_svg_request_answered_without_an_svg_fails_but_is_recorded() {
 	let reply = json!({
 		"status": "completed",

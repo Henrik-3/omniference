@@ -162,6 +162,38 @@ impl PricingRates {
 			optional: self.optional.scale_tokens(factor),
 		}
 	}
+
+	/// Like [`Self::scale_tokens`] for the rates of `modalities` alone (all when empty); the others are unset.
+	/// The `output` of an `image_priced` model is its image token rate, which a text factor leaves alone.
+	#[must_use]
+	pub(super) fn scale_modalities(&self, factor: f64, modalities: &[Modality], image_priced: bool) -> Self {
+		let names = |modality: Modality| modalities.is_empty() || modalities.contains(&modality);
+		let (text, image) = (names(Modality::Text), names(Modality::Image));
+		let mut scaled = self.scale_tokens(factor);
+		if !text && !image {
+			scaled.input = None;
+		}
+		if !image && (image_priced || !text) {
+			scaled.output = None;
+		}
+		let rates = &mut scaled.optional;
+		if !text {
+			for rate in [
+				&mut rates.cache_read,
+				&mut rates.cache_write,
+				&mut rates.cache_write_1h,
+				&mut rates.reasoning,
+				&mut rates.output_text,
+			] {
+				*rate = None;
+			}
+		}
+		if !names(Modality::Audio) {
+			rates.input_audio = None;
+			rates.output_audio = None;
+		}
+		scaled
+	}
 }
 
 /// Rates for one service tier (`flex`, `priority`, `batch`, ...). `tiers` are context tiers

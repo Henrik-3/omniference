@@ -1007,7 +1007,10 @@ async fn google_image_models_get_their_options_from_the_catalog() {
 	let discovered = |id: &str| DiscoveredModel::text("google", ProviderKind::Google, id, id);
 	let catalog = Catalog::from_env().unwrap();
 
-	let image = catalog.enrich_discovered_model(discovered("gemini-nano-banana-3"), &google).await.image.unwrap();
+	let newest = catalog.enrich_discovered_model(discovered("gemini-nano-banana-3"), &google).await;
+	assert_eq!(newest.model_type(), "image");
+	assert_eq!(newest.pricing.unwrap().optional.output_text, Some(7.5));
+	let image = newest.image.unwrap();
 	assert!(image.output_formats.contains(&"svg".to_string()));
 	assert!(image.layers);
 	assert_eq!(image.mask, Some(ImageMask::White));

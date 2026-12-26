@@ -665,6 +665,21 @@ impl ImageOutput {
 	pub fn is_svg(&self) -> bool {
 		self.media_type.starts_with("image/svg")
 	}
+
+	/// The name an Images API uses for the format (`png`, `svg`).
+	pub(crate) fn format(&self) -> &str {
+		self.media_type.trim_start_matches("image/").trim_end_matches("+xml")
+	}
+}
+
+/// The media type of an image format given by name (`svg`, `JPG`) or as a media type.
+pub(crate) fn image_media_type(format: &str) -> String {
+	let format = format.to_ascii_lowercase();
+	match format.trim_start_matches("image/") {
+		"svg" => "image/svg+xml".to_string(),
+		"jpg" => "image/jpeg".to_string(),
+		name => format!("image/{name}"),
+	}
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
