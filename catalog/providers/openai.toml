@@ -3,4 +3,6 @@ slug = "openai"
 # https://developers.openai.com/api/docs/guides/image-generation.md: pixel sizes only; the mask's transparent pixels change.
 [image]
 fields = ["size", "quality", "output_format", "background", "n"]
+# SVG needs an author model (`svg.model`) in some projects and bills its tokens apart (`svg_usage`), which are not counted yet.
+output_formats = ["png", "jpeg", "webp"]
 mask = "transparent"

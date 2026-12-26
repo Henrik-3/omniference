@@ -113,7 +113,11 @@ pub(super) fn carried(public: Option<&ImageSupport>, formats: &[String], api: Op
 			when(ImageField::AspectRatio, &public.aspect_ratios)
 		},
 		resolutions: when(ImageField::Resolution, &public.resolutions),
-		output_formats: when(ImageField::OutputFormat, if formats.is_empty() { &public.output_formats } else { formats }),
+		output_formats: {
+			let mut formats = when(ImageField::OutputFormat, if formats.is_empty() { &public.output_formats } else { formats });
+			formats.retain(|format| api.output_formats.as_ref().is_none_or(|carried| carried.contains(format)));
+			formats
+		},
 		backgrounds: when(ImageField::Background, &public.backgrounds),
 		qualities: when(ImageField::Quality, &public.qualities),
 		max_images: public.max_images.filter(|_| api.carries(ImageField::N)),

@@ -190,6 +190,9 @@ pub enum ImageField {
 #[serde(deny_unknown_fields)]
 pub struct ImageApi {
 	pub fields: Vec<ImageField>,
+	/// The output formats it returns to every client, when the lists name ones that need more; unset allows all.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub output_formats: Option<Vec<String>>,
 	/// How edits read a mask; unset when they take none.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub mask: Option<ImageMask>,
