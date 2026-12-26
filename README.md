@@ -32,7 +32,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-omniference = "0.19.0"
+omniference = "0.18.0"
 ```
 
 ### Usage Examples
