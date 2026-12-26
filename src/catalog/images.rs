@@ -20,14 +20,15 @@ pub(super) fn parse_openrouter_images(json: &str) -> anyhow::Result<Vec<(String,
 		.ok_or_else(|| anyhow::anyhow!("image model list has no `data`"))?;
 	Ok(models
 		.iter()
-		.filter_map(|model| Some((model.get("id")?.as_str()?.to_string(), openrouter_support(model)?)))
+		.filter(|model| model.get("supported_parameters").is_some_and(Value::is_object))
+		.filter_map(|model| Some((model.get("id")?.as_str()?.to_string(), openrouter_support(model))))
 		.collect())
 }
 
 /// The options of one entry of OpenRouter's image model list; `supported_parameters` holds `{type: "enum", values}`
-/// or `{type: "range", min, max}` each.
-pub(crate) fn openrouter_support(model: &Value) -> Option<ImageSupport> {
-	let parameters = model.get("supported_parameters").filter(|parameters| parameters.is_object())?;
+/// or `{type: "range", min, max}` each. An entry without them is still an image model, with no known options.
+pub(crate) fn openrouter_support(model: &Value) -> ImageSupport {
+	let parameters = model.get("supported_parameters").unwrap_or(&Value::Null);
 	let values = |name: &str| {
 		parameters
 			.pointer(&format!("/{name}/values"))
@@ -39,7 +40,7 @@ pub(crate) fn openrouter_support(model: &Value) -> Option<ImageSupport> {
 	};
 	let bound = |pointer: &str| parameters.pointer(pointer).and_then(Value::as_u64).and_then(|bound| u32::try_from(bound).ok());
 	let inputs = openrouter_inputs(model);
-	Some(ImageSupport {
+	ImageSupport {
 		aspect_ratios: values("aspect_ratio"),
 		resolutions: values("resolution"),
 		output_formats: values("output_format"),
@@ -50,7 +51,7 @@ pub(crate) fn openrouter_support(model: &Value) -> Option<ImageSupport> {
 		max_input_images: bound("/input_references/max"),
 		tool: (!inputs.is_empty() && !inputs.contains(&"text")).then_some(ImageTool::Unknown),
 		..ImageSupport::default()
-	})
+	}
 }
 
 /// The input modality names of an entry of OpenRouter's image model list.

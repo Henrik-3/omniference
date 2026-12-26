@@ -627,7 +627,7 @@ async fn openrouter_image_options_come_from_the_model_list() {
 			..ImageSupport::default()
 		})
 	);
-	assert_eq!(models[1].image, None);
+	assert_eq!(models[1].image, Some(ImageSupport::default()), "served, but nobody says with which options");
 }
 
 #[tokio::test]

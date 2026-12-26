@@ -1,9 +1,10 @@
+use crate::catalog::providers::image_api;
 use crate::skins::common::context::{Metadata, SkinContext, request_metadata};
 use crate::skins::common::{SkinInputError, dispatch_non_chat};
 use crate::skins::openai::errors::{invalid_body, openai_error_response};
 use crate::types::{
-	EmbeddingInput, EmbeddingRequestIR, ImageInput, ImageOperation, ImageOptions, ImageOutput, ImageRequestIR, ImageResponse, Modality, ModelOperation, ModelRef,
-	OcrDocument, OcrRequestIR, Protocol, ProviderKind, RerankRequestIR, image_media_type,
+	EmbeddingInput, EmbeddingRequestIR, ImageInput, ImageMask, ImageOperation, ImageOptions, ImageOutput, ImageRequestIR, ImageResponse, Modality, ModelOperation,
+	ModelRef, OcrDocument, OcrRequestIR, Protocol, ProviderKind, RerankRequestIR, image_media_type,
 };
 use axum::extract::{State, multipart::Multipart};
 use axum::http::StatusCode;
@@ -273,6 +274,11 @@ impl OpenAIImagesSkin {
 		// OpenAI masks mark the area with transparency, which other providers would read differently.
 		if mask.is_some() && !relays_openai_images(&model) && !model.provider.listed_protocols().contains(&Protocol::ImageEdits) {
 			return Err(ImageSkinError::Invalid("'mask' is only supported by OpenAI-compatible providers.".into()));
+		}
+		if mask.is_some() && image_api(&model.provider).is_some_and(|api| api.mask == Some(ImageMask::White)) {
+			return Err(ImageSkinError::Invalid(
+				"This provider reads a 'mask' by its white pixels, not by its transparent ones as OpenAI does.".into(),
+			));
 		}
 		Ok(ImageRequestIR {
 			model,

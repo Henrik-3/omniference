@@ -209,7 +209,7 @@ impl ChatAdapter for OpenRouterAdapter {
 				} else {
 					vec![ModelCapabilities::ImageGeneration]
 				};
-				discovered.image = openrouter_support(&model);
+				discovered.image = Some(openrouter_support(&model));
 				Some(discovered)
 			})
 			.collect())

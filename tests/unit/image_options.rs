@@ -322,7 +322,8 @@ async fn a_model_without_a_prompt_is_a_tool() {
 			"supported_parameters": {"n": {"type": "range", "min": 1, "max": 1}, "input_references": {"type": "range", "min": 1, "max": 1}}
 		})
 	};
-	let list = json!({"data": [model("recraft/remove-background"), model("some/new-tool")]});
+	let undescribed = json!({"id": "some/undescribed", "architecture": {"input_modalities": ["text"], "output_modalities": ["image"]}});
+	let list = json!({"data": [model("recraft/remove-background"), model("some/new-tool"), undescribed]});
 	let upstream = FakeUpstream::start(move |request| {
 		Reply::json(if request.path.ends_with("/images/models") {
 			list.clone()
@@ -340,6 +341,11 @@ async fn a_model_without_a_prompt_is_a_tool() {
 	assert_eq!(image.tool, Some(ImageTool::RemoveBackground));
 	assert!(image.output_formats.is_empty(), "models.dev's SVG claim does not reach a provider with its own list");
 	assert_eq!(found("up/some/new-tool").image.clone().unwrap().tool, Some(ImageTool::Unknown));
+	assert_eq!(
+		found("up/some/undescribed").image,
+		Some(ImageSupport::default()),
+		"it can be asked for a picture, whatever its options"
+	);
 }
 
 #[tokio::test]
