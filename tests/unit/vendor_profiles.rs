@@ -47,6 +47,17 @@ fn apply(text: &str, mut body: Value) -> Result<Value, String> {
 }
 
 #[test]
+fn a_vendors_paths_apply_unless_the_endpoint_sets_its_own() {
+	let url = |config: ProviderConfig| resolve_provider(config).expect("resolves").endpoint.url("/v1/completions");
+	let deepseek = provider("https://api.deepseek.com", None, None);
+	assert_eq!(url(deepseek.clone()), "https://api.deepseek.com/beta/completions");
+	let mut custom = deepseek;
+	custom.endpoint.paths.insert("/v1/completions".into(), "/v2/completions".into());
+	assert_eq!(url(custom), "https://api.deepseek.com/v2/completions");
+	assert_eq!(url(provider("http://localhost:8000", None, None)), "http://localhost:8000/v1/completions");
+}
+
+#[test]
 fn builtin_profiles_are_valid() {
 	let profiles = builtin_profiles().expect("built-in profiles load");
 	assert!(!profiles.is_empty());

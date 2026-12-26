@@ -185,13 +185,13 @@ async fn read_multipart(multipart: Result<Multipart, axum::extract::multipart::M
 
 /// Streams the provider body with its content type. A mid-stream failure becomes an OpenAI error
 /// event on SSE bodies; other bodies are cut off, since bytes were already sent.
-fn relay(response: ByteStreamResponse) -> Response {
+pub(super) fn relay(response: ByteStreamResponse) -> Response {
 	let sse = response.content_type.starts_with("text/event-stream");
 	let content_type = HeaderValue::try_from(response.content_type).unwrap_or(HeaderValue::from_static("application/octet-stream"));
 	let body = response.body.filter_map(move |event| async move {
 		match event {
 			ByteStreamEvent::Data(bytes) => Some(Ok(bytes)),
-			ByteStreamEvent::Usage(_) => None,
+			ByteStreamEvent::Usage(_) | ByteStreamEvent::Cost(_) => None,
 			ByteStreamEvent::Error(error) if sse => Some(Ok(crate::skins::openai::errors::openai_stream_error_frame(&error))),
 			ByteStreamEvent::Error(error) => Some(Err(std::io::Error::other(error.to_string()))),
 		}

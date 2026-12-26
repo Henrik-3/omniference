@@ -55,7 +55,14 @@ impl ProviderKind {
 					Protocol::Translations,
 					Protocol::Speech,
 				],
-				Some("mistral") => &[Protocol::Responses, Protocol::Embeddings, Protocol::Transcriptions, Protocol::Speech, Protocol::Ocr],
+				Some("mistral") => &[
+					Protocol::Responses,
+					Protocol::Embeddings,
+					Protocol::Transcriptions,
+					Protocol::Speech,
+					Protocol::Ocr,
+					Protocol::Fim,
+				],
 				Some("azure") => &[
 					Protocol::Responses,
 					Protocol::Embeddings,
@@ -80,7 +87,15 @@ impl ProviderKind {
 				Some(_) => &[Protocol::Responses],
 			},
 			Self::OpenAICompat => &[Protocol::Chat],
-			Self::OpenRouter => &[Protocol::Responses, Protocol::SystemOne, Protocol::Embeddings, Protocol::Rerank, Protocol::Transcriptions, Protocol::Speech],
+			Self::OpenRouter => &[
+				Protocol::Responses,
+				Protocol::SystemOne,
+				Protocol::Embeddings,
+				Protocol::Rerank,
+				Protocol::Transcriptions,
+				Protocol::Speech,
+				Protocol::Completions,
+			],
 			Self::Anthropic => &[Protocol::Messages],
 			Self::Google | Self::Bedrock | Self::Custom(_) => &[],
 		}
@@ -381,6 +396,8 @@ pub enum ModelOperation {
 	Decision,
 	/// Document reading (Mistral OCR): pages of a PDF or an image as Markdown.
 	Ocr,
+	/// Text completions and fill-in-the-middle, for the models that chat and for base models.
+	Completion,
 }
 
 impl ModelOperation {
@@ -395,6 +412,7 @@ impl ModelOperation {
 			Self::Rerank => "rerank",
 			Self::Decision => "decisions",
 			Self::Ocr => "ocr",
+			Self::Completion => "text completions",
 		}
 	}
 }
@@ -455,7 +473,7 @@ impl DiscoveredModel {
 		let decision = has(&ModelCapabilities::Decision);
 		let unknown = !non_chat && !image && !chat && !decision;
 		match operation {
-			ModelOperation::Chat => !non_chat && (chat || !decision) && self.output_modalities.contains(&Modality::Text),
+			ModelOperation::Chat | ModelOperation::Completion => !non_chat && (chat || !decision) && self.output_modalities.contains(&Modality::Text),
 			ModelOperation::Embeddings => unknown || has(&ModelCapabilities::Embeddings),
 			ModelOperation::ImageGeneration => unknown || has(&ModelCapabilities::ImageGeneration),
 			ModelOperation::ImageEditing => unknown || has(&ModelCapabilities::ImageEditing),

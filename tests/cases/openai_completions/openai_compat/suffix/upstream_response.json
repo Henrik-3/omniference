@@ -1,0 +1,19 @@
+{
+	"id": "cmpl-1",
+	"object": "text_completion",
+	"created": 1766700000,
+	"model": "codellama-7b",
+	"choices": [
+		{
+			"index": 0,
+			"text": "result = a + b",
+			"logprobs": null,
+			"finish_reason": "stop"
+		}
+	],
+	"usage": {
+		"prompt_tokens": 5,
+		"completion_tokens": 7,
+		"total_tokens": 12
+	}
+}

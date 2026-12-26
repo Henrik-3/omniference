@@ -1,0 +1,8 @@
+{
+	"error": {
+		"message": "logprobs must be at most 5",
+		"type": "invalid_request_error",
+		"param": "logprobs",
+		"code": "invalid_value"
+	}
+}

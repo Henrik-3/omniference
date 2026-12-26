@@ -19,8 +19,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-/// Implements [`crate::adapters::ChatAdapter`] for an OpenAI-family adapter, delegating the six
-/// non-chat REST endpoints (`image`, `embeddings`, `rerank`, `ocr`, `transcription`, `speech`) to
+/// Implements [`crate::adapters::ChatAdapter`] for an OpenAI-family adapter, delegating the
+/// non-chat REST endpoints (`image`, `embeddings`, `rerank`, `ocr`, `transcription`, `speech`, `completion`) to
 /// [`crate::adapters::openai::endpoints`] while expanding before `#[async_trait]`.
 macro_rules! openai_chat_adapter {
 	($ty:ty, $kind:expr, { $($body:tt)* }) => {
@@ -55,6 +55,10 @@ macro_rules! openai_chat_adapter {
 
 			async fn execute_speech(&self, request: crate::types::SpeechRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::AdapterError> {
 				crate::adapters::openai::endpoints::speech(request).await
+			}
+
+			async fn execute_completion(&self, request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::AdapterError> {
+				crate::adapters::openai::endpoints::completion(request, |_| None).await
 			}
 
 			$($body)*

@@ -1,0 +1,11 @@
+{
+	"model": "codellama-7b",
+	"prompt": [
+		"Once upon a time",
+		"def add(a, b):"
+	],
+	"max_tokens": 16,
+	"echo": true,
+	"logprobs": 2,
+	"vendor_field": 1
+}

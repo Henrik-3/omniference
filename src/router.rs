@@ -211,6 +211,12 @@ impl Router {
 		adapter.execute_speech(request).await.map_err(Into::into)
 	}
 
+	pub async fn route_completion(&self, mut request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, anyhow::Error> {
+		let adapter = self.resolve_route(&request.model, completion_protocol(request.operation), request.metadata.get("request_id").map(String::as_str))?;
+		request.model.model_id = adapter.upstream_model_id(&request.model);
+		adapter.execute_completion(request).await.map_err(Into::into)
+	}
+
 	/// Counts a chat request through the adapter that would send it.
 	pub async fn route_count_tokens(&self, ir: ChatRequestIR) -> Result<crate::types::CountTokensResponse, anyhow::Error> {
 		self.chat_adapter(&ir)?.execute_count_tokens(ir).await.map_err(Into::into)
@@ -261,6 +267,13 @@ fn transcription_protocol(operation: crate::types::TranscriptionOperation) -> Pr
 	match operation {
 		crate::types::TranscriptionOperation::Transcribe => Protocol::Transcriptions,
 		crate::types::TranscriptionOperation::Translate => Protocol::Translations,
+	}
+}
+
+fn completion_protocol(operation: crate::types::CompletionOperation) -> Protocol {
+	match operation {
+		crate::types::CompletionOperation::Complete => Protocol::Completions,
+		crate::types::CompletionOperation::Fim => Protocol::Fim,
 	}
 }
 

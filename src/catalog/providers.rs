@@ -85,6 +85,10 @@ pub enum Protocol {
 	Speech,
 	/// Mistral document reading (`/v1/ocr`).
 	Ocr,
+	/// OpenAI text completions (`/v1/completions`), also with a `suffix` to fill in the middle.
+	Completions,
+	/// Mistral fill-in-the-middle (`/v1/fim/completions`).
+	Fim,
 }
 
 impl Protocol {
@@ -92,7 +96,7 @@ impl Protocol {
 	/// In the order an endpoint that does not serve a request's own decision protocol picks one.
 	pub const DECISIONS: [Self; 2] = [Self::Decisions, Self::SystemOne];
 	/// The routes besides chat and decisions; each has one wire format.
-	pub const MEDIA: [Self; 8] = [
+	pub const MEDIA: [Self; 10] = [
 		Self::Embeddings,
 		Self::Rerank,
 		Self::Images,
@@ -101,8 +105,10 @@ impl Protocol {
 		Self::Translations,
 		Self::Speech,
 		Self::Ocr,
+		Self::Completions,
+		Self::Fim,
 	];
-	pub const ALL: [Self; 13] = [
+	pub const ALL: [Self; 15] = [
 		Self::Chat,
 		Self::Responses,
 		Self::Messages,
@@ -116,13 +122,15 @@ impl Protocol {
 		Self::Translations,
 		Self::Speech,
 		Self::Ocr,
+		Self::Completions,
+		Self::Fim,
 	];
 
 	/// The protocols a model of `model_type` ([`crate::types::DiscoveredModel::model_type`]) is reached through.
 	#[must_use]
 	pub fn for_model_type(model_type: &str) -> &'static [Self] {
 		match model_type {
-			"chat" => &Self::CHAT,
+			"chat" => &[Self::Chat, Self::Responses, Self::Messages, Self::Completions, Self::Fim],
 			"decision" | "systemone" => &Self::DECISIONS,
 			"embedding" => &[Self::Embeddings],
 			"reranking" => &[Self::Rerank],
@@ -151,6 +159,8 @@ impl Protocol {
 			Self::Translations => "/v1/audio/translations",
 			Self::Speech => "/v1/audio/speech",
 			Self::Ocr => "/v1/ocr",
+			Self::Completions => "/v1/completions",
+			Self::Fim => "/v1/fim/completions",
 		}
 	}
 
@@ -214,6 +224,9 @@ pub struct VendorProfile {
 	/// Extra request headers. Endpoint `extra_headers` win over them; credentials belong there, not here.
 	#[serde(default, skip_serializing)]
 	pub headers: BTreeMap<String, String>,
+	/// Paths the vendor serves a route under, like [`crate::types::ProviderEndpoint::paths`], whose entries win.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	pub paths: BTreeMap<String, String>,
 }
 
 fn is_default(rules: &RequestRules) -> bool {
@@ -229,6 +242,7 @@ impl std::fmt::Debug for VendorProfile {
 			.field("dialect", &self.dialect)
 			.field("request", &self.request)
 			.field("headers", &self.headers.keys().collect::<Vec<_>>())
+			.field("paths", &self.paths)
 			.finish()
 	}
 }
@@ -246,6 +260,7 @@ impl VendorProfile {
 		}
 		self.request.layer(&over.request);
 		self.headers.extend(over.headers.iter().map(|(name, value)| (name.clone(), value.clone())));
+		self.paths.extend(over.paths.iter().map(|(route, path)| (route.clone(), path.clone())));
 	}
 
 	fn host_match(&self, host: &str) -> Option<usize> {
@@ -451,7 +466,7 @@ pub fn resolve_with(config: &ProviderConfig, builtin: &[VendorProfile], runtime:
 	}))
 }
 
-/// Returns `config` with [`ProviderConfig::resolved_profile`] set from the checked-in profiles and
+/// Returns `config` with [`ProviderConfig::resolved_profile`] and the vendor's paths set from the checked-in profiles and
 /// those under `OMNIFERENCE_CATALOG_OVERRIDE_DIR/providers/`. Provider registration calls this; library
 /// users who build a `ModelRef` by hand call it to get the same behaviour.
 pub fn resolve_provider(mut config: ProviderConfig) -> Result<ProviderConfig, String> {
@@ -460,5 +475,10 @@ pub fn resolve_provider(mut config: ProviderConfig) -> Result<ProviderConfig, St
 		Err(_) => Vec::new(),
 	};
 	config.resolved_profile = resolve_with(&config, builtin_profiles()?, &runtime)?.map(Arc::new);
+	if let Some(vendor) = &config.resolved_profile {
+		for (route, path) in &vendor.profile.paths {
+			config.endpoint.paths.entry(route.clone()).or_insert_with(|| path.clone());
+		}
+	}
 	Ok(config)
 }

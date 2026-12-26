@@ -64,7 +64,7 @@ Two profiles that match a host equally closely, an unknown dialect name or an in
 | ---- | ----- | ------------- | ------------- |
 | `azure` | `.openai.azure.com`, `.services.ai.azure.com` | none | none |
 | `cortecs` | `api.cortecs.ai` | Chat, Responses, Messages | none |
-| `deepseek` | `api.deepseek.com` | none | none |
+| `deepseek` | `api.deepseek.com` | none | `[paths]` sends `/v1/completions` to `/beta/completions` |
 | `google-vertex` | Explicit slug only | Messages | Move the Claude model into the prediction URL and the API version into the body |
 | `mistral` | `api.mistral.ai` | Chat, Responses | `[request.responses]` rejects `previous_response_id`, `conversation`, `moderation`, `prompt`; `[request.chat]` drops `messages[].thinking_blocks` (Mistral answers 422 `extra_forbidden`) |
 | `openrouter` | `openrouter.ai` | Responses | none |
@@ -124,6 +124,9 @@ Things to know:
 slug = "example"                 # required, must equal the file name
 hosts = ["api.example.com"]      # optional, matched when no slug is configured; ".example.com" matches subdomains
 dialect = "example"              # optional, a name registered in DIALECTS
+
+[paths]                          # optional, routes the vendor serves elsewhere; the endpoint's own `paths` win
+"/v1/completions" = "/beta/completions"
 
 [request.chat]
 rename = { "max_completion_tokens" = "max_tokens" }

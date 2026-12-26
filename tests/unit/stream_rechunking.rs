@@ -558,6 +558,7 @@ mod byte_stream_relay {
 			match event {
 				ByteStreamEvent::Data(chunk) => bytes.extend_from_slice(&chunk),
 				ByteStreamEvent::Usage(reported) => usage.push(reported),
+				ByteStreamEvent::Cost(_) => {}
 				ByteStreamEvent::Error(error) => panic!("unexpected error {error}"),
 			}
 		}

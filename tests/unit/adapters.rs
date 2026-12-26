@@ -3549,6 +3549,7 @@ mod openai_audio_endpoints {
 			match event {
 				ByteStreamEvent::Data(chunk) => bytes.extend_from_slice(&chunk),
 				ByteStreamEvent::Usage(reported) => usage = Some(reported),
+				ByteStreamEvent::Cost(_) => {}
 				ByteStreamEvent::Error(failure) => error = Some(failure),
 			}
 		}

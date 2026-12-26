@@ -155,6 +155,12 @@ impl OmniferenceEngine {
 		self.service.speech(request).await
 	}
 
+	/// Completes text or fills in the middle; the body is relayed as the provider sent it (JSON or SSE) and usage is
+	/// recorded when it ends or is dropped.
+	pub async fn completion(&self, request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
+		self.service.completion(request).await
+	}
+
 	/// Get the underlying service for advanced usage
 	pub fn service(&self) -> &OmniferenceService {
 		&self.service

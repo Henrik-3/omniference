@@ -1,0 +1,9 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_completions/openai_compat/upstream_error
+input_file: tests/cases/openai_completions/openai_compat/upstream_error/client_request.json
+---
+{
+  "failed_at": "execute",
+  "message": "provider error: invalid_value logprobs must be at most 5"
+}

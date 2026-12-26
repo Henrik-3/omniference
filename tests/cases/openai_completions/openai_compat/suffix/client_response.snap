@@ -1,0 +1,28 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_completions/openai_compat/suffix
+input_file: tests/cases/openai_completions/openai_compat/suffix/client_request.json
+---
+{
+  "body": {
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "index": 0,
+        "logprobs": null,
+        "text": "result = a + b"
+      }
+    ],
+    "created": 1766700000,
+    "id": "cmpl-1",
+    "model": "codellama-7b",
+    "object": "text_completion",
+    "usage": {
+      "completion_tokens": 7,
+      "prompt_tokens": 5,
+      "total_tokens": 12
+    }
+  },
+  "content_type": "application/json",
+  "status": 200
+}

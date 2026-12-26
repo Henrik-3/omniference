@@ -1,0 +1,29 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_completions/openrouter/text
+input_file: tests/cases/openai_completions/openrouter/text/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "echo": true,
+        "logprobs": 2,
+        "max_tokens": 16,
+        "model": "mistralai/codestral-2508",
+        "prompt": [
+          "Once upon a time",
+          "def add(a, b):"
+        ],
+        "vendor_field": 1
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/completions"
+    }
+  ]
+}

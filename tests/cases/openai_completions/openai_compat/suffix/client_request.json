@@ -1,0 +1,10 @@
+{
+	"model": "codellama-7b",
+	"prompt": "def add(a, b):\n    ",
+	"suffix": "\n    return result",
+	"max_tokens": 32,
+	"temperature": 0,
+	"stop": [
+		"\n\n"
+	]
+}

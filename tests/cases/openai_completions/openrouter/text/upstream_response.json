@@ -1,0 +1,43 @@
+{
+	"id": "cmpl-1",
+	"object": "text_completion",
+	"created": 1766700000,
+	"model": "mistralai/codestral-2508",
+	"choices": [
+		{
+			"index": 0,
+			"text": "Once upon a time there was",
+			"logprobs": {
+				"tokens": [
+					" there",
+					" was"
+				],
+				"token_logprobs": [
+					-0.1,
+					-0.2
+				],
+				"top_logprobs": null,
+				"text_offset": [
+					16,
+					22
+				]
+			},
+			"finish_reason": "length"
+		},
+		{
+			"index": 1,
+			"text": "def add(a, b): return a + b",
+			"logprobs": null,
+			"finish_reason": "stop"
+		}
+	],
+	"usage": {
+		"prompt_tokens": 5,
+		"completion_tokens": 7,
+		"total_tokens": 12,
+		"cost": 4.2e-05,
+		"prompt_tokens_details": {
+			"cached_tokens": 3
+		}
+	}
+}
