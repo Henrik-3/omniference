@@ -874,6 +874,7 @@ async fn chat_audio_tokens_are_priced_once() {
 					audio_tokens: 500_000,
 					accepted_prediction_tokens: 0,
 					rejected_prediction_tokens: 0,
+					image_tokens: None,
 				}),
 			},
 			StreamEvent::Done,
@@ -885,4 +886,174 @@ async fn chat_audio_tokens_are_priced_once() {
 	// 0.6M text input at 2 + 0.4M audio input at 40, 0.5M text output at 10 + 0.5M audio output at 80.
 	assert!(close(record.cost.total, 1.2 + 16.0 + 5.0 + 40.0), "{}", record.cost.total);
 	assert_eq!(record.usage.input_tokens, 1_000_000);
+}
+
+#[test]
+fn image_models_price_text_output_apart_from_image_tokens() {
+	let priced = |cost: serde_json::Value| {
+		let feed = serde_json::json!({"google": {"id": "google", "models": {"image": {"id": "image", "type": "image", "cost": cost}}}});
+		omniference::catalog::modelsdev::parse_v2_json(&feed.to_string()).unwrap().remove(0).2.pricing.unwrap()
+	};
+	let usage = UsageBreakdown {
+		output_tokens: 3_000_000,
+		output_text_tokens: 1_000_000,
+		..UsageBreakdown::default()
+	};
+	let both = priced(serde_json::json!({"text": {"input": {"price": 1.5}, "output": {"price": 7.5}}, "image": {"output": {"price": 30}}}));
+	assert_eq!(both.optional.output_text, Some(7.5));
+	assert_eq!(compute(Some(&both), &usage, noon(), None).unwrap().total, 67.5);
+
+	let image_only = priced(serde_json::json!({"text": {"input": {"price": 1.5}}, "image": {"output": {"price": 30}}}));
+	assert_eq!(compute(Some(&image_only), &usage, noon(), None).unwrap().total, 90.0, "without a text price every token costs the image rate");
+}
+
+#[test]
+fn a_text_factor_leaves_the_image_rate_of_an_image_model_alone() {
+	let feed = serde_json::json!({"google": {"id": "google", "models": {"image": {"id": "image", "type": "image", "cost": {
+		"text": {"input": {"price": 1.5}, "output": {"price": 7.5}},
+		"image": {"output": {"price": 30}},
+		"multipliers": [
+			{"when": {"service_tier": {"equals": "flex"}}, "factor": {"text": 0.5}},
+			{"when": {"service_tier": {"equals": "priority"}}, "factor": {"text": 2, "image": 2}},
+			{"when": {"region": {"equals": "us"}}, "factor": {"text": 2}}
+		]
+	}}}}});
+	let pricing = omniference::catalog::modelsdev::parse_v2_json(&feed.to_string())
+		.unwrap()
+		.remove(0)
+		.2
+		.pricing
+		.unwrap();
+	let resolved = |pricing: &ModelPricing, tier| {
+		let rates = pricing.resolve(1, noon(), tier);
+		(rates.input, rates.output, rates.optional.output_text)
+	};
+	assert_eq!(resolved(&pricing, Some("flex")), (0.75, 30.0, Some(3.75)));
+	assert_eq!(resolved(&pricing, Some("priority")), (3.0, 60.0, Some(15.0)));
+	assert_eq!(resolved(&pricing.in_region(Some("us")), None), (3.0, 30.0, Some(15.0)));
+}
+
+#[test]
+fn a_text_factor_keeps_the_image_rate_without_a_text_price() {
+	let feed = serde_json::json!({"google": {"id": "google", "models": {"image": {"id": "image", "type": "image", "cost": {
+		"text": {"input": {"price": 1.5}},
+		"image": {"output": {"price": 30}},
+		"multipliers": [
+			{"when": {"service_tier": {"equals": "flex"}}, "factor": {"text": 0.5}},
+			{"when": {"region": {"equals": "us"}}, "factor": {"text": 0.5}}
+		]
+	}}}}});
+	let pricing = omniference::catalog::modelsdev::parse_v2_json(&feed.to_string())
+		.unwrap()
+		.remove(0)
+		.2
+		.pricing
+		.unwrap();
+	assert_eq!(pricing.resolve(1, noon(), Some("flex")).output, 30.0);
+	assert_eq!(pricing.in_region(Some("us")).resolve(1, noon(), None).output, 30.0);
+}
+
+#[test]
+fn service_tier_factors_load_as_a_number_or_with_modalities() {
+	let cost: RawCost = toml::from_str(
+		r#"
+		input = 2.0
+		output = 10.0
+		[service_tier_factors]
+		flex = 0.5
+		priority = 2
+		batch = { factor = 0.5, modalities = ["TEXT"] }
+		"#,
+	)
+	.unwrap();
+	let factors: Vec<_> = cost
+		.service_tier_factors
+		.iter()
+		.map(|(name, tier)| (name.as_str(), tier.factor, tier.modalities.len()))
+		.collect();
+	assert_eq!(factors, [("batch", 0.5, 1), ("flex", 0.5, 0), ("priority", 2.0, 0)]);
+	let pricing = raw_to_entry(raw_entry(cost)).pricing.unwrap();
+	assert_eq!(pricing.resolve(1, noon(), Some("flex")).output, 5.0);
+}
+
+#[test]
+fn thinking_of_an_image_model_is_text() {
+	let mut pricing = ModelPricing {
+		input: 1.0,
+		output: 30.0,
+		optional: OptionalRates {
+			output_text: Some(7.5),
+			..Default::default()
+		},
+		..Default::default()
+	};
+	let usage = UsageBreakdown {
+		output_tokens: 3_000_000,
+		reasoning_tokens: 1_000_000,
+		..Default::default()
+	};
+	assert_eq!(compute(Some(&pricing), &usage, noon(), None).unwrap().total, 67.5);
+	pricing.optional.reasoning = Some(5.0);
+	assert_eq!(
+		compute(Some(&pricing), &usage, noon(), None).unwrap().total,
+		65.0,
+		"a thinking rate replaces the text rate, not the image rate"
+	);
+}
+
+#[tokio::test]
+async fn chat_on_an_image_model_prices_text_apart_from_image_tokens() {
+	// The last price has its text rate only in a context tier.
+	for (image_tokens, text_tokens, total, tiered) in [
+		(Some(0), 1_000_000, 7.5, false),
+		(Some(600_000), 400_000, 21.0, false),
+		(None, 0, 25.5, false),
+		(Some(600_000), 400_000, 21.0, true),
+	] {
+		let catalog = Arc::new(Catalog::default());
+		let mut request = ChatRequestIR::default();
+		request.model.model_id = "image-model".to_string();
+		let text_rate = OptionalRates {
+			output_text: Some(7.5),
+			..Default::default()
+		};
+		let mut pricing = ModelPricing { output: 30.0, ..base() };
+		if tiered {
+			pricing.tiers = vec![ContextTier {
+				min_context_tokens: 0,
+				rates: PricingRates {
+					optional: text_rate,
+					..Default::default()
+				},
+			}];
+		} else {
+			pricing.optional = text_rate;
+		}
+		catalog.set_pricing_override(&request.model.provider.name, "image-model", pricing).await;
+		let sink = Arc::new(RecordingSink::default());
+		let middleware = CostMiddleware::with_sink(catalog, sink.clone());
+		let handler = EventHandler {
+			events: vec![
+				StreamEvent::Tokens { input: 0, output: 1_000_000 },
+				StreamEvent::OpenAIMetadata {
+					system_fingerprint: None,
+					service_tier: None,
+					prompt_tokens_details: None,
+					completion_tokens_details: Some(omniference::types::CompletionTokensDetails {
+						reasoning_tokens: 200_000,
+						audio_tokens: 0,
+						accepted_prediction_tokens: 0,
+						rejected_prediction_tokens: 0,
+						image_tokens,
+					}),
+				},
+				StreamEvent::Done,
+			],
+		};
+		let stream = middleware.handle(request, CancellationToken::new(), &handler).await.unwrap();
+		let _: Vec<_> = stream.collect().await;
+		let record = sink.records.lock().unwrap().pop().expect("cost recorded");
+		assert!(close(record.cost.total, total), "{image_tokens:?}: {}", record.cost.total);
+		assert_eq!(record.usage.output_text_tokens, text_tokens);
+	}
 }

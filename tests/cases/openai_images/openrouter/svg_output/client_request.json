@@ -1,0 +1,5 @@
+{
+	"model": "recraft/recraft-v4.1-vector",
+	"prompt": "A red circle on a white background",
+	"output_format": "svg"
+}

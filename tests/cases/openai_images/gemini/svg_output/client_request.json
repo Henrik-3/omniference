@@ -1,0 +1,7 @@
+{
+	"model": "gemini-nano-banana-3",
+	"prompt": "A red circle on a white background",
+	"output_format": "svg",
+	"resolution": "2K",
+	"aspect_ratio": "1:1"
+}

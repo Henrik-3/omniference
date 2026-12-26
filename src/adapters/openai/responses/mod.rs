@@ -374,6 +374,7 @@ fn usage_events(
 				accepted_prediction_tokens: 0,
 				audio_tokens: 0,
 				rejected_prediction_tokens: 0,
+				image_tokens: None,
 			}),
 		});
 	}

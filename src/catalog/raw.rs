@@ -1,6 +1,7 @@
 use super::schema::{PricingRates, RegionMultiplier, ServiceTierPricing, TimeWindow};
-use std::collections::BTreeMap;
+use crate::types::Modality;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RawCost {
@@ -16,9 +17,38 @@ pub struct RawCost {
 	pub service_tiers: BTreeMap<String, ServiceTierPricing>,
 	/// Service tiers priced as a factor on the token rates, context tiers included.
 	#[serde(default)]
-	pub service_tier_factors: BTreeMap<String, f64>,
+	pub service_tier_factors: BTreeMap<String, RawTierFactor>,
 	#[serde(default)]
 	pub regions: Vec<RegionMultiplier>,
+}
+
+/// A factor on the token rates of `modalities`, or on all of them when empty.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(from = "TierFactorInput")]
+pub struct RawTierFactor {
+	pub factor: f64,
+	pub modalities: Vec<Modality>,
+}
+
+/// Override files may give the factor alone (`flex = 0.5`).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum TierFactorInput {
+	All(f64),
+	Named {
+		factor: f64,
+		#[serde(default)]
+		modalities: Vec<Modality>,
+	},
+}
+
+impl From<TierFactorInput> for RawTierFactor {
+	fn from(input: TierFactorInput) -> Self {
+		match input {
+			TierFactorInput::All(factor) => Self { factor, modalities: Vec::new() },
+			TierFactorInput::Named { factor, modalities } => Self { factor, modalities },
+		}
+	}
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -73,6 +103,7 @@ pub struct RawCatalogEntry {
 	pub capabilities: Vec<String>,
 	#[serde(default)]
 	pub aliases: Vec<String>,
+	pub image: Option<crate::types::ImageSupport>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

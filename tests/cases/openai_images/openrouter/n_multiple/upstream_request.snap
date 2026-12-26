@@ -4,5 +4,21 @@ description: openai_images/openrouter/n_multiple
 input_file: tests/cases/openai_images/openrouter/n_multiple/client_request.json
 ---
 {
-  "requests": []
+  "requests": [
+    {
+      "body": {
+        "model": "openai/gpt-image-2.6-flare",
+        "n": 2,
+        "prompt": "A red circle on a white background",
+        "size": "1024x1024"
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/images"
+    }
+  ]
 }

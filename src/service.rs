@@ -284,6 +284,7 @@ impl OmniferenceService {
 			let usage = crate::catalog::UsageBreakdown {
 				input_tokens: u32::try_from(response.usage.input_tokens).unwrap_or(u32::MAX),
 				output_tokens: u32::try_from(response.usage.output_tokens).unwrap_or(u32::MAX),
+				output_text_tokens: u32::try_from(response.usage.output_text_tokens).unwrap_or(u32::MAX),
 				requests: 1,
 				..Default::default()
 			};
@@ -764,6 +765,7 @@ fn configured_model(provider: &ProviderConfig, model: &crate::types::ConfiguredM
 		pricing: None,
 		reasoning_budget: None,
 		chat_protocol: model.chat_protocol,
+		image: None,
 	}
 }
 
@@ -811,6 +813,7 @@ fn merge_discovered_models(models: &mut Vec<DiscoveredModel>, additional_models:
 					existing.capabilities.push(capability);
 				}
 			}
+			existing.image = existing.image.take().or(additional.image);
 		} else {
 			models.push(additional);
 		}

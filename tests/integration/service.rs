@@ -368,6 +368,7 @@ mod model_discovery {
 				("model", "model")
 			};
 			Ok(vec![DiscoveredModel {
+				image: None,
 				source_model: None,
 				id: format!("{}/{}", provider_name.to_lowercase(), model_id),
 				name: display_name.to_string(),
@@ -408,6 +409,7 @@ mod model_discovery {
 				self.second_resume.acquire().await.unwrap().forget();
 			}
 			Ok(vec![DiscoveredModel {
+				image: None,
 				source_model: None,
 				id: format!("unexpected-prefix/model-{attempt}"),
 				name: format!("Model {attempt}"),

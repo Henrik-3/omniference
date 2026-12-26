@@ -8,7 +8,6 @@ input_file: tests/cases/openai_images/openrouter/litellm_28001/client_request.js
     {
       "body": {
         "model": "google/gemini-3.1-flash-image",
-        "output_format": "png",
         "prompt": "A red circle on a white background",
         "size": "1024x1024"
       },

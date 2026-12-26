@@ -1,18 +1,7 @@
 use crate::adapters::AdapterError;
-use crate::types::{ImageInput, ImageOutput, ImageResponse, ImageUsage};
+use crate::types::{ImageInput, ImageOutput, ImageResponse, ImageUsage, image_media_type};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{Value, json};
-
-/// Rejects options that providers returning one unmasked image cannot honour.
-pub(crate) fn require_single_unmasked(request: &crate::types::ImageRequestIR) -> Result<(), AdapterError> {
-	if request.options.n.is_some_and(|n| n > 1) {
-		return Err(AdapterError::invalid("this provider returns a single image; n must be 1"));
-	}
-	if request.mask.is_some() {
-		return Err(AdapterError::invalid("this provider does not support image masks"));
-	}
-	Ok(())
-}
 
 pub(crate) fn input_reference(input: &ImageInput) -> Value {
 	let data_url = format!("data:{};base64,{}", input.media_type, BASE64.encode(&input.bytes));
@@ -22,13 +11,15 @@ pub(crate) fn input_reference(input: &ImageInput) -> Value {
 	})
 }
 
-pub(crate) fn output_image(item: &Value) -> Result<ImageOutput, AdapterError> {
+/// `format` is the format the reply names for all its images (`png`, `svg`), for items without a media type.
+pub(crate) fn output_image(item: &Value, format: Option<&str>) -> Result<ImageOutput, AdapterError> {
 	let media = item
 		.get("mime_type")
 		.or_else(|| item.get("mimeType"))
+		.or_else(|| item.get("media_type"))
 		.and_then(Value::as_str)
-		.unwrap_or("image/png")
-		.to_string();
+		.map(str::to_string)
+		.unwrap_or_else(|| image_media_type(format.unwrap_or("png")));
 	let data = item
 		.get("b64_json")
 		.or_else(|| item.get("data"))
@@ -49,15 +40,25 @@ pub(crate) fn response_from_openai(value: &Value, input_images: u32) -> Result<I
 		if item.get("url").and_then(Value::as_str).is_some() && item.get("b64_json").and_then(Value::as_str).is_none() {
 			continue;
 		}
-		images.push(output_image(item)?);
+		images.push(output_image(item, value.get("output_format").and_then(Value::as_str))?);
 	}
 	let usage = value.get("usage").unwrap_or(&Value::Null);
+	// OpenRouter counts image requests in the Chat Completions fields.
+	let count = |pointer: &str| usage.pointer(pointer).filter(|count| !count.is_null());
+	let tokens = |images: &str, chat: &str| token_count(count(images).or_else(|| count(chat)));
+	let output_tokens = tokens("/output_tokens", "/completion_tokens");
+	let output_text_tokens = match count("/completion_tokens_details/image_tokens") {
+		Some(image_tokens) => output_tokens.saturating_sub(token_count(Some(image_tokens))),
+		// Without a split only the thinking is known to be text.
+		None => tokens("/output_tokens_details/text_tokens", "/completion_tokens_details/reasoning_tokens"),
+	};
 	Ok(ImageResponse {
 		images,
 		raw: None,
 		usage: ImageUsage {
-			input_tokens: token_count(usage.get("input_tokens")),
-			output_tokens: token_count(usage.get("output_tokens")),
+			input_tokens: tokens("/input_tokens", "/prompt_tokens"),
+			output_tokens,
+			output_text_tokens,
 			input_images,
 			output_images: data.len() as u32,
 			provider_cost: None,

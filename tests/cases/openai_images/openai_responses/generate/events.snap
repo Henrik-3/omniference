@@ -15,6 +15,7 @@ input_file: tests/cases/openai_images/openai_responses/generate/client_request.j
     "input_images": 0,
     "input_tokens": 9,
     "output_images": 1,
+    "output_text_tokens": 0,
     "output_tokens": 272,
     "provider_cost": null
   }

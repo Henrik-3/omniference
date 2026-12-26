@@ -1,5 +1,5 @@
 {
-	"model": "google/gemini-3.1-flash-image",
+	"model": "openai/gpt-image-2.6-flare",
 	"prompt": "A red circle on a white background",
 	"size": "1024x1024",
 	"n": 2

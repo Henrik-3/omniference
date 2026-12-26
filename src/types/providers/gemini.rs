@@ -1,5 +1,6 @@
 //! Google Gemini Interactions API request and response types.
 
+use super::tolerant::null_as_default;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize)]
@@ -154,14 +155,6 @@ pub enum GeminiResponseFormatItem {
 		#[serde(skip_serializing_if = "Option::is_none")]
 		schema: Option<serde_json::Value>,
 	},
-	Image {
-		#[serde(skip_serializing_if = "Option::is_none")]
-		mime_type: Option<String>,
-		#[serde(skip_serializing_if = "Option::is_none")]
-		aspect_ratio: Option<String>,
-		#[serde(skip_serializing_if = "Option::is_none")]
-		image_size: Option<String>,
-	},
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -204,6 +197,29 @@ pub struct GeminiInteractionUsage {
 	pub total_tokens: u32,
 	#[serde(default)]
 	pub total_tool_use_tokens: u32,
+	#[serde(default, deserialize_with = "null_as_default")]
+	pub output_tokens_by_modality: Vec<GeminiModalityTokens>,
+}
+
+impl GeminiInteractionUsage {
+	/// The image tokens among `total_output_tokens`; `None` when the reply has no breakdown.
+	pub(crate) fn image_output_tokens(&self) -> Option<u32> {
+		let counts = &self.output_tokens_by_modality;
+		(!counts.is_empty()).then(|| {
+			counts
+				.iter()
+				.filter(|count| count.modality.eq_ignore_ascii_case("image"))
+				.map(|count| count.tokens)
+				.sum()
+		})
+	}
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct GeminiModalityTokens {
+	pub modality: String,
+	#[serde(default)]
+	pub tokens: u32,
 }
 
 #[derive(Debug, Deserialize)]

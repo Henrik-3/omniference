@@ -285,6 +285,7 @@ impl OpenAIAdapter {
 				audio_tokens: 0,
 				accepted_prediction_tokens: 0,
 				rejected_prediction_tokens: 0,
+				image_tokens: None,
 			}))
 		} else {
 			usage.completion_tokens_details.clone()

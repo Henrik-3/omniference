@@ -16,7 +16,6 @@ input_file: tests/cases/openai_image_edits/openrouter/single_image/client_reques
           }
         ],
         "model": "google/gemini-3.1-flash-image",
-        "output_format": "png",
         "prompt": "Give the cat a red hat"
       },
       "headers": {

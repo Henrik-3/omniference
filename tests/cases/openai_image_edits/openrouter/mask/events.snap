@@ -5,5 +5,5 @@ input_file: tests/cases/openai_image_edits/openrouter/mask/client_request.json
 ---
 {
   "failed_at": "execute",
-  "message": "invalid request: this provider does not support image masks"
+  "message": "external_to_ir: 'mask' is only supported by OpenAI-compatible providers."
 }

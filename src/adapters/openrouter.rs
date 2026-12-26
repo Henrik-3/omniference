@@ -107,7 +107,12 @@ impl ChatAdapter for OpenRouterAdapter {
 	}
 
 	async fn execute_image(&self, mut request: ImageRequestIR) -> Result<ImageResponse, AdapterError> {
-		crate::adapters::common::image::require_single_unmasked(&request)?;
+		if request.operation == ImageOperation::Upscale {
+			return Err(AdapterError::invalid("OpenRouter does not support image upscaling"));
+		}
+		if request.mask.is_some() {
+			return Err(AdapterError::invalid("OpenRouter does not support image masks"));
+		}
 		add_attribution(&mut request.model.provider.endpoint.extra_headers, None);
 		let endpoint_config = &request.model.provider.endpoint;
 		let api_key = endpoint_config
@@ -117,10 +122,15 @@ impl ChatAdapter for OpenRouterAdapter {
 		// shortcut: multipart edit fields arrive as strings, so numeric extras (seed, output_compression) stay strings; parse them if OpenRouter refuses that
 		let mut raw = request.raw_request.clone().unwrap_or_default();
 		strip_other_models(&mut raw);
+		// Multipart edits can only carry the routing object as text.
+		if let Some(provider) = raw.get("provider").and_then(Value::as_str).and_then(|text| serde_json::from_str::<Value>(text).ok()) {
+			raw.insert("provider".to_string(), provider);
+		}
 		let mut body = Value::Object(raw);
 		let options = &request.options;
 		for (name, value) in [
 			("size", &options.size),
+			("resolution", &options.resolution),
 			("aspect_ratio", &options.aspect_ratio),
 			("quality", &options.quality),
 			("background", &options.background),
@@ -132,9 +142,6 @@ impl ChatAdapter for OpenRouterAdapter {
 		}
 		if let Some(n) = options.n {
 			body["n"] = json!(n);
-		}
-		if body.get("output_format").is_none() {
-			body["output_format"] = json!("png");
 		}
 		body["model"] = json!(request.model.model_id);
 		body["prompt"] = json!(request.prompt);
@@ -157,10 +164,7 @@ impl ChatAdapter for OpenRouterAdapter {
 			return Err(crate::adapters::common::upstream::http_error(response, endpoint_config, &request.model.provider.name).await);
 		}
 		let value: Value = read_json_limited(response, "Failed to parse image response").await?;
-		let provider_cost = value
-			.get("cost")
-			.and_then(Value::as_f64)
-			.or_else(|| value.pointer("/usage/cost").and_then(Value::as_f64));
+		let provider_cost = usage_cost(&value).or_else(|| value.get("cost").and_then(Value::as_f64));
 		let mut result = response_from_openai(&value, request.input_images.len() as u32)?;
 		result.usage.provider_cost = provider_cost;
 		Ok(result)
@@ -201,6 +205,7 @@ impl ChatAdapter for OpenRouterAdapter {
 				} else {
 					vec![ModelCapabilities::ImageGeneration]
 				};
+				discovered.image = model.get("supported_parameters").filter(|parameters| parameters.is_object()).map(image_support);
 				Some(discovered)
 			})
 			.collect())
@@ -223,6 +228,31 @@ impl ChatAdapter for OpenRouterAdapter {
 			.and_then(|vendor| vendor.responses_part())
 			.unwrap_or(&OpenRouterDialect);
 		super::OpenAIResponsesAdapter.execute_with(ir, cancel, dialect).await
+	}
+}
+
+/// The options in an image model's `supported_parameters`: `{type: "enum", values}` or `{type: "range", min, max}` each.
+fn image_support(parameters: &Value) -> ImageSupport {
+	let values = |name: &str| {
+		parameters
+			.pointer(&format!("/{name}/values"))
+			.and_then(Value::as_array)
+			.into_iter()
+			.flatten()
+			.filter_map(|value| value.as_str().map(str::to_string))
+			.collect()
+	};
+	let bound = |pointer: &str| parameters.pointer(pointer).and_then(Value::as_u64).and_then(|bound| u32::try_from(bound).ok());
+	ImageSupport {
+		aspect_ratios: values("aspect_ratio"),
+		resolutions: values("resolution"),
+		output_formats: values("output_format"),
+		backgrounds: values("background"),
+		qualities: values("quality"),
+		max_images: bound("/n/max"),
+		min_input_images: bound("/input_references/min"),
+		max_input_images: bound("/input_references/max"),
+		..ImageSupport::default()
 	}
 }
 

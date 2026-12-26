@@ -16,6 +16,9 @@ pub struct UsageBreakdown {
 	#[serde(default, skip_serializing_if = "is_zero")]
 	pub cache_write_1h_tokens: u32,
 	pub reasoning_tokens: u32,
+	/// The part of `output_tokens` an image model wrote as text or thinking.
+	#[serde(default, skip_serializing_if = "is_zero")]
+	pub output_text_tokens: u32,
 	pub input_audio_tokens: u32,
 	pub output_audio_tokens: u32,
 	#[serde(default)]
@@ -58,34 +61,24 @@ impl ResolvedRates {
 	}
 
 	fn scale(&mut self, factor: f64, modalities: &[Modality]) {
+		let token_rates = PricingRates {
+			input: Some(self.input),
+			output: Some(self.output),
+			optional: self.optional.clone(),
+		};
+		self.apply(&token_rates.scale_modalities(factor, modalities, self.optional.output_text.is_some()));
 		let all = modalities.is_empty();
-		let text = all || modalities.contains(&Modality::Text);
-		let audio = all || modalities.contains(&Modality::Audio);
-		if text || modalities.contains(&Modality::Image) {
-			self.input *= factor;
-			self.output *= factor;
+		let mut unit_rates: Vec<&mut Option<f64>> = Vec::new();
+		if all || modalities.contains(&Modality::Text) {
+			unit_rates.push(&mut self.optional.per_character);
 		}
-		let mut rates: Vec<&mut Option<f64>> = Vec::new();
-		if text {
-			rates.extend([
-				&mut self.optional.cache_read,
-				&mut self.optional.cache_write,
-				&mut self.optional.cache_write_1h,
-				&mut self.optional.reasoning,
-				&mut self.optional.per_character,
-			]);
-		}
-		if audio {
-			rates.extend([
-				&mut self.optional.input_audio,
-				&mut self.optional.output_audio,
-				&mut self.optional.per_audio_second,
-			]);
+		if all || modalities.contains(&Modality::Audio) {
+			unit_rates.push(&mut self.optional.per_audio_second);
 		}
 		if all {
-			rates.extend([&mut self.optional.per_request, &mut self.optional.per_search, &mut self.optional.per_page]);
+			unit_rates.extend([&mut self.optional.per_request, &mut self.optional.per_search, &mut self.optional.per_page]);
 		}
-		for rate in rates {
+		for rate in unit_rates {
 			*rate = rate.map(|rate| rate * factor);
 		}
 	}
@@ -386,21 +379,22 @@ pub fn compute(pricing: Option<&ModelPricing>, usage: &UsageBreakdown, started_a
 		+ millionths(usage.input_audio_tokens, input_audio_rate.unwrap_or(0.0))
 		+ units;
 
-	let output_audio = millionths(usage.output_audio_tokens, output_audio_rate.unwrap_or(0.0));
-	let (completion, reasoning_cost) = if usage.reasoning_tokens > 0 {
-		if let Some(reasoning_rate) = rates.optional.reasoning {
-			let reasoning_tokens = usage.reasoning_tokens.min(usage.output_tokens);
-			let visible_output = usage.output_tokens - reasoning_tokens;
-			(
-				millionths(visible_output, output_rate) + output_audio,
-				Some(millionths(reasoning_tokens, reasoning_rate)),
-			)
-		} else {
-			(millionths(usage.output_tokens, output_rate) + output_audio, Some(0.0))
-		}
-	} else {
-		(millionths(usage.output_tokens, output_rate) + output_audio, None)
-	};
+	// Thinking is always text. Without a text rate every output token of an image model is charged at the image rate.
+	let output_text_rate = rates.optional.output_text;
+	let mut output_text = output_text_rate.map_or(0, |_| usage.output_text_tokens.max(usage.reasoning_tokens).min(usage.output_tokens));
+	let mut output_tokens = usage.output_tokens - output_text;
+	let reasoning_cost = (usage.reasoning_tokens > 0).then(|| {
+		let Some(reasoning_rate) = rates.optional.reasoning else {
+			return 0.0;
+		};
+		let counted_in = if output_text_rate.is_some() { &mut output_text } else { &mut output_tokens };
+		let reasoning_tokens = usage.reasoning_tokens.min(*counted_in);
+		*counted_in -= reasoning_tokens;
+		millionths(reasoning_tokens, reasoning_rate)
+	});
+	let completion = millionths(output_tokens, output_rate)
+		+ millionths(output_text, output_text_rate.unwrap_or(0.0))
+		+ millionths(usage.output_audio_tokens, output_audio_rate.unwrap_or(0.0));
 
 	let total = prompt + completion + reasoning_cost.unwrap_or(0.0);
 

@@ -5,13 +5,22 @@ input_file: tests/cases/openai_images/openrouter/n_multiple/client_request.json
 ---
 {
   "body": {
-    "error": {
-      "code": "invalid_request",
-      "message": "The inference request is invalid",
-      "param": null,
-      "type": "inference_error"
+    "created": "[timestamp]",
+    "data": [
+      {
+        "b64_json": "iVBORw0KGgo="
+      },
+      {
+        "b64_json": "iVBORw0KGgo="
+      }
+    ],
+    "output_format": "png",
+    "usage": {
+      "input_tokens": 9,
+      "output_tokens": 1290,
+      "total_tokens": 1299
     }
   },
   "content_type": "application/json",
-  "status": 400
+  "status": 200
 }

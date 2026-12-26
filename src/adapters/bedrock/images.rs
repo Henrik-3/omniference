@@ -111,6 +111,9 @@ pub(super) async fn execute(adapter: &BedrockAdapter, request: ImageRequestIR) -
 	if request.options.background.is_some() {
 		return Err(AdapterError::invalid("Bedrock image generation does not support `background`"));
 	}
+	if request.options.resolution.is_some() {
+		return Err(AdapterError::invalid("Bedrock image generation does not support `resolution`"));
+	}
 
 	let raw = request.raw_request.as_ref();
 	if let Some((field, _)) = raw
@@ -266,6 +269,7 @@ pub(super) async fn execute(adapter: &BedrockAdapter, request: ImageRequestIR) -
 		usage: ImageUsage {
 			input_tokens: 0,
 			output_tokens: 0,
+			output_text_tokens: 0,
 			input_images: 0,
 			output_images,
 			provider_cost: None,

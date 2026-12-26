@@ -53,6 +53,7 @@ pub(super) fn chat_stream_terminal_chunks(
 					audio_tokens: 0,
 					accepted_prediction_tokens: 0,
 					rejected_prediction_tokens: 0,
+					image_tokens: None,
 				})
 			}
 		}));

@@ -89,6 +89,7 @@ impl CortecsModel {
 			pricing: None,
 			reasoning_budget: None,
 			chat_protocol: None,
+			image: None,
 		}
 	}
 }

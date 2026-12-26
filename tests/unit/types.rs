@@ -188,7 +188,19 @@ fn discovered_model_text_sets_expected_defaults() {
 
 #[cfg(test)]
 mod image_output_tests {
-	use omniference::types::ImageOutput;
+	use omniference::types::{ImageMask, ImageOutput, ImageSupport};
+
+	#[test]
+	fn image_support_fills_in_the_options_a_catalog_file_leaves_out() {
+		let support: ImageSupport = serde_json::from_value(serde_json::json!({"output_formats": ["svg"], "mask": "white"})).unwrap();
+		let expected = ImageSupport {
+			output_formats: vec!["svg".to_string()],
+			mask: Some(ImageMask::White),
+			..ImageSupport::default()
+		};
+		assert_eq!(support, expected);
+		assert_eq!(serde_json::from_value::<ImageSupport>(serde_json::to_value(&support).unwrap()).unwrap(), expected);
+	}
 
 	#[test]
 	fn image_output_uses_named_serialized_fields() {
