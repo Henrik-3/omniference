@@ -668,7 +668,7 @@ async fn cost_middleware_uses_pricing_lookup_for_unknown_and_priced_models() {
 	let cost_sink = Arc::new(RecordingCostSink::default());
 	let priced_middleware = CostMiddleware::with_sink(Arc::clone(&catalog), cost_sink.clone());
 	let mut known_req = ChatRequestIR::default();
-	known_req.model.model_id = "gpt-5".to_string();
+	known_req.model.model_id = "gpt-5.6".to_string();
 	known_req.model.provider.name = "openai".to_string();
 	known_req.model.provider.endpoint.kind = omniference::types::ProviderKind::OpenAI;
 	let stream = priced_middleware.handle(known_req, CancellationToken::new(), &handler).await.unwrap();

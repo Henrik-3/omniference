@@ -42,11 +42,11 @@ fn snapshot_has_expected_modelsdev_shape() {
 	assert!(
 		entries
 			.iter()
-			.any(|(provider, model, entry)| provider == "openai" && model == "gpt-5" && entry.pricing.is_some())
+			.any(|(provider, model, entry)| provider == "openai" && model == "gpt-5.6" && entry.pricing.is_some())
 	);
 	assert!(
 		entries.iter().any(|(provider, model, entry)| {
-			provider == "openai" && model == "gpt-5" && entry.capabilities.iter().any(|cap| cap.as_str() == "REASONING_EFFORT_MINIMAL")
+			provider == "openai" && model == "gpt-5.6" && entry.capabilities.iter().any(|cap| cap.as_str() == "REASONING_EFFORT_XHIGH")
 		})
 	);
 }
@@ -281,7 +281,7 @@ fn reasoning_only_override_preserves_unrelated_capabilities() {
 async fn catalog_lookup_uses_snapshot_and_normalized_ids() {
 	let catalog = Catalog::from_env().expect("catalog loads");
 	let provider = openai_provider();
-	let entry = catalog.lookup(&provider, "gpt-5-2025-08-07", None).await.expect("normalized snapshot entry exists");
+	let entry = catalog.lookup(&provider, "gpt-5.6-2026-07-09", None).await.expect("normalized snapshot entry exists");
 
 	assert!(entry.pricing.is_some());
 }
@@ -762,15 +762,15 @@ mod pricing_overrides {
 	async fn an_override_applies_to_one_provider_and_one_exact_model() -> anyhow::Result<()> {
 		let catalog = Catalog::from_env()?;
 		let openai = openai_provider();
-		let models_dev = catalog.catalog_pricing(&openai, "gpt-5").await.ok_or_else(|| anyhow::anyhow!("gpt-5 has a models.dev price"))?;
+		let models_dev = catalog.catalog_pricing(&openai, "gpt-5.6").await.ok_or_else(|| anyhow::anyhow!("gpt-5.6 has a models.dev price"))?;
 
-		catalog.set_pricing_override("openai", "gpt-5", price(42.0)).await;
+		catalog.set_pricing_override("openai", "gpt-5.6", price(42.0)).await;
 
-		assert_eq!(catalog.effective_pricing(&openai, "gpt-5").await, Some(price(42.0)));
-		assert_eq!(catalog.pricing_override(&openai, "gpt-5").await, Some(price(42.0)));
-		assert_eq!(catalog.catalog_pricing(&openai, "gpt-5").await, Some(models_dev.clone()));
-		assert_eq!(catalog.effective_pricing(&second_openai(), "gpt-5").await, Some(models_dev.clone()));
-		assert_eq!(catalog.effective_pricing(&openai, "gpt-5-2025-08-07").await, Some(models_dev));
+		assert_eq!(catalog.effective_pricing(&openai, "gpt-5.6").await, Some(price(42.0)));
+		assert_eq!(catalog.pricing_override(&openai, "gpt-5.6").await, Some(price(42.0)));
+		assert_eq!(catalog.catalog_pricing(&openai, "gpt-5.6").await, Some(models_dev.clone()));
+		assert_eq!(catalog.effective_pricing(&second_openai(), "gpt-5.6").await, Some(models_dev.clone()));
+		assert_eq!(catalog.effective_pricing(&openai, "gpt-5.6-2026-07-09").await, Some(models_dev));
 		Ok(())
 	}
 
@@ -793,18 +793,18 @@ mod pricing_overrides {
 		let catalog = Catalog::from_env()?;
 		let openai = openai_provider();
 		let profile = "arn:aws:bedrock:eu-west-1:123456789012:application-inference-profile/a1b2c3";
-		let gpt5 = catalog.catalog_pricing(&openai, "gpt-5").await;
-		assert!(gpt5.is_some());
+		let served = catalog.catalog_pricing(&openai, "gpt-5.6").await;
+		assert!(served.is_some());
 
 		let pricing = |entry: Option<omniference::catalog::CatalogEntry>| entry.and_then(|entry| entry.pricing);
 		assert_eq!(pricing(catalog.lookup_serving(&openai, profile, None, None).await), None);
-		assert_eq!(pricing(catalog.lookup_serving(&openai, profile, Some("gpt-5"), None).await), gpt5);
+		assert_eq!(pricing(catalog.lookup_serving(&openai, profile, Some("gpt-5.6"), None).await), served);
 
-		catalog.set_pricing_override("openai", "gpt-5", price(0.0)).await;
-		assert_eq!(pricing(catalog.lookup_serving(&openai, profile, Some("gpt-5"), None).await), gpt5);
+		catalog.set_pricing_override("openai", "gpt-5.6", price(0.0)).await;
+		assert_eq!(pricing(catalog.lookup_serving(&openai, profile, Some("gpt-5.6"), None).await), served);
 
 		catalog.set_pricing_override("openai", profile, price(7.0)).await;
-		assert_eq!(pricing(catalog.lookup_serving(&openai, profile, Some("gpt-5"), None).await), Some(price(7.0)));
+		assert_eq!(pricing(catalog.lookup_serving(&openai, profile, Some("gpt-5.6"), None).await), Some(price(7.0)));
 		Ok(())
 	}
 
@@ -877,13 +877,13 @@ async fn catalog_marks_openai_embedding_models() {
 #[tokio::test]
 async fn catalog_marks_openai_image_api_models_image_only() {
 	let catalog = Catalog::from_env().unwrap();
-	for model_id in ["gpt-image-1-mini", "gpt-image-1.5", "chatgpt-image-latest"] {
+	for model_id in ["gpt-image-2", "gpt-image-2.5-sunburst", "gpt-image-2.6-flare"] {
 		let entry = catalog.lookup(&openai_provider(), model_id, None).await.unwrap();
 		assert_eq!(entry.output_modalities, vec![Modality::Image], "{model_id}");
 		assert!(entry.capabilities.contains(&ModelCapabilities::ImageGeneration), "{model_id}");
 	}
-	let priced = catalog.lookup(&openai_provider(), "gpt-image-1.5", None).await.unwrap();
-	assert_eq!(priced.pricing.unwrap().output, 32.0, "Images API output tokens are image tokens");
+	let priced = catalog.lookup(&openai_provider(), "gpt-image-2.6-flare", None).await.unwrap();
+	assert_eq!(priced.pricing.unwrap().output, 30.0, "Images API output tokens are image tokens");
 }
 
 #[tokio::test]
@@ -926,17 +926,17 @@ async fn registration_refuses_an_unknown_pricing_region() {
 async fn replace_modelsdev_v2_json_parses_off_the_async_thread() -> anyhow::Result<()> {
 	let catalog = Catalog::from_env()?;
 	let openai = openai_provider();
-	let baseline = catalog.lookup_serving(&openai, "gpt-5", None, None).await;
-	assert!(baseline.is_some(), "gpt-5 should be present before refresh");
+	let baseline = catalog.lookup_serving(&openai, "gpt-5.6", None, None).await;
+	assert!(baseline.is_some(), "gpt-5.6 should be present before refresh");
 
 	assert!(catalog.replace_modelsdev_v2_json("{not valid json").await.is_err());
-	assert_eq!(catalog.lookup_serving(&openai, "gpt-5", None, None).await, baseline);
+	assert_eq!(catalog.lookup_serving(&openai, "gpt-5.6", None, None).await, baseline);
 
 	let mut refresh = std::pin::pin!(catalog.replace_modelsdev_v2_json(omniference::catalog::snapshot::API_V2_JSON));
 	assert!(futures_util::poll!(refresh.as_mut()).is_pending(), "the feed was parsed on the async thread");
-	assert_eq!(catalog.lookup_serving(&openai, "gpt-5", None, None).await, baseline);
+	assert_eq!(catalog.lookup_serving(&openai, "gpt-5.6", None, None).await, baseline);
 	refresh.await?;
-	assert_eq!(catalog.lookup_serving(&openai, "gpt-5", None, None).await, baseline);
+	assert_eq!(catalog.lookup_serving(&openai, "gpt-5.6", None, None).await, baseline);
 	Ok(())
 }
 
@@ -948,11 +948,11 @@ async fn pricing_only_lookups_match_full_catalog_lookups() -> anyhow::Result<()>
 	let openai = openai_provider();
 
 	// 1. Known model with pricing
-	let full = catalog.lookup_serving(&openai, "gpt-5", None, None).await;
-	let pricing = catalog.lookup_serving_pricing(&openai, "gpt-5", None).await;
+	let full = catalog.lookup_serving(&openai, "gpt-5.6", None, None).await;
+	let pricing = catalog.lookup_serving_pricing(&openai, "gpt-5.6", None).await;
 	assert_eq!(pricing, PricingLookup::Found(full.as_ref().and_then(|e| e.pricing.clone()).unwrap()));
-	assert_eq!(catalog.effective_pricing(&openai, "gpt-5").await, full.as_ref().and_then(|e| e.pricing.clone()));
-	assert_eq!(catalog.catalog_pricing(&openai, "gpt-5").await, full.as_ref().and_then(|e| e.pricing.clone()));
+	assert_eq!(catalog.effective_pricing(&openai, "gpt-5.6").await, full.as_ref().and_then(|e| e.pricing.clone()));
+	assert_eq!(catalog.catalog_pricing(&openai, "gpt-5.6").await, full.as_ref().and_then(|e| e.pricing.clone()));
 
 	// 2. Unknown model
 	assert_eq!(catalog.lookup_serving_pricing(&openai, "totally-unknown-model-xyz", None).await, PricingLookup::UnknownModel);
@@ -960,17 +960,17 @@ async fn pricing_only_lookups_match_full_catalog_lookups() -> anyhow::Result<()>
 	assert_eq!(catalog.catalog_pricing(&openai, "totally-unknown-model-xyz").await, None);
 
 	// 3. Date-suffixed normalized ID / alias
-	let full_dated = catalog.lookup_serving(&openai, "gpt-5-2025-08-07", None, None).await;
-	let pricing_dated = catalog.lookup_serving_pricing(&openai, "gpt-5-2025-08-07", None).await;
+	let full_dated = catalog.lookup_serving(&openai, "gpt-5.6-2026-07-09", None, None).await;
+	let pricing_dated = catalog.lookup_serving_pricing(&openai, "gpt-5.6-2026-07-09", None).await;
 	assert_eq!(pricing_dated, PricingLookup::Found(full_dated.and_then(|e| e.pricing).unwrap()));
 
 	// 4. Regional multiplier
 	let mut eu_openai = openai.clone();
 	eu_openai.endpoint.options.region = Some("eu".to_string());
-	let full_eu = catalog.lookup_serving(&eu_openai, "gpt-5", None, None).await;
-	let pricing_eu = catalog.lookup_serving_pricing(&eu_openai, "gpt-5", None).await;
+	let full_eu = catalog.lookup_serving(&eu_openai, "gpt-5.6", None, None).await;
+	let pricing_eu = catalog.lookup_serving_pricing(&eu_openai, "gpt-5.6", None).await;
 	assert_eq!(pricing_eu, PricingLookup::Found(full_eu.as_ref().and_then(|e| e.pricing.clone()).unwrap()));
-	assert_eq!(catalog.catalog_pricing(&eu_openai, "gpt-5").await, full_eu.and_then(|e| e.pricing));
+	assert_eq!(catalog.catalog_pricing(&eu_openai, "gpt-5.6").await, full_eu.and_then(|e| e.pricing));
 
 	// 5. Host pricing override and source_model fallback (host override on source_model must be ignored)
 	let custom_price = ModelPricing {
@@ -978,20 +978,20 @@ async fn pricing_only_lookups_match_full_catalog_lookups() -> anyhow::Result<()>
 		output: 25.0,
 		..Default::default()
 	};
-	let source_price = catalog.catalog_pricing(&openai, "gpt-5").await.unwrap();
-	catalog.set_pricing_override("openai", "gpt-5", custom_price.clone()).await;
-	assert_eq!(catalog.lookup_serving_pricing(&openai, "gpt-5", None).await, PricingLookup::Found(custom_price.clone()));
-	assert_eq!(catalog.effective_pricing(&openai, "gpt-5").await, Some(custom_price.clone()));
-	assert_eq!(catalog.catalog_pricing(&openai, "gpt-5").await, Some(source_price.clone()));
+	let source_price = catalog.catalog_pricing(&openai, "gpt-5.6").await.unwrap();
+	catalog.set_pricing_override("openai", "gpt-5.6", custom_price.clone()).await;
+	assert_eq!(catalog.lookup_serving_pricing(&openai, "gpt-5.6", None).await, PricingLookup::Found(custom_price.clone()));
+	assert_eq!(catalog.effective_pricing(&openai, "gpt-5.6").await, Some(custom_price.clone()));
+	assert_eq!(catalog.catalog_pricing(&openai, "gpt-5.6").await, Some(source_price.clone()));
 
 	let profile_id = "arn:aws:bedrock:eu-west-1:123456789012:application-inference-profile/test-profile";
 	assert_eq!(
-		catalog.lookup_serving_pricing(&openai, profile_id, Some("gpt-5")).await,
+		catalog.lookup_serving_pricing(&openai, profile_id, Some("gpt-5.6")).await,
 		PricingLookup::Found(source_price)
 	);
 	assert_eq!(
-		catalog.lookup_serving(&openai, profile_id, Some("gpt-5"), None).await.and_then(|e| e.pricing),
-		match catalog.lookup_serving_pricing(&openai, profile_id, Some("gpt-5")).await {
+		catalog.lookup_serving(&openai, profile_id, Some("gpt-5.6"), None).await.and_then(|e| e.pricing),
+		match catalog.lookup_serving_pricing(&openai, profile_id, Some("gpt-5.6")).await {
 			PricingLookup::Found(p) => Some(p),
 			_ => None,
 		}
