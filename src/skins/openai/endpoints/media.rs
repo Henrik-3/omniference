@@ -264,7 +264,7 @@ impl OpenAIImagesSkin {
 			));
 		}
 		// OpenAI masks mark the area with transparency, which other providers would read differently.
-		if mask.is_some() && !relays_openai_images(&model) && !model.provider.endpoint.protocols.contains(&Protocol::ImageEdits) {
+		if mask.is_some() && !relays_openai_images(&model) && !model.provider.listed_protocols().contains(&Protocol::ImageEdits) {
 			return Err(ImageSkinError::Invalid("'mask' is only supported by OpenAI-compatible providers.".into()));
 		}
 		Ok(ImageRequestIR {

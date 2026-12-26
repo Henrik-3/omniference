@@ -417,8 +417,11 @@ impl CatalogData {
 		}
 
 		if !listed_by_provider {
-			let public = self.public_image_support(provider, model_id, &entry);
-			entry.image = public.map(|public| entry.image.take().unwrap_or_default().or(public));
+			let own = entry.image.take().filter(|_| provider.route(Protocol::Images).is_some());
+			entry.image = match (own, self.public_image_support(provider, model_id, &entry)) {
+				(Some(own), Some(public)) => Some(own.or(public)),
+				(own, public) => own.or(public),
+			};
 		}
 		entry.pricing = entry.pricing.map(|pricing| pricing.in_region(provider.endpoint.options.region.as_deref()));
 		(!entry.is_empty()).then_some(entry)

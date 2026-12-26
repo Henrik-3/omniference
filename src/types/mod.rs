@@ -296,10 +296,17 @@ impl ProviderConfig {
 		self.endpoint.kind.own_protocols(self.vendor_slug())
 	}
 
+	/// The protocols the endpoint and its vendor profile list, besides the kind's own.
+	#[must_use]
+	pub fn listed_protocols(&self) -> Vec<Protocol> {
+		let profile = self.resolved_profile.as_deref().and_then(|vendor| vendor.profile.protocols.as_deref());
+		[self.endpoint.protocols.as_slice(), profile.unwrap_or_default()].concat()
+	}
+
 	/// How a request arriving in `inbound` reaches the provider; `None` when the provider does not serve it.
 	#[must_use]
 	pub fn route(&self, inbound: Protocol) -> Option<crate::router::Route> {
-		crate::router::Route::of(&self.endpoint.kind, self.vendor_slug(), &self.endpoint.protocols, self.endpoint.main_chat_protocol(), inbound)
+		crate::router::Route::of(&self.endpoint.kind, self.vendor_slug(), &self.listed_protocols(), self.endpoint.main_chat_protocol(), inbound)
 	}
 
 	/// The protocol a decision request goes out in: its own when the provider serves it, else the first one it

@@ -1,0 +1,7 @@
+provider = "cortecs"
+id = "gemini-2.5-flash-image"
+aliases = ["gemini-2-flash-image:latest"]
+
+# Cortecs refuses every `size` for it ("does not support resolution selection", verified live), so it cannot take a ratio.
+[image]
+aspect_ratios = ["auto"]

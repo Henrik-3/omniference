@@ -146,7 +146,9 @@ impl ChatAdapter for OpenRouterAdapter {
 		}
 		body["model"] = json!(request.model.model_id);
 		// A model without a prompt (`ImageSupport::tool`) wants the field left out; an empty one is refused.
-		if !request.prompt.is_empty() || request.raw_request.is_some_and(|raw| raw.contains_key("prompt")) {
+		if request.prompt.is_empty() {
+			body.as_object_mut().map(|body| body.remove("prompt"));
+		} else {
 			body["prompt"] = json!(request.prompt);
 		}
 		if request.operation == ImageOperation::Edit {

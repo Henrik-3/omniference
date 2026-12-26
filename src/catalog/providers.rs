@@ -252,8 +252,8 @@ pub struct VendorProfile {
 	/// Name of a code dialect in `DIALECTS`; it may have a part for each protocol.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub dialect: Option<String>,
-	/// Routes the vendor serves besides its kind's own, as if every endpoint listed them in
-	/// [`crate::types::ProviderEndpoint::protocols`].
+	/// Routes besides chat that the vendor serves in the OpenAI shape and its kind does not serve by itself, as if every
+	/// endpoint listed them in [`crate::types::ProviderEndpoint::protocols`].
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub protocols: Option<Vec<Protocol>>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -482,6 +482,10 @@ pub fn resolve_with(config: &ProviderConfig, builtin: &[VendorProfile], runtime:
 		profile.layer(inline);
 	}
 
+	if let Some(protocol) = profile.protocols.iter().flatten().find(|protocol| !Protocol::MEDIA.contains(protocol)) {
+		return Err(format!("a profile cannot list the protocol {protocol:?}; list it in the endpoint's `protocols` instead"));
+	}
+
 	let dialect = match &profile.dialect {
 		Some(name) => Some(dialects::lookup(name).ok_or_else(|| format!("unknown dialect `{name}`"))?),
 		None => None,
@@ -517,12 +521,6 @@ pub fn resolve_provider(mut config: ProviderConfig) -> Result<ProviderConfig, St
 		Err(_) => Vec::new(),
 	};
 	config.resolved_profile = resolve_with(&config, builtin_profiles()?, &runtime)?.map(Arc::new);
-	let listed = config.resolved_profile.as_deref().and_then(|vendor| vendor.profile.protocols.clone());
-	for protocol in listed.unwrap_or_default() {
-		if !config.endpoint.protocols.contains(&protocol) {
-			config.endpoint.protocols.push(protocol);
-		}
-	}
 	Ok(config)
 }
 

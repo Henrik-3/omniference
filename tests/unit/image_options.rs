@@ -97,6 +97,7 @@ async fn cortecs_image_models_are_found_with_the_options_its_api_carries() {
 		let image = |id: &str, tags: &[&str], inputs: &[&str]| json!({"id": id, "tags": tags, "input_modalities": inputs, "output_modalities": ["image"]});
 		let mut data = vec![json!({"id": "kimi", "tags": ["Instruct"], "input_modalities": ["text"], "output_modalities": ["text"]})];
 		if request.uri.contains("tag=all") {
+			data.push(image("gemini-3.1-flash-image", &["Image-Gen", "Image-Edit"], &["text", "image"]));
 			data.push(image("gemini-2.5-flash-image", &["Image-Gen", "Image-Edit"], &["text", "image"]));
 			data.push(image("flux-2-klein-4b", &["Image-Gen"], &["text"]));
 			data.push(image("stable-diffusion-xl-base-1.0", &["Image-Gen"], &["text"]));
@@ -112,7 +113,8 @@ async fn cortecs_image_models_are_found_with_the_options_its_api_carries() {
 	assert!(upstream.requests().iter().any(|request| request.uri.contains("tag=all")));
 	assert_eq!(image("kimi"), None);
 
-	let gemini = image("gemini-2.5-flash-image").unwrap();
+	assert_eq!(image("gemini-2.5-flash-image").unwrap().aspect_ratios, ["auto"], "Cortecs takes no size for it");
+	let gemini = image("gemini-3.1-flash-image").unwrap();
 	assert!(gemini.aspect_ratios.contains(&"16:9".to_string()), "{gemini:?}");
 	assert_eq!(
 		(gemini.max_images, gemini.max_input_images, gemini.mask),
@@ -241,6 +243,10 @@ async fn a_new_vendor_needs_only_a_profile() {
 	)
 	.unwrap();
 	vendor.profile = Some(profile);
+	let resolved = resolve_provider(vendor.clone()).unwrap();
+	assert_eq!(resolved.endpoint.protocols, [], "a later profile without them must not find them here");
+	let chat = toml::from_str("protocols = [\"messages\"]").unwrap();
+	assert!(resolve_provider(ProviderConfig { profile: Some(chat), ..vendor.clone() }).is_err());
 
 	// models.dev calls it `xai/...` and OpenRouter `x-ai/...`; the canonical ID links them.
 	let image = options(vendor.clone(), "grok-imagine-image-2.0").await.unwrap();
@@ -330,7 +336,9 @@ async fn openrouter_gets_no_empty_prompt() {
 	);
 	service.image(request.clone()).await.unwrap();
 	request.prompt = String::new();
+	service.image(request.clone()).await.unwrap();
+	request.raw_request = json!({"prompt": ""}).as_object().cloned();
 	service.image(request).await.unwrap();
 	let sent: Vec<_> = upstream.requests().iter().map(|request| request.json.get("prompt").cloned()).collect();
-	assert_eq!(sent, [Some(json!("a cat")), None], "the tool refuses an empty prompt with 400, verified live");
+	assert_eq!(sent, [Some(json!("a cat")), None, None], "the tool refuses an empty prompt with 400, verified live");
 }

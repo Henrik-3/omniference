@@ -126,7 +126,7 @@ Things to know:
 slug = "example"                 # required, must equal the file name
 hosts = ["api.example.com"]      # optional, matched when no slug is configured; ".example.com" matches subdomains
 dialect = "example"              # optional, a name registered in DIALECTS
-protocols = ["images", "image_edits"]  # optional, routes the vendor serves besides its kind's own
+protocols = ["images", "image_edits"]  # optional, routes besides chat that its kind does not serve by itself
 
 [image]                          # optional, what its image API can carry
 fields = ["size", "quality", "n"]
