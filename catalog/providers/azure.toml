@@ -1,3 +1,8 @@
 slug = "azure"
 # Azure OpenAI resources and Microsoft Foundry resources; `model` is the deployment name.
 hosts = [".openai.azure.com", ".services.ai.azure.com"]
+
+# The OpenAI Images API.
+[image]
+fields = ["size", "quality", "output_format", "background", "n"]
+mask = "transparent"

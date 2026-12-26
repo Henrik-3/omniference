@@ -84,6 +84,8 @@ pub struct RawModalities {
 pub struct RawCatalogEntry {
 	pub provider: Option<serde_json::Value>,
 	pub canonical: Option<String>,
+	/// models.dev's ID of the model itself, the same at every provider.
+	pub canonical_id: Option<String>,
 	pub id: Option<String>,
 	pub name: Option<String>,
 	/// models.dev model kind (`embedding`, `reranking`, `transcription`, `speech`, `image`, ...);
@@ -104,6 +106,8 @@ pub struct RawCatalogEntry {
 	#[serde(default)]
 	pub aliases: Vec<String>,
 	pub image: Option<crate::types::ImageSupport>,
+	#[serde(default)]
+	pub image_formats: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

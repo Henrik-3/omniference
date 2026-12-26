@@ -58,15 +58,17 @@ Two profiles that match a host equally closely, an unknown dialect name or an in
 `ProviderRegistrationError::InvalidProfile`. Library users who build a `ModelRef` by hand call
 `resolve_provider` themselves.
 
-## Built-in vendors (0.7.1)
+## Built-in vendors
 
 | Slug | Hosts | Dialect parts | Profile rules |
 | ---- | ----- | ------------- | ------------- |
 | `azure` | `.openai.azure.com`, `.services.ai.azure.com` | none | none |
 | `cortecs` | `api.cortecs.ai` | Chat, Responses, Messages | none |
 | `deepseek` | `api.deepseek.com` | none | none |
+| `google` | Explicit slug only | none | none; its `[image]` table also describes the Gemini API of the `Google` kind |
 | `google-vertex` | Explicit slug only | Messages | Move the Claude model into the prediction URL and the API version into the body |
 | `mistral` | `api.mistral.ai` | Chat, Responses | `[request.responses]` rejects `previous_response_id`, `conversation`, `moderation`, `prompt`; `[request.chat]` drops `messages[].thinking_blocks` (Mistral answers 422 `extra_forbidden`) |
+| `openai` | Explicit slug only | none | none; its `[image]` table also describes the `OpenAI` kind without a vendor |
 | `openrouter` | `openrouter.ai` | Responses | none |
 | `zai` | `api.z.ai` | none | none |
 
@@ -124,6 +126,12 @@ Things to know:
 slug = "example"                 # required, must equal the file name
 hosts = ["api.example.com"]      # optional, matched when no slug is configured; ".example.com" matches subdomains
 dialect = "example"              # optional, a name registered in DIALECTS
+protocols = ["images", "image_edits"]  # optional, routes the vendor serves besides its kind's own
+
+[image]                          # optional, what its image API can carry
+fields = ["size", "quality", "n"]
+mask = "transparent"             # optional, which pixels of a mask change: "transparent" or "white"
+max_input_images = 1             # optional, when an edit carries fewer pictures than the models take
 
 [request.chat]
 rename = { "max_completion_tokens" = "max_tokens" }
@@ -157,6 +165,12 @@ Paths are dotted key names, with `[]` for every item of an array: `messages[].na
 
 `[headers]` are shared by all protocols: they describe the vendor, not the protocol. Credentials never go
 into `[headers]`; they belong in the endpoint's `extra_headers` or API key.
+
+`[image]` describes an OpenAI-style image API, never a model: discovery takes a model's options from the public lists
+and reports the ones named here (`size`, `resolution`, `aspect_ratio`, `quality`, `output_format`, `background`, `n`).
+With `size` but no `aspect_ratio`, a ratio is sent as pixels. `response_format` stands for an API that may answer with
+links; generations then ask for the bytes. Without the table a model only generates and changes pictures. A vendor
+whose models models.dev knows needs nothing else.
 
 ### Layers
 

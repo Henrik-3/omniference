@@ -11,7 +11,7 @@ use crate::{
 		dialects::{self, ChatDialect, Dialect, MessagesDialect, ResponsesDialect},
 		request_rules::CompiledRules,
 	},
-	types::ProviderConfig,
+	types::{ImageMask, ProviderConfig},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -168,6 +168,49 @@ impl Protocol {
 	}
 }
 
+/// The fields an image API may carry, named as in its requests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageField {
+	/// Pixels; without `aspect_ratio`, a ratio is sent as pixels too.
+	Size,
+	Resolution,
+	AspectRatio,
+	Quality,
+	OutputFormat,
+	Background,
+	N,
+	/// The API may answer with links unless `response_format` asks for the bytes.
+	ResponseFormat,
+}
+
+/// The `[image]` table: what the vendor's image API can carry, whatever the model behind it takes. A model option
+/// the API cannot carry is not reported in [`crate::types::ImageSupport`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ImageApi {
+	pub fields: Vec<ImageField>,
+	/// How edits read a mask; unset when they take none.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub mask: Option<ImageMask>,
+	/// The most pictures an edit can carry; unset when only the model limits them.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub max_input_images: Option<u32>,
+}
+
+impl ImageApi {
+	#[must_use]
+	pub fn carries(&self, field: ImageField) -> bool {
+		self.fields.contains(&field)
+	}
+
+	/// Whether an aspect ratio has to go out as a pixel size.
+	#[must_use]
+	pub fn sizes_only(&self) -> bool {
+		self.carries(ImageField::Size) && !self.carries(ImageField::AspectRatio)
+	}
+}
+
 /// The `[request]` table: one rule table per protocol, so a vendor serving several protocols on one host
 /// never gets a Chat rule applied to a Messages body.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -209,6 +252,12 @@ pub struct VendorProfile {
 	/// Name of a code dialect in `DIALECTS`; it may have a part for each protocol.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub dialect: Option<String>,
+	/// Routes the vendor serves besides its kind's own, as if every endpoint listed them in
+	/// [`crate::types::ProviderEndpoint::protocols`].
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub protocols: Option<Vec<Protocol>>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub image: Option<ImageApi>,
 	#[serde(default, skip_serializing_if = "ProtocolRules::is_empty")]
 	pub request: ProtocolRules,
 	/// Extra request headers. Endpoint `extra_headers` win over them; credentials belong there, not here.
@@ -227,6 +276,8 @@ impl std::fmt::Debug for VendorProfile {
 			.field("slug", &self.slug)
 			.field("hosts", &self.hosts)
 			.field("dialect", &self.dialect)
+			.field("protocols", &self.protocols)
+			.field("image", &self.image)
 			.field("request", &self.request)
 			.field("headers", &self.headers.keys().collect::<Vec<_>>())
 			.finish()
@@ -243,6 +294,12 @@ impl VendorProfile {
 		}
 		if over.dialect.is_some() {
 			self.dialect.clone_from(&over.dialect);
+		}
+		if over.protocols.is_some() {
+			self.protocols.clone_from(&over.protocols);
+		}
+		if over.image.is_some() {
+			self.image.clone_from(&over.image);
 		}
 		self.request.layer(&over.request);
 		self.headers.extend(over.headers.iter().map(|(name, value)| (name.clone(), value.clone())));
@@ -460,5 +517,22 @@ pub fn resolve_provider(mut config: ProviderConfig) -> Result<ProviderConfig, St
 		Err(_) => Vec::new(),
 	};
 	config.resolved_profile = resolve_with(&config, builtin_profiles()?, &runtime)?.map(Arc::new);
+	let listed = config.resolved_profile.as_deref().and_then(|vendor| vendor.profile.protocols.clone());
+	for protocol in listed.unwrap_or_default() {
+		if !config.endpoint.protocols.contains(&protocol) {
+			config.endpoint.protocols.push(protocol);
+		}
+	}
 	Ok(config)
+}
+
+/// What the image API of `config` can carry: its vendor profile's `[image]` table, else the one of the profile named
+/// like its kind's catalog slug (OpenAI, Google). `None` when no profile describes the API.
+#[must_use]
+pub fn image_api(config: &ProviderConfig) -> Option<&ImageApi> {
+	if let Some(api) = config.resolved_profile.as_deref().and_then(|vendor| vendor.profile.image.as_ref()) {
+		return Some(api);
+	}
+	let slug = super::modelsdev::provider_slug(&config.endpoint.kind, config.vendor_slug())?;
+	builtin_profiles().ok()?.iter().find(|profile| profile.slug.as_deref() == Some(slug.as_str()))?.image.as_ref()
 }

@@ -71,8 +71,11 @@ fn v2_to_raw(model_id: &str, model: &Value) -> RawCatalogEntry {
 		});
 	}
 	let modalities = |key: &str| coarse_modalities(model.pointer(&format!("/modalities/{key}")));
+	let is_image = model.get("type").and_then(Value::as_str) == Some("image");
 	RawCatalogEntry {
 		id: Some(model_id.to_string()),
+		canonical_id: text(model, "canonical_id").filter(|_| is_image),
+		image_formats: if is_image { image_formats(model.pointer("/modalities/output")) } else { Vec::new() },
 		name: text(model, "name"),
 		model_type: text(model, "type").filter(|kind| kind != "chat"),
 		reasoning: reasoning.and_then(|reasoning| reasoning.get("supported")).and_then(Value::as_bool),
@@ -86,6 +89,17 @@ fn v2_to_raw(model_id: &str, model: &Value) -> RawCatalogEntry {
 		}),
 		..RawCatalogEntry::default()
 	}
+}
+
+/// The format names (`png`, `svg`) of the image media types a model returns.
+fn image_formats(values: Option<&Value>) -> Vec<String> {
+	values
+		.and_then(Value::as_array)
+		.into_iter()
+		.flatten()
+		.filter_map(|value| value.as_str()?.strip_prefix("image/"))
+		.map(|format| format.trim_end_matches("+xml").to_string())
+		.collect()
 }
 
 /// v2 lists media types (`image/png`, `application/pdf`); the catalog keeps their kind.

@@ -1,0 +1,6 @@
+slug = "openai"
+
+# https://developers.openai.com/api/docs/guides/image-generation.md: pixel sizes only; the mask's transparent pixels change.
+[image]
+fields = ["size", "quality", "output_format", "background", "n"]
+mask = "transparent"

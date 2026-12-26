@@ -1,6 +1,7 @@
 pub mod convert;
 pub mod cortecs_meta;
 pub mod cost;
+pub(crate) mod images;
 pub mod modelsdev;
 pub mod openrouter_meta;
 pub mod overrides;
@@ -18,7 +19,7 @@ pub use openrouter_meta::{
 };
 pub use schema::{CatalogEntry, ContextTier, Limits, ModelPricing, OptionalRates, PRICING_REGIONS, PricingRates, RegionMultiplier, ServiceTierPricing, TimeWindow, Weekday};
 
-use crate::types::{DiscoveredModel, Modality, ModelCapabilitiesWithModalities, ProviderConfig};
+use crate::types::{DiscoveredModel, ImageSupport, Modality, ModelCapabilities, ModelCapabilitiesWithModalities, Protocol, ProviderConfig, ProviderKind};
 use schema::CatalogKey;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -50,6 +51,9 @@ pub struct CatalogData {
 	checked_in_overrides: Arc<HashMap<CatalogKey, CatalogEntry>>,
 	runtime_overrides: Arc<HashMap<CatalogKey, CatalogEntry>>,
 	pricing_overrides: HashMap<String, HashMap<String, ModelPricing>>,
+	/// OpenRouter's image model list, and the same options under every name they are looked up by.
+	openrouter_images: Arc<Vec<(String, ImageSupport)>>,
+	image_options: Arc<images::ImageOptionIndex>,
 	aliases: HashMap<CatalogKey, CatalogKey>,
 }
 
@@ -127,11 +131,27 @@ impl Catalog {
 		let old_v2 = {
 			let mut data = self.data.write().await;
 			data.aliases.extend(new_aliases);
+			data.image_options = Arc::new(images::index(&data.openrouter_images, &new_v2));
 			std::mem::replace(&mut data.modelsdev_v2, new_v2)
 		};
 		if !old_v2.is_empty() {
 			drop(tokio::task::spawn_blocking(move || drop(old_v2)));
 		}
+		Ok(())
+	}
+
+	/// Replaces the image options read from OpenRouter's public image model list, which other providers' models are
+	/// joined to.
+	///
+	/// # Errors
+	///
+	/// Returns an error when the JSON is not an image model list, or lists no model.
+	pub async fn replace_openrouter_images_json(&self, json: &str) -> anyhow::Result<()> {
+		let listed = images::parse_openrouter_images(json)?;
+		anyhow::ensure!(!listed.is_empty(), "image model list is empty");
+		let mut data = self.data.write().await;
+		data.image_options = Arc::new(images::index(&listed, &data.modelsdev_v2));
+		data.openrouter_images = Arc::new(listed);
 		Ok(())
 	}
 
@@ -338,9 +358,9 @@ fn entry_from_discovered_model(model: &DiscoveredModel) -> CatalogEntry {
 		capabilities: model.capabilities.clone(),
 		pricing: model.pricing.clone(),
 		reasoning_budget: model.reasoning_budget.clone(),
-		reasoning_disabled: false,
-		aliases: Vec::new(),
 		image: model.image.clone(),
+		canonical_id: model.source_model.clone(),
+		..CatalogEntry::default()
 	}
 }
 
@@ -391,12 +411,33 @@ impl CatalogData {
 
 	fn catalog_entry(&self, provider: &ProviderConfig, model_id: &str, live_facts: Option<CatalogEntry>) -> Option<CatalogEntry> {
 		let mut entry = live_facts.unwrap_or_default();
+		let listed_by_provider = entry.image.is_some();
 		for layer in self.layers(provider, model_id).into_iter().rev().flatten() {
 			entry = entry.merge(layer.clone());
 		}
 
+		if !listed_by_provider {
+			let public = self.public_image_support(provider, model_id, &entry);
+			entry.image = public.map(|public| entry.image.take().unwrap_or_default().or(public));
+		}
 		entry.pricing = entry.pricing.map(|pricing| pricing.in_region(provider.endpoint.options.region.as_deref()));
 		(!entry.is_empty()).then_some(entry)
+	}
+
+	/// The options of an image model whose provider lists none, from the public lists. `None` for other models and
+	/// for a provider that serves no image requests.
+	fn public_image_support(&self, provider: &ProviderConfig, model_id: &str, entry: &CatalogEntry) -> Option<ImageSupport> {
+		let makes_images = entry.output_modalities.contains(&Modality::Image) || entry.capabilities.contains(&ModelCapabilities::ImageGeneration);
+		if !makes_images || provider.route(Protocol::Images).is_none() {
+			return None;
+		}
+		if provider.endpoint.kind == ProviderKind::OpenRouter {
+			// The public list is its own: a model it leaves out is a chat model that can return pictures.
+			return self.image_options.get(&normalize_model_id(model_id)).cloned();
+		}
+		let names: Vec<&str> = entry.canonical_id.as_deref().into_iter().chain([model_id]).collect();
+		let edits = entry.input_modalities.contains(&Modality::Image) && provider.route(Protocol::ImageEdits).is_some();
+		Some(images::carried(images::find(&self.image_options, &names), &entry.image_formats, providers::image_api(provider), edits))
 	}
 
 	fn effective_pricing_lookup(&self, provider: &ProviderConfig, model_id: &str) -> PricingLookup {
@@ -439,6 +480,8 @@ fn embedded_data() -> anyhow::Result<CatalogData> {
 	let mut data = CatalogData::default();
 	insert_modelsdev_into(&mut data.modelsdev, &mut data.aliases, modelsdev::parse_api_json(snapshot::API_JSON)?);
 	insert_modelsdev_into(&mut data.modelsdev_v2, &mut data.aliases, modelsdev::parse_v2_json(snapshot::API_V2_JSON)?);
+	data.openrouter_images = Arc::new(images::parse_openrouter_images(snapshot::OPENROUTER_IMAGES_JSON)?);
+	data.image_options = Arc::new(images::index(&data.openrouter_images, &data.modelsdev_v2));
 	let mut checked_in = HashMap::new();
 	insert_overrides_into(&mut checked_in, &mut data.aliases, overrides::load_embedded()?);
 	data.checked_in_overrides = Arc::new(checked_in);

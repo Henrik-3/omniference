@@ -38,6 +38,9 @@ pub struct CortecsModel {
 	pub input_modalities: Vec<String>,
 	#[serde(default, deserialize_with = "null_as_default")]
 	pub output_modalities: Vec<String>,
+	/// The model an alias such as `flux-2:latest` stands for today.
+	#[serde(default)]
+	pub resolved_model: Option<String>,
 }
 
 impl CortecsModel {
@@ -76,7 +79,7 @@ impl CortecsModel {
 			})
 			.collect();
 		DiscoveredModel {
-			source_model: None,
+			source_model: self.resolved_model.clone(),
 			id: format!("{}/{}", provider_name.to_lowercase(), self.id),
 			name: self.id.clone(),
 			provider_name: provider_name.to_string(),

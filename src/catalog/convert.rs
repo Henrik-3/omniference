@@ -90,6 +90,8 @@ pub fn raw_to_entry(raw: RawCatalogEntry) -> CatalogEntry {
 		reasoning_disabled: raw.reasoning == Some(false),
 		aliases: raw.aliases,
 		image: raw.image,
+		canonical_id: raw.canonical_id,
+		image_formats: raw.image_formats,
 	}
 }
 

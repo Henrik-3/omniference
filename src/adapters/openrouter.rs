@@ -4,6 +4,7 @@ use crate::{
 	adapters::common::image::{input_reference, response_from_openai},
 	adapters::vendors::dialects::{OpenRouterDialect, ResponsesDialect},
 	adapters::{AdapterError, ChatAdapter},
+	catalog::images::{openrouter_inputs, openrouter_support},
 	stream::*,
 	types::*,
 };
@@ -144,7 +145,10 @@ impl ChatAdapter for OpenRouterAdapter {
 			body["n"] = json!(n);
 		}
 		body["model"] = json!(request.model.model_id);
-		body["prompt"] = json!(request.prompt);
+		// A model without a prompt (`ImageSupport::tool`) wants the field left out; an empty one is refused.
+		if !request.prompt.is_empty() || request.raw_request.is_some_and(|raw| raw.contains_key("prompt")) {
+			body["prompt"] = json!(request.prompt);
+		}
 		if request.operation == ImageOperation::Edit {
 			if request.input_images.is_empty() {
 				return Err(AdapterError::invalid("editing requires an input image"));
@@ -188,24 +192,21 @@ impl ChatAdapter for OpenRouterAdapter {
 			.filter_map(|model| {
 				let id = model.get("id").or_else(|| model.get("model")).and_then(Value::as_str)?;
 				let name = model.get("name").or_else(|| model.get("display_name")).and_then(Value::as_str).unwrap_or(id);
-				let input = model
-					.pointer("/architecture/input_modalities")
-					.or_else(|| model.get("input_modalities"))
-					.and_then(Value::as_array);
-				let can_edit = input.is_some_and(|modalities| {
-					modalities
-						.iter()
-						.any(|modality| modality.as_str().is_some_and(|value| value.eq_ignore_ascii_case("image")))
-				});
+				let inputs = openrouter_inputs(&model);
+				let can_edit = inputs.contains(&"image");
 				let mut discovered = DiscoveredModel::text(provider_name, ProviderKind::OpenRouter, id, name);
-				discovered.input_modalities = if can_edit { vec![Modality::Text, Modality::Image] } else { vec![Modality::Text] };
+				discovered.input_modalities = match (can_edit, inputs.contains(&"text")) {
+					(true, true) => vec![Modality::Text, Modality::Image],
+					(true, false) => vec![Modality::Image],
+					(false, _) => vec![Modality::Text],
+				};
 				discovered.output_modalities = vec![Modality::Image];
 				discovered.capabilities = if can_edit {
 					vec![ModelCapabilities::ImageGeneration, ModelCapabilities::ImageEditing]
 				} else {
 					vec![ModelCapabilities::ImageGeneration]
 				};
-				discovered.image = model.get("supported_parameters").filter(|parameters| parameters.is_object()).map(image_support);
+				discovered.image = openrouter_support(&model);
 				Some(discovered)
 			})
 			.collect())
@@ -228,31 +229,6 @@ impl ChatAdapter for OpenRouterAdapter {
 			.and_then(|vendor| vendor.responses_part())
 			.unwrap_or(&OpenRouterDialect);
 		super::OpenAIResponsesAdapter.execute_with(ir, cancel, dialect).await
-	}
-}
-
-/// The options in an image model's `supported_parameters`: `{type: "enum", values}` or `{type: "range", min, max}` each.
-fn image_support(parameters: &Value) -> ImageSupport {
-	let values = |name: &str| {
-		parameters
-			.pointer(&format!("/{name}/values"))
-			.and_then(Value::as_array)
-			.into_iter()
-			.flatten()
-			.filter_map(|value| value.as_str().map(str::to_string))
-			.collect()
-	};
-	let bound = |pointer: &str| parameters.pointer(pointer).and_then(Value::as_u64).and_then(|bound| u32::try_from(bound).ok());
-	ImageSupport {
-		aspect_ratios: values("aspect_ratio"),
-		resolutions: values("resolution"),
-		output_formats: values("output_format"),
-		backgrounds: values("background"),
-		qualities: values("quality"),
-		max_images: bound("/n/max"),
-		min_input_images: bound("/input_references/min"),
-		max_input_images: bound("/input_references/max"),
-		..ImageSupport::default()
 	}
 }
 

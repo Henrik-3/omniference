@@ -9,6 +9,7 @@ use crate::adapters::{
 	},
 };
 use crate::catalog::UsageBreakdown;
+use crate::catalog::providers::{ImageApi, ImageField, image_api};
 use crate::types::{
 	ByteStreamEvent, ByteStreamResponse, DecisionAnswer, DecisionAnswerKind, DecisionInput, DecisionPart, DecisionProbability, DecisionProtocol, DecisionQuestion,
 	DecisionQuestionKind, DecisionRequestIR, DecisionResponse, Embedding, EmbeddingRequestIR, EmbeddingResponse, EmbeddingVector, ImageInput, ImageOperation,
@@ -368,7 +369,7 @@ pub(crate) async fn image(request: ImageRequestIR) -> Result<ImageResponse, Adap
 		operation,
 		prompt,
 		input_images,
-		options,
+		mut options,
 		mask,
 		raw_request,
 		..
@@ -380,6 +381,20 @@ pub(crate) async fn image(request: ImageRequestIR) -> Result<ImageResponse, Adap
 	let default_n = raw_request.is_none().then_some(1);
 	let mut fields = raw_request.unwrap_or_default();
 	strip_other_models(&mut fields);
+	let api = image_api(&model.provider);
+	if operation == ImageOperation::Generate && api.is_some_and(|api| api.carries(ImageField::ResponseFormat)) {
+		fields.entry("response_format").or_insert_with(|| json!("b64_json"));
+	}
+	if api.is_some_and(ImageApi::sizes_only) && options.size.is_none() {
+		if let Some(ratio) = options.aspect_ratio.take() {
+			// `auto` is what the API does without a size.
+			options.size = crate::catalog::images::pixel_size(&ratio);
+			if options.size.is_none() && ratio != "auto" {
+				return Err(AdapterError::invalid(format!("unsupported aspect ratio: {ratio}")));
+			}
+			fields.remove("aspect_ratio");
+		}
+	}
 	fields.insert("prompt".into(), json!(prompt));
 	set_if_some(&mut fields, "n", options.n.or(default_n).map(Value::from));
 	for (name, value) in [
