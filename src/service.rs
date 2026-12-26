@@ -814,6 +814,7 @@ fn merge_discovered_models(models: &mut Vec<DiscoveredModel>, additional_models:
 				}
 			}
 			existing.image = existing.image.take().or(additional.image);
+			existing.source_model = existing.source_model.take().or(additional.source_model);
 		} else {
 			models.push(additional);
 		}

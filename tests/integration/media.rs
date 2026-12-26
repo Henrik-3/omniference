@@ -487,6 +487,56 @@ async fn masks_reach_a_custom_provider_that_lists_image_edits() {
 	assert!(edit(&custom).is_err());
 }
 
+#[test]
+fn an_openai_mask_is_refused_where_a_profile_says_white_pixels_change() {
+	let edit = |colour: &str| {
+		let mut vendor = provider(ProviderKind::OpenAICompat, "http://localhost".to_string());
+		vendor.profile = Some(toml::from_str(&format!("[image]\nfields = []\nmask = \"{colour}\"")).unwrap());
+		let model = ModelRef {
+			alias: "m".to_string(),
+			provider: omniference::catalog::providers::resolve_provider(vendor).unwrap(),
+			model_id: "m".to_string(),
+			source_model: None,
+			input_modalities: Vec::new(),
+			output_modalities: Vec::new(),
+			capabilities: Vec::new(),
+			reasoning_budget: None,
+		};
+		let image = || ImageInput {
+			bytes: vec![1],
+			media_type: "image/png".to_string(),
+		};
+		let body = json!({"model": "m", "prompt": "p"}).as_object().cloned().unwrap();
+		OpenAIImagesSkin::external_to_ir(body, vec![image()], Some(image()), ImageOperation::Edit, model)
+	};
+	assert!(edit("transparent").is_ok());
+	assert!(edit("white").unwrap_err().to_string().contains("white pixels"));
+}
+
+#[tokio::test]
+async fn an_edit_without_a_prompt_reaches_a_model_that_takes_none() {
+	let mut upstream = FakeUpstream::start(|request| match request.path.as_str() {
+		"/v1/images/models" => Reply::json(json!({"data": [
+			{"id": "recraft/remove-background", "architecture": {"input_modalities": ["image"], "output_modalities": ["image"]}, "supported_parameters": {}},
+			{"id": "openai/gpt-image-2", "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["image"]}, "supported_parameters": {}}
+		]})),
+		"/v1/images" => Reply::json(image_body()),
+		_ => Reply::json(json!({"data": []})),
+	})
+	.await;
+	let (mut server, _sink) = server(ProviderKind::OpenRouter, upstream.base_url(), ServerSecurityConfig::default()).await;
+	let app = server.app();
+	let edit = |model: &str| multipart(&[("model", None, model.as_bytes()), ("image", Some("a.png"), b"PNG")]);
+
+	let (status, body) = send(&app, edit("up/recraft/remove-background")).await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let (status, _) = send(&app, edit("up/openai/gpt-image-2")).await;
+	assert_eq!(status, StatusCode::BAD_REQUEST, "it reads text, so the prompt is missing");
+	let sent = upstream.requests_to("/v1/images");
+	assert_eq!(sent.len(), 1);
+	assert!(sent[0].json.get("prompt").is_none(), "{}", sent[0].json);
+}
+
 #[tokio::test]
 async fn image_edits_parse_multipart_under_their_own_body_limit() {
 	let mut upstream = upstream().await;

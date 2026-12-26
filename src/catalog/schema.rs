@@ -337,6 +337,12 @@ pub struct CatalogEntry {
 	pub aliases: Vec<String>,
 	#[serde(default)]
 	pub image: Option<ImageSupport>,
+	/// models.dev's ID of an image model, which links its entries at different providers.
+	#[serde(default)]
+	pub canonical_id: Option<String>,
+	/// The picture formats models.dev lists for an image model at this provider.
+	#[serde(default)]
+	pub image_formats: Vec<String>,
 }
 
 impl CatalogEntry {
@@ -412,7 +418,9 @@ impl CatalogEntry {
 			reasoning_budget,
 			reasoning_disabled,
 			aliases,
-			image: higher.image.or(self.image),
+			image: ImageSupport::layered(higher.image, self.image),
+			canonical_id: higher.canonical_id.or(self.canonical_id),
+			image_formats: if higher.image_formats.is_empty() { self.image_formats } else { higher.image_formats },
 		}
 	}
 }

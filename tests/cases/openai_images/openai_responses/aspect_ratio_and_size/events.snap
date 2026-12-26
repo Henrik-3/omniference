@@ -1,0 +1,9 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_images/openai_responses/aspect_ratio_and_size
+input_file: tests/cases/openai_images/openai_responses/aspect_ratio_and_size/client_request.json
+---
+{
+  "failed_at": "execute",
+  "message": "invalid request: this provider takes an aspect ratio only as a size; send `aspect_ratio` (16:9) or `size` (1024x1024), not both"
+}

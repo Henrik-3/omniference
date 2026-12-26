@@ -9,6 +9,7 @@ use crate::adapters::{
 	},
 };
 use crate::catalog::UsageBreakdown;
+use crate::catalog::providers::{ImageApi, image_api};
 use crate::types::{
 	ByteStreamEvent, ByteStreamResponse, DecisionAnswer, DecisionAnswerKind, DecisionInput, DecisionPart, DecisionProbability, DecisionProtocol, DecisionQuestion,
 	DecisionQuestionKind, DecisionRequestIR, DecisionResponse, Embedding, EmbeddingRequestIR, EmbeddingResponse, EmbeddingVector, ImageInput, ImageOperation,
@@ -368,7 +369,7 @@ pub(crate) async fn image(request: ImageRequestIR) -> Result<ImageResponse, Adap
 		operation,
 		prompt,
 		input_images,
-		options,
+		mut options,
 		mask,
 		raw_request,
 		..
@@ -380,7 +381,29 @@ pub(crate) async fn image(request: ImageRequestIR) -> Result<ImageResponse, Adap
 	let default_n = raw_request.is_none().then_some(1);
 	let mut fields = raw_request.unwrap_or_default();
 	strip_other_models(&mut fields);
-	fields.insert("prompt".into(), json!(prompt));
+	let api = image_api(&model.provider);
+	if operation == ImageOperation::Generate && api.is_some_and(|api| api.may_return_links) {
+		fields.entry("response_format").or_insert_with(|| json!("b64_json"));
+	}
+	if api.is_some_and(ImageApi::sizes_only) {
+		// `auto` is what the API does without a size, so neither side's `auto` contradicts the other.
+		if let Some(ratio) = options.aspect_ratio.take().filter(|ratio| ratio != "auto") {
+			if let Some(size) = options.size.as_deref().filter(|size| *size != "auto") {
+				return Err(AdapterError::invalid(format!(
+					"this provider takes an aspect ratio only as a size; send `aspect_ratio` ({ratio}) or `size` ({size}), not both"
+				)));
+			}
+			let size = crate::catalog::images::pixel_size(&ratio).ok_or_else(|| AdapterError::invalid(format!("unsupported aspect ratio: {ratio}")))?;
+			options.size = Some(size);
+		}
+		if fields.get("aspect_ratio").is_some_and(Value::is_string) {
+			fields.remove("aspect_ratio");
+		}
+	}
+	// A model without a prompt (`ImageSupport::tool`) gets none unless the client sent the field.
+	if !prompt.is_empty() || fields.contains_key("prompt") {
+		fields.insert("prompt".into(), json!(prompt));
+	}
 	set_if_some(&mut fields, "n", options.n.or(default_n).map(Value::from));
 	for (name, value) in [
 		("size", options.size),

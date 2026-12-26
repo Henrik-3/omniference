@@ -1,14 +1,8 @@
 provider = "google"
 id = "gemini-nano-banana-3"
 
-# Google's model list does not say which image options a model takes: https://aistudio.google.com/docs/image-generation
+# The public lists name neither masks, layers nor upscaling: https://aistudio.google.com/docs/image-generation
 [image]
-aspect_ratios = ["1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9"]
-resolutions = ["1K", "2K", "4K", "8K"]
-output_formats = ["png", "jpeg", "svg"]
-max_images = 1
-max_input_images = 14
-backgrounds = ["auto", "transparent", "opaque"]
 mask = "white"
 upscale_resolutions = ["2K", "4K", "8K"]
 layers = true

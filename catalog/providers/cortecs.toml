@@ -1,3 +1,9 @@
 slug = "cortecs"
 hosts = ["api.cortecs.ai"]
 dialect = "cortecs"
+
+# https://docs.cortecs.ai/openapi/images-spec.yml
+[image]
+fields = ["size", "n"]
+max_input_images = 1
+may_return_links = true

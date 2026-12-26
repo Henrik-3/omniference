@@ -1,0 +1,5 @@
+slug = "google"
+
+# What the Interactions adapter sends: https://aistudio.google.com/docs/image-generation. Masks differ by model.
+[image]
+fields = ["aspect_ratio", "resolution", "output_format", "background", "n"]
