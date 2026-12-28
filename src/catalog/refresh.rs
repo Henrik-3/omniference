@@ -10,6 +10,8 @@ pub const ENV_OVERRIDE_DIR: &str = "OMNIFERENCE_CATALOG_OVERRIDE_DIR";
 pub const MODELS_DEV_API_URL: &str = "https://models.dev/api.json";
 /// The primary models.dev feed; v1 only fills in models it lacks.
 pub const MODELS_DEV_V2_API_URL: &str = "https://models.dev/experimental/v2.0/api.json";
+/// OpenRouter's public list of image models and their options, which needs no key.
+pub const OPENROUTER_IMAGES_URL: &str = "https://openrouter.ai/api/v1/images/models";
 
 pub fn offline_mode() -> bool {
 	std::env::var(ENV_OFFLINE)
@@ -72,6 +74,14 @@ async fn refresh_once(catalog: &Catalog) -> anyhow::Result<()> {
 			}
 		}
 		Err(error) => tracing::warn!(error = %error, "models.dev v2 feed unavailable; retaining existing entries"),
+	}
+	match fetch(OPENROUTER_IMAGES_URL).await {
+		Ok(json) => {
+			if let Err(error) = catalog.replace_openrouter_images_json(&json).await {
+				tracing::warn!(error = %error, "OpenRouter image model list unreadable; retaining existing entries");
+			}
+		}
+		Err(error) => tracing::warn!(error = %error, "OpenRouter image model list unavailable; retaining existing entries"),
 	}
 	catalog.replace_modelsdev_json(&fetch(MODELS_DEV_API_URL).await?).await
 }

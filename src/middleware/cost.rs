@@ -215,6 +215,7 @@ struct CostFinalizer {
 	started_at: SystemTime,
 	service_tier: Option<String>,
 	time_to_first_token: Option<Duration>,
+	image_tokens: Option<u32>,
 	sink: Arc<dyn CostSink>,
 }
 
@@ -245,6 +246,7 @@ impl CostFinalizer {
 				if let Some(details) = completion_tokens_details {
 					self.usage.reasoning_tokens = details.reasoning_tokens;
 					self.usage.output_audio_tokens = details.audio_tokens;
+					self.image_tokens = details.image_tokens;
 				}
 			}
 			StreamEvent::Finish { reason } => self.finish_reason = Some(*reason),
@@ -292,8 +294,22 @@ impl CostFinalizer {
 		}
 	}
 
+	/// Only image models price text apart, so other models' records leave the split out.
+	fn split_text_output(&mut self) {
+		let (Some(image_tokens), PricingLookup::Found(pricing)) = (self.image_tokens, &self.pricing) else {
+			return;
+		};
+		let input_tokens = self.usage.input_tokens.saturating_sub(self.usage.input_audio_tokens);
+		let rates = pricing.resolve(input_tokens, self.started_at, self.service_tier.as_deref());
+		if rates.optional.output_text.is_some() {
+			let other_tokens = image_tokens.saturating_add(self.usage.output_audio_tokens);
+			self.usage.output_text_tokens = self.usage.output_tokens.saturating_sub(other_tokens);
+		}
+	}
+
 	fn compute_and_record(&mut self, finalization: CostFinalization, require_usage: bool) -> Option<CostDetails> {
 		if self.saw_usage && !self.usage_finalized {
+			self.split_text_output();
 			self.sink.terminal_usage(finalization, &self.metadata, &self.usage);
 			self.usage_finalized = true;
 		}
@@ -383,6 +399,7 @@ impl Middleware for CostMiddleware {
 				started_at,
 				service_tier,
 				time_to_first_token: None,
+				image_tokens: None,
 				sink,
 			};
 

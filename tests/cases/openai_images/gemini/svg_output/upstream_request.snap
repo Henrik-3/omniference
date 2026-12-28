@@ -1,0 +1,48 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_images/gemini/svg_output
+input_file: tests/cases/openai_images/gemini/svg_output/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "generation_config": {
+          "image_config": {
+            "task": "svg_layering"
+          }
+        },
+        "input": [
+          {
+            "content": [
+              {
+                "text": "A red circle on a white background",
+                "type": "text"
+              }
+            ],
+            "type": "user_input"
+          }
+        ],
+        "model": "gemini-nano-banana-3",
+        "response_format": {
+          "aspect_ratio": "1:1",
+          "image_size": "2K",
+          "type": "image"
+        },
+        "response_modalities": [
+          "text",
+          "image"
+        ],
+        "store": false,
+        "stream": false
+      },
+      "headers": {
+        "accept": "*/*",
+        "content-type": "application/json",
+        "x-goog-api-key": "[REDACTED]"
+      },
+      "method": "POST",
+      "uri": "/v1beta/interactions"
+    }
+  ]
+}

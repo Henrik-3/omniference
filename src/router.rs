@@ -243,7 +243,7 @@ impl Router {
 		if provider.route(protocol).is_none() {
 			return Err(crate::adapters::AdapterError::invalid(format!("provider {} does not serve {}", provider.name, protocol.path())));
 		}
-		if provider.own_protocols().contains(&protocol) || !provider.endpoint.protocols.contains(&protocol) {
+		if provider.own_protocols().contains(&protocol) || !provider.listed_protocols().contains(&protocol) {
 			return self.resolve_for(model, protocol.path(), request_id);
 		}
 		self.registry
@@ -269,7 +269,7 @@ impl Router {
 fn image_protocol(operation: &crate::types::ImageOperation) -> Protocol {
 	match operation {
 		crate::types::ImageOperation::Generate => Protocol::Images,
-		crate::types::ImageOperation::Edit => Protocol::ImageEdits,
+		crate::types::ImageOperation::Edit | crate::types::ImageOperation::Upscale => Protocol::ImageEdits,
 	}
 }
 

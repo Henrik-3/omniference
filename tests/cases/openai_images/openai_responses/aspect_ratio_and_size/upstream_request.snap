@@ -1,0 +1,8 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_images/openai_responses/aspect_ratio_and_size
+input_file: tests/cases/openai_images/openai_responses/aspect_ratio_and_size/client_request.json
+---
+{
+  "requests": []
+}
