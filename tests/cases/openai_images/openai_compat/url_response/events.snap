@@ -10,6 +10,7 @@ input_file: tests/cases/openai_images/openai_compat/url_response/client_request.
     "input_images": 0,
     "input_tokens": 0,
     "output_images": 1,
+    "output_text_tokens": 0,
     "output_tokens": 0,
     "provider_cost": null
   }

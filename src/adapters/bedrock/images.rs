@@ -30,6 +30,11 @@ fn classify_family(model_id: &str) -> Result<BedrockImageFamily, AdapterError> {
 	}
 }
 
+/// Whether the model with this AWS ID makes pictures here; the others only change one.
+pub(crate) fn generates_images(model_id: &str) -> bool {
+	classify_family(model_id).is_ok()
+}
+
 fn parse_size(size: &str) -> Result<(u32, u32), AdapterError> {
 	let (w, h) = size
 		.split_once('x')
@@ -110,6 +115,9 @@ pub(super) async fn execute(adapter: &BedrockAdapter, request: ImageRequestIR) -
 	}
 	if request.options.background.is_some() {
 		return Err(AdapterError::invalid("Bedrock image generation does not support `background`"));
+	}
+	if request.options.resolution.is_some() {
+		return Err(AdapterError::invalid("Bedrock image generation does not support `resolution`"));
 	}
 
 	let raw = request.raw_request.as_ref();
@@ -266,6 +274,7 @@ pub(super) async fn execute(adapter: &BedrockAdapter, request: ImageRequestIR) -
 		usage: ImageUsage {
 			input_tokens: 0,
 			output_tokens: 0,
+			output_text_tokens: 0,
 			input_images: 0,
 			output_images,
 			provider_cost: None,

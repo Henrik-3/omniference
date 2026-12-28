@@ -1395,6 +1395,206 @@ mod gemini_interactions {
 		assert_eq!(requests[0].json["input"][0]["content"][1]["data"], "BAUG");
 	}
 
+	fn nano_banana(provider: ProviderConfig, operation: ImageOperation, prompt: &str, options: ImageOptions) -> ImageRequestIR {
+		let input_images = if operation == ImageOperation::Generate {
+			Vec::new()
+		} else {
+			vec![ImageInput {
+				bytes: vec![4, 5, 6],
+				media_type: "image/png".to_string(),
+			}]
+		};
+		ImageRequestIR {
+			model: ModelRef {
+				source_model: None,
+				alias: "image".to_string(),
+				provider,
+				model_id: "gemini-nano-banana-3".to_string(),
+				input_modalities: vec![Modality::Text, Modality::Image],
+				output_modalities: vec![Modality::Image],
+				capabilities: Vec::new(),
+				reasoning_budget: None,
+			},
+			operation,
+			prompt: prompt.to_string(),
+			request_id: None,
+			input_images,
+			options,
+			mask: None,
+			raw_request: None,
+			metadata: Default::default(),
+		}
+	}
+
+	fn svg_options() -> ImageOptions {
+		ImageOptions {
+			resolution: Some("2K".to_string()),
+			aspect_ratio: Some("3:4".to_string()),
+			output_format: Some("svg".to_string()),
+			..Default::default()
+		}
+	}
+
+	#[tokio::test]
+	async fn svg_layering_returns_the_svg_and_counts_its_text_apart_from_image_tokens() {
+		let png = json!({"type": "image", "mime_type": "image/png", "data": "AQID"});
+		let usage = json!({
+			"total_input_tokens": 8, "total_output_tokens": 2680, "total_thought_tokens": 100,
+			"output_tokens_by_modality": [{"modality": "text", "tokens": 1000}, {"modality": "image", "tokens": 1680}]
+		});
+		let reply = |content: serde_json::Value| Reply::json(json!({"status": "completed", "steps": [{"type": "model_output", "content": content}], "usage": usage}));
+		let mut upstream = FakeUpstream::sequence(vec![
+			reply(json!([{"type": "image", "mime_type": "image/svg+xml", "data": "PHN2Zy8+"}, png])),
+			reply(json!([png])),
+		])
+		.await;
+		let request = nano_banana(provider(upstream.base_url()), ImageOperation::Generate, "A poster", svg_options());
+
+		let response = GeminiAdapter.execute_image(request.clone()).await.unwrap();
+		assert_eq!(response.images.len(), 1);
+		assert!(response.images[0].is_svg());
+		assert_eq!(response.images[0].bytes, b"<svg/>");
+		assert_eq!((response.usage.output_tokens, response.usage.output_text_tokens), (2780, 1100));
+
+		let without_svg = GeminiAdapter.execute_image(request).await.unwrap();
+		assert_eq!(without_svg.images[0].media_type, "image/png", "a billed reply without the SVG keeps its preview and usage");
+
+		let requests = upstream.requests();
+		assert_eq!(requests[0].uri, "/v1beta/interactions");
+		assert_eq!(
+			requests[0].json,
+			json!({
+				"model": "gemini-nano-banana-3",
+				"input": [{"type": "user_input", "content": [{"type": "text", "text": "A poster"}]}],
+				"response_format": {"type": "image", "aspect_ratio": "3:4", "image_size": "2K"},
+				"response_modalities": ["text", "image"],
+				"generation_config": {"image_config": {"task": "svg_layering"}},
+				"stream": false,
+				"store": false
+			})
+		);
+	}
+
+	#[tokio::test]
+	async fn chat_reports_the_image_tokens_of_a_modality_breakdown() {
+		for (breakdown, expected) in [
+			(json!([{"modality": "text", "tokens": 5}]), Some(0)),
+			(json!([{"modality": "image", "tokens": 4}, {"modality": "text", "tokens": 1}]), Some(4)),
+			(json!(null), None),
+		] {
+			let upstream = FakeUpstream::always(Reply::json(json!({
+				"status": "completed",
+				"steps": [{"type": "model_output", "content": [{"type": "text", "text": "Hi"}]}],
+				"usage": {"total_output_tokens": 5, "output_tokens_by_modality": breakdown}
+			})))
+			.await;
+			let events: Vec<_> = GeminiAdapter
+				.execute_chat(request(upstream.base_url(), false), CancellationToken::new())
+				.await
+				.unwrap()
+				.collect()
+				.await;
+			let image_tokens = events.iter().find_map(|event| match event {
+				StreamEvent::OpenAIMetadata { completion_tokens_details, .. } => completion_tokens_details.as_ref().map(|details| details.image_tokens),
+				_ => None,
+			});
+			assert_eq!(image_tokens, Some(expected));
+		}
+	}
+
+	#[tokio::test]
+	async fn image_masks_and_upscaling_use_the_beta_fields() {
+		let reply = json!({"status": "completed", "steps": [{"type": "model_output", "content": [{"type": "image", "mime_type": "image/png", "data": "AQID"}]}]});
+		let mut upstream = FakeUpstream::always(Reply::json(reply)).await;
+
+		let mut masked = nano_banana(provider(upstream.base_url()), ImageOperation::Edit, "A red mug", ImageOptions::default());
+		masked.mask = Some(ImageInput {
+			bytes: vec![7, 8, 9],
+			media_type: "image/png".to_string(),
+		});
+		GeminiAdapter.execute_image(masked).await.unwrap();
+
+		let options = ImageOptions {
+			resolution: Some("8K".to_string()),
+			output_format: Some("png".to_string()),
+			..Default::default()
+		};
+		GeminiAdapter
+			.execute_image(nano_banana(provider(upstream.base_url()), ImageOperation::Upscale, "", options))
+			.await
+			.unwrap();
+
+		let mut moved = provider(upstream.base_url());
+		moved.endpoint.paths.insert("/v1/interactions".to_string(), "/v1/projects/p/locations/global/interactions".to_string());
+		let transparent = ImageOptions {
+			background: Some("transparent".to_string()),
+			..Default::default()
+		};
+		GeminiAdapter
+			.execute_image(nano_banana(moved, ImageOperation::Generate, "A mug", transparent))
+			.await
+			.unwrap();
+
+		let requests = upstream.requests();
+		assert_eq!(requests[0].uri, "/v1beta/interactions");
+		assert_eq!(
+			requests[0].json["input"][0]["content"],
+			json!([
+				{"type": "text", "text": "A red mug"},
+				{"type": "image", "data": "BAUG", "mime_type": "image/png", "annotations": [{"type": "image_metadata", "reference_type": "base_image"}]},
+				{"type": "image", "data": "BwgJ", "mime_type": "image/png", "annotations": [{"type": "image_metadata", "reference_type": "mask"}]}
+			])
+		);
+		assert_eq!(requests[1].json["input"][0]["content"], json!([{"type": "image", "data": "BAUG", "mime_type": "image/png"}]));
+		assert_eq!(requests[1].json["generation_config"], json!({"image_config": {"task": "upscale"}}));
+		assert_eq!(requests[1].json["response_format"], json!({"type": "image", "mime_type": "image/png", "image_size": "8K"}));
+		assert_eq!(requests[2].uri, "/v1/projects/p/locations/global/interactions");
+		assert_eq!(requests[2].json["response_format"]["background"], "transparent");
+	}
+
+	#[tokio::test]
+	async fn image_options_gemini_cannot_combine_are_refused_before_sending() {
+		let mut upstream = FakeUpstream::always(Reply::json(json!({}))).await;
+		let mask = ImageInput {
+			bytes: vec![1],
+			media_type: "image/png".to_string(),
+		};
+		let request = |operation, prompt, options| nano_banana(provider(upstream.base_url()), operation, prompt, options);
+		let mut masked_svg = request(ImageOperation::Edit, "a", svg_options());
+		masked_svg.mask = Some(mask.clone());
+		let mut mask_without_image = request(ImageOperation::Generate, "a", ImageOptions::default());
+		mask_without_image.mask = Some(mask);
+		let mut upscale_without_image = request(ImageOperation::Upscale, "", ImageOptions::default());
+		upscale_without_image.input_images.clear();
+		let both_sizes = ImageOptions {
+			size: Some("1024x1024".to_string()),
+			resolution: Some("2K".to_string()),
+			..Default::default()
+		};
+		let other_ratio = ImageOptions {
+			size: Some("1024x1024".to_string()),
+			aspect_ratio: Some("16:9".to_string()),
+			..Default::default()
+		};
+		let mut numeric_resolution = request(ImageOperation::Generate, "a", ImageOptions::default());
+		numeric_resolution.raw_request = json!({"resolution": 1024}).as_object().cloned();
+		let refused = [
+			masked_svg,
+			mask_without_image,
+			upscale_without_image,
+			request(ImageOperation::Upscale, "sharper", ImageOptions::default()),
+			request(ImageOperation::Upscale, "", svg_options()),
+			request(ImageOperation::Generate, "a", both_sizes),
+			request(ImageOperation::Generate, "a", other_ratio),
+			numeric_resolution,
+		];
+		for request in refused {
+			let error = GeminiAdapter.execute_image(request).await.unwrap_err();
+			assert!(matches!(error, AdapterError::Invalid(_)), "{error:?}");
+		}
+		assert!(upstream.requests().is_empty());
+	}
+
 	#[tokio::test]
 	async fn discovery_uses_v1_header_auth_and_pagination() {
 		let mut upstream = FakeUpstream::sequence(vec![
@@ -3251,16 +3451,18 @@ mod openai_rest_endpoints {
 	}
 
 	#[tokio::test]
-	async fn single_image_providers_reject_n_and_masks() {
+	async fn gemini_rejects_several_images_and_openrouter_masks_and_openai_upscaling() {
 		let mut request = image_request("http://127.0.0.1:9".into(), ImageOperation::Generate);
 		request.options.n = Some(2);
-		assert!(matches!(OpenRouterAdapter.execute_image(request.clone()).await, Err(AdapterError::Invalid(_))));
+		assert!(matches!(GeminiAdapter.execute_image(request.clone()).await, Err(AdapterError::Invalid(_))));
 		request.options.n = None;
 		request.mask = Some(ImageInput {
 			bytes: vec![1],
 			media_type: "image/png".into(),
 		});
-		assert!(matches!(GeminiAdapter.execute_image(request).await, Err(AdapterError::Invalid(_))));
+		assert!(matches!(OpenRouterAdapter.execute_image(request.clone()).await, Err(AdapterError::Invalid(_))));
+		request.operation = ImageOperation::Upscale;
+		assert!(matches!(OpenAIAdapter.execute_image(request).await, Err(AdapterError::Invalid(_))));
 	}
 }
 

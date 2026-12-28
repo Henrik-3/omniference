@@ -15,6 +15,7 @@ input_file: tests/cases/openai_image_edits/openrouter/multiple_images/client_req
     "input_images": 2,
     "input_tokens": 9,
     "output_images": 1,
+    "output_text_tokens": 0,
     "output_tokens": 1290,
     "provider_cost": 0.039
   }

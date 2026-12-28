@@ -176,6 +176,9 @@ pub struct CompletionTokensDetails {
 	pub accepted_prediction_tokens: u32,
 	#[serde(default, deserialize_with = "null_as_default")]
 	pub rejected_prediction_tokens: u32,
+	/// Image tokens among the completion tokens; `None` when the provider does not say.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub image_tokens: Option<u32>,
 }
 
 /// Model information from the models endpoint

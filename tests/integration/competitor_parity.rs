@@ -1035,6 +1035,7 @@ impl ChatAdapter for LogprobsTestAdapter {
 
 	async fn discover_models(&self, _provider_name: &str, _endpoint: &ProviderEndpoint) -> Result<Vec<DiscoveredModel>, AdapterError> {
 		Ok(vec![DiscoveredModel {
+			image: None,
 			id: "lp-model".to_string(),
 			name: "lp-model".to_string(),
 			provider_name: "lp".to_string(),

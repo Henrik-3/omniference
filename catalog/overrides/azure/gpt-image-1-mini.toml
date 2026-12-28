@@ -1,0 +1,10 @@
+provider = "azure"
+id = "gpt-image-1-mini"
+
+# OpenAI retired it, so no public list has its options; Azure still serves it:
+# https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/dall-e
+[image]
+aspect_ratios = ["1:1", "2:3", "3:2"]
+qualities = ["low", "medium", "high"]
+max_images = 10
+max_input_images = 16

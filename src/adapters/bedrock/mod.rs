@@ -6,6 +6,8 @@ mod images;
 mod request;
 mod stream;
 
+pub(crate) use images::generates_images;
+
 use crate::{
 	adapters::{AdapterError, ChatAdapter},
 	stream::*,

@@ -4,6 +4,7 @@ use crate::{
 	adapters::common::image::{input_reference, response_from_openai},
 	adapters::vendors::dialects::{OpenRouterDialect, ResponsesDialect},
 	adapters::{AdapterError, ChatAdapter},
+	catalog::images::{openrouter_inputs, openrouter_support},
 	stream::*,
 	types::*,
 };
@@ -66,6 +67,7 @@ impl ChatAdapter for OpenRouterAdapter {
 		let discovered_models: Vec<DiscoveredModel> = models_response
 			.data
 			.into_iter()
+			.filter(|model| !model.batch_only())
 			.map(|model| {
 				let capabilities = self.live_model_facts(&model);
 				let mut discovered = DiscoveredModel::text(provider_name, ProviderKind::OpenRouter, &model.id, model.name);
@@ -116,7 +118,12 @@ impl ChatAdapter for OpenRouterAdapter {
 	}
 
 	async fn execute_image(&self, mut request: ImageRequestIR) -> Result<ImageResponse, AdapterError> {
-		crate::adapters::common::image::require_single_unmasked(&request)?;
+		if request.operation == ImageOperation::Upscale {
+			return Err(AdapterError::invalid("OpenRouter does not support image upscaling"));
+		}
+		if request.mask.is_some() {
+			return Err(AdapterError::invalid("OpenRouter does not support image masks"));
+		}
 		add_attribution(&mut request.model.provider.endpoint.extra_headers, None);
 		let endpoint_config = &request.model.provider.endpoint;
 		let api_key = endpoint_config
@@ -126,10 +133,15 @@ impl ChatAdapter for OpenRouterAdapter {
 		// shortcut: multipart edit fields arrive as strings, so numeric extras (seed, output_compression) stay strings; parse them if OpenRouter refuses that
 		let mut raw = request.raw_request.clone().unwrap_or_default();
 		strip_other_models(&mut raw);
+		// Multipart edits can only carry the routing object as text.
+		if let Some(provider) = raw.get("provider").and_then(Value::as_str).and_then(|text| serde_json::from_str::<Value>(text).ok()) {
+			raw.insert("provider".to_string(), provider);
+		}
 		let mut body = Value::Object(raw);
 		let options = &request.options;
 		for (name, value) in [
 			("size", &options.size),
+			("resolution", &options.resolution),
 			("aspect_ratio", &options.aspect_ratio),
 			("quality", &options.quality),
 			("background", &options.background),
@@ -142,11 +154,13 @@ impl ChatAdapter for OpenRouterAdapter {
 		if let Some(n) = options.n {
 			body["n"] = json!(n);
 		}
-		if body.get("output_format").is_none() {
-			body["output_format"] = json!("png");
-		}
 		body["model"] = json!(request.model.model_id);
-		body["prompt"] = json!(request.prompt);
+		// A model without a prompt (`ImageSupport::tool`) wants the field left out; an empty one is refused.
+		if request.prompt.is_empty() {
+			body.as_object_mut().map(|body| body.remove("prompt"));
+		} else {
+			body["prompt"] = json!(request.prompt);
+		}
 		if request.operation == ImageOperation::Edit {
 			if request.input_images.is_empty() {
 				return Err(AdapterError::invalid("editing requires an input image"));
@@ -166,10 +180,7 @@ impl ChatAdapter for OpenRouterAdapter {
 			return Err(crate::adapters::common::upstream::http_error(response, endpoint_config, &request.model.provider.name).await);
 		}
 		let value: Value = read_json_limited(response, "Failed to parse image response").await?;
-		let provider_cost = value
-			.get("cost")
-			.and_then(Value::as_f64)
-			.or_else(|| value.pointer("/usage/cost").and_then(Value::as_f64));
+		let provider_cost = usage_cost(&value).or_else(|| value.get("cost").and_then(Value::as_f64));
 		let mut result = response_from_openai(&value, request.input_images.len() as u32)?;
 		result.usage.provider_cost = provider_cost;
 		Ok(result)
@@ -193,23 +204,21 @@ impl ChatAdapter for OpenRouterAdapter {
 			.filter_map(|model| {
 				let id = model.get("id").or_else(|| model.get("model")).and_then(Value::as_str)?;
 				let name = model.get("name").or_else(|| model.get("display_name")).and_then(Value::as_str).unwrap_or(id);
-				let input = model
-					.pointer("/architecture/input_modalities")
-					.or_else(|| model.get("input_modalities"))
-					.and_then(Value::as_array);
-				let can_edit = input.is_some_and(|modalities| {
-					modalities
-						.iter()
-						.any(|modality| modality.as_str().is_some_and(|value| value.eq_ignore_ascii_case("image")))
-				});
+				let inputs = openrouter_inputs(&model);
+				let can_edit = inputs.contains(&"image");
 				let mut discovered = DiscoveredModel::text(provider_name, ProviderKind::OpenRouter, id, name);
-				discovered.input_modalities = if can_edit { vec![Modality::Text, Modality::Image] } else { vec![Modality::Text] };
+				discovered.input_modalities = match (can_edit, inputs.contains(&"text")) {
+					(true, true) => vec![Modality::Text, Modality::Image],
+					(true, false) => vec![Modality::Image],
+					(false, _) => vec![Modality::Text],
+				};
 				discovered.output_modalities = vec![Modality::Image];
 				discovered.capabilities = if can_edit {
 					vec![ModelCapabilities::ImageGeneration, ModelCapabilities::ImageEditing]
 				} else {
 					vec![ModelCapabilities::ImageGeneration]
 				};
+				discovered.image = Some(openrouter_support(&model));
 				Some(discovered)
 			})
 			.collect())

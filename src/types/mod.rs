@@ -311,10 +311,17 @@ impl ProviderConfig {
 		self.endpoint.kind.own_protocols(self.vendor_slug())
 	}
 
+	/// The protocols the endpoint and its vendor profile list, besides the kind's own.
+	#[must_use]
+	pub fn listed_protocols(&self) -> Vec<Protocol> {
+		let profile = self.resolved_profile.as_deref().and_then(|vendor| vendor.profile.protocols.as_deref());
+		[self.endpoint.protocols.as_slice(), profile.unwrap_or_default()].concat()
+	}
+
 	/// How a request arriving in `inbound` reaches the provider; `None` when the provider does not serve it.
 	#[must_use]
 	pub fn route(&self, inbound: Protocol) -> Option<crate::router::Route> {
-		crate::router::Route::of(&self.endpoint.kind, self.vendor_slug(), &self.endpoint.protocols, self.endpoint.main_chat_protocol(), inbound)
+		crate::router::Route::of(&self.endpoint.kind, self.vendor_slug(), &self.listed_protocols(), self.endpoint.main_chat_protocol(), inbound)
 	}
 
 	/// The protocol a decision request goes out in: its own when the provider serves it, else the first one it
@@ -353,6 +360,10 @@ pub struct DiscoveredModel {
 	/// The upstream model an inference profile or alias serves, used for model-specific request fields while requests still go to `id`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub source_model: Option<String>,
+	/// The options an image model takes; `None` when the provider serves no image requests for it, or is a custom kind
+	/// whose adapter and overrides name none.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub image: Option<ImageSupport>,
 }
 
 impl DiscoveredModel {
@@ -373,6 +384,7 @@ impl DiscoveredModel {
 			reasoning_budget: None,
 			chat_protocol: None,
 			source_model: None,
+			image: None,
 		}
 	}
 }
@@ -576,6 +588,82 @@ impl ModelCapabilities {
 pub enum ImageOperation {
 	Generate,
 	Edit,
+	/// Enlarges the input images to [`ImageOptions::resolution`]; the prompt must be empty.
+	Upscale,
+}
+
+/// What an image model takes at its provider, for hosts that build their controls from it. An empty list
+/// or `None` means the option is not known to be supported. Values are the ones [`ImageOptions`] takes.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ImageSupport {
+	pub aspect_ratios: Vec<String>,
+	pub resolutions: Vec<String>,
+	/// `svg` among them means the model returns vector output.
+	pub output_formats: Vec<String>,
+	pub backgrounds: Vec<String>,
+	pub qualities: Vec<String>,
+	/// The most images one request can ask for with [`ImageOptions::n`].
+	pub max_images: Option<u32>,
+	/// Above 0 the model only edits.
+	pub min_input_images: Option<u32>,
+	pub max_input_images: Option<u32>,
+	/// How the model reads [`ImageRequestIR::mask`]; `None` when it takes no mask.
+	pub mask: Option<ImageMask>,
+	/// The resolutions [`ImageOperation::Upscale`] reaches; empty when the model cannot upscale.
+	pub upscale_resolutions: Vec<String>,
+	/// An edit whose prompt asks for layers returns several PNGs of the full canvas, back to front.
+	pub layers: bool,
+	/// Set for a model that takes pictures but no prompt, and so does one thing only.
+	pub tool: Option<ImageTool>,
+}
+
+impl ImageSupport {
+	/// `self` with every option it leaves out taken from `fallback`.
+	#[must_use]
+	pub fn or(self, fallback: Self) -> Self {
+		let list = |own: Vec<String>, other: Vec<String>| if own.is_empty() { other } else { own };
+		Self {
+			aspect_ratios: list(self.aspect_ratios, fallback.aspect_ratios),
+			resolutions: list(self.resolutions, fallback.resolutions),
+			output_formats: list(self.output_formats, fallback.output_formats),
+			backgrounds: list(self.backgrounds, fallback.backgrounds),
+			qualities: list(self.qualities, fallback.qualities),
+			max_images: self.max_images.or(fallback.max_images),
+			min_input_images: self.min_input_images.or(fallback.min_input_images),
+			max_input_images: self.max_input_images.or(fallback.max_input_images),
+			mask: self.mask.or(fallback.mask),
+			upscale_resolutions: list(self.upscale_resolutions, fallback.upscale_resolutions),
+			layers: self.layers || fallback.layers,
+			tool: self.tool.or(fallback.tool),
+		}
+	}
+
+	pub(crate) fn layered(own: Option<Self>, fallback: Option<Self>) -> Option<Self> {
+		match (own, fallback) {
+			(Some(own), Some(fallback)) => Some(own.or(fallback)),
+			(own, fallback) => own.or(fallback),
+		}
+	}
+}
+
+/// What a model without a prompt does to its input picture.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageTool {
+	RemoveBackground,
+	/// No list says what it does.
+	Unknown,
+}
+
+/// Which pixels of a mask the model may change.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageMask {
+	/// White pixels change and black ones stay.
+	White,
+	/// Transparent pixels change.
+	Transparent,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -586,7 +674,10 @@ pub struct ImageInput {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ImageOptions {
+	/// Pixels as `<width>x<height>`; use [`Self::resolution`] for tiers such as `2K`.
 	pub size: Option<String>,
+	#[serde(default)]
+	pub resolution: Option<String>,
 	pub aspect_ratio: Option<String>,
 	pub quality: Option<String>,
 	pub output_format: Option<String>,
@@ -606,6 +697,7 @@ pub struct ImageRequestIR {
 	pub input_images: Vec<ImageInput>,
 	#[serde(default)]
 	pub options: ImageOptions,
+	/// Applies to the first input image and has its size; see [`ImageSupport::mask`] for its colours.
 	#[serde(default)]
 	pub mask: Option<ImageInput>,
 	/// The client's original OpenAI Images request fields (the JSON body, or the multipart text
@@ -620,6 +712,9 @@ pub struct ImageRequestIR {
 pub struct ImageUsage {
 	pub input_tokens: u64,
 	pub output_tokens: u64,
+	/// The part of `output_tokens` that is text or thinking instead of image tokens.
+	#[serde(default)]
+	pub output_text_tokens: u64,
 	pub input_images: u32,
 	pub output_images: u32,
 	pub provider_cost: Option<f64>,
@@ -629,6 +724,28 @@ pub struct ImageUsage {
 pub struct ImageOutput {
 	pub bytes: Vec<u8>,
 	pub media_type: String,
+}
+
+impl ImageOutput {
+	#[must_use]
+	pub fn is_svg(&self) -> bool {
+		self.media_type.starts_with("image/svg")
+	}
+
+	/// The name an Images API uses for the format (`png`, `svg`).
+	pub(crate) fn format(&self) -> &str {
+		self.media_type.trim_start_matches("image/").trim_end_matches("+xml")
+	}
+}
+
+/// The media type of an image format given by name (`svg`, `JPG`) or as a media type.
+pub(crate) fn image_media_type(format: &str) -> String {
+	let format = format.to_ascii_lowercase();
+	match format.trim_start_matches("image/") {
+		"svg" => "image/svg+xml".to_string(),
+		"jpg" => "image/jpeg".to_string(),
+		name => format!("image/{name}"),
+	}
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
