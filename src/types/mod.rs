@@ -164,6 +164,10 @@ pub struct EndpointOptions {
 	/// instead of translating it to a catalog-backed effort tier.
 	#[serde(default)]
 	pub strict_reasoning_budget: bool,
+	/// The vendor profile's `[paths]`, set on registration; [`ProviderEndpoint::paths`] wins. Kept apart so that a
+	/// config read back and registered for another vendor does not keep them.
+	#[serde(skip)]
+	pub(crate) vendor_paths: BTreeMap<String, String>,
 }
 
 /// AWS SigV4 credentials for Amazon Bedrock. Never serialized; secrets are redacted from `Debug`.
@@ -222,12 +226,16 @@ pub struct ProviderEndpoint {
 
 impl ProviderEndpoint {
 	/// The URL of an upstream route: `path` (such as `/v1/responses`) after the base URL, or the path
-	/// [`Self::paths`] gives in its place.
+	/// [`Self::paths`], else the vendor profile, gives in its place.
 	#[must_use]
 	pub fn url(&self, path: &str) -> String {
 		let path = path.trim_start_matches('/');
-		let path = self.paths.get(&format!("/{path}")).map_or(path, |custom| custom.trim_start_matches('/'));
+		let path = self.custom_path(&format!("/{path}")).map_or(path, |custom| custom.trim_start_matches('/'));
 		format!("{}/{}", self.base_url.trim_end_matches('/'), path)
+	}
+
+	fn custom_path(&self, path: &str) -> Option<&String> {
+		self.paths.get(path).or_else(|| self.options.vendor_paths.get(path))
 	}
 
 	/// The URL of a route below another one (`/v1/messages` + `/count_tokens`): its own entry in [`Self::paths`],
@@ -235,7 +243,7 @@ impl ProviderEndpoint {
 	#[must_use]
 	pub fn url_below(&self, parent: &str, rest: &str) -> String {
 		let path = format!("{parent}{rest}");
-		if self.paths.contains_key(&path) { self.url(&path) } else { format!("{}{rest}", self.url(parent)) }
+		if self.custom_path(&path).is_some() { self.url(&path) } else { format!("{}{rest}", self.url(parent)) }
 	}
 
 	/// The chat protocol chat requests are converted to: [`Self::chat_protocol`] when set, else the kind's.

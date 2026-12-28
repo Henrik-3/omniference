@@ -555,11 +555,7 @@ pub fn resolve_provider(mut config: ProviderConfig) -> Result<ProviderConfig, St
 		Err(_) => Vec::new(),
 	};
 	config.resolved_profile = resolve_with(&config, builtin_profiles()?, &runtime)?.map(Arc::new);
-	if let Some(vendor) = &config.resolved_profile {
-		for (route, path) in &vendor.profile.paths {
-			config.endpoint.paths.entry(route.clone()).or_insert_with(|| path.clone());
-		}
-	}
+	config.endpoint.options.vendor_paths = config.resolved_profile.as_ref().map(|vendor| vendor.profile.paths.clone()).unwrap_or_default();
 	Ok(config)
 }
 
