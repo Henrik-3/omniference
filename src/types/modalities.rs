@@ -458,6 +458,31 @@ impl std::fmt::Debug for ByteStreamResponse {
 }
 
 impl ByteStreamResponse {
+	/// The error of a reply that was read as a whole and failed after it reported usage, so that the usage counts and
+	/// the client still gets an error status. An SSE body carries its errors itself.
+	pub(crate) fn fail_at_start(self) -> Result<Self, crate::adapters::InferenceError> {
+		use futures_util::{FutureExt, StreamExt};
+		if self.content_type.starts_with("text/event-stream") {
+			return Ok(self);
+		}
+		let mut body = self.body.fuse();
+		let mut start = Vec::new();
+		while let Some(Some(event)) = body.next().now_or_never() {
+			match event {
+				ByteStreamEvent::Error(error) => return Err(error),
+				ByteStreamEvent::Data(_) => {
+					start.push(event);
+					break;
+				}
+				event => start.push(event),
+			}
+		}
+		Ok(Self {
+			body: Box::pin(futures_util::stream::iter(start).chain(body)),
+			..self
+		})
+	}
+
 	/// Reads the whole body, for callers that do not stream it on.
 	pub async fn into_bytes(self) -> Result<bytes::Bytes, crate::adapters::InferenceError> {
 		use futures_util::StreamExt;

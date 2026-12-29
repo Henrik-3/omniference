@@ -760,6 +760,28 @@ async fn a_moderation_without_a_model_uses_openais_default() {
 }
 
 #[tokio::test]
+async fn the_default_moderation_model_is_openais_when_several_providers_have_it() {
+	let start = |results: Value| {
+		FakeUpstream::start(move |request| match request.path.as_str() {
+			"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "omni-moderation-latest"}]})),
+			_ => Reply::json(json!({"results": results})),
+		})
+	};
+	let mut openai = start(json!([{"flagged": false, "categories": {}, "category_scores": {}}])).await;
+	let gateway = start(json!([{"flagged": true, "category_scores": null}])).await;
+	let (mut server, _) = server(ProviderKind::OpenAI, openai.base_url(), ServerSecurityConfig::default()).await;
+	let other = ProviderConfig { name: "gateway".to_string(), ..provider(ProviderKind::OpenAICompat, gateway.base_url()) };
+	server.service().provider_manager().write().await.register_provider(other);
+	assert!(server.service().discover_models_report().await.unwrap().failures.is_empty());
+	let app = server.app();
+	let (status, body) = send(&app, post_json("/v1/moderations", json!({"input": "hello"}))).await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(openai.requests_to("/v1/moderations").len(), 1);
+	let (status, body) = send(&app, post_json("/v1/moderations", json!({"model": "gateway/omni-moderation-latest", "input": "hello"}))).await;
+	assert_eq!((status, &body["results"][0]["flagged"]), (StatusCode::OK, &json!(true)), "{body}");
+}
+
+#[tokio::test]
 async fn completions_hide_the_usage_chunk_the_client_did_not_ask_for_and_record_its_tokens() {
 	let chunk = |choices: Value, usage: Value| format!("data: {}\n\n", json!({"id": "c", "object": "text_completion", "choices": choices, "usage": usage}));
 	let body = [
@@ -816,6 +838,8 @@ mod completions {
 	const TEXT: &str = "data: {\"choices\":[{\"index\":0,\"text\":\"b\",\"finish_reason\":null}]}\n\n";
 	const LAST: &str = "data: {\"choices\":[{\"index\":0,\"text\":\"c\",\"finish_reason\":\"stop\"}]}\n\n";
 
+	const USAGE: &str = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}\n\n";
+
 	#[tokio::test]
 	async fn an_error_or_other_text_in_a_successful_reply_is_an_error() {
 		let error = json!({"error": {"code": 429, "message": "Rate limit exceeded"}});
@@ -828,7 +852,7 @@ mod completions {
 
 	#[tokio::test]
 	async fn an_error_in_a_stream_keeps_its_code_and_message() {
-		let body = format!("{TEXT}data: {{\"error\":{{\"code\":429,\"message\":\"Rate limit exceeded for test-key\"}}}}\n\n");
+		let body = format!("{TEXT}{USAGE}data: {{\"error\":{{\"code\":429,\"message\":\"Rate limit exceeded for test-key\"}}}}\n\n");
 		let (_, text, sink) = complete(Reply::sse(body), true, Value::Null).await;
 		assert!(text.contains("\"429\"") && text.contains("Rate limit exceeded"), "{text}");
 		assert!(matches!(sink.records.lock().unwrap()[0].finalization, CostFinalization::Error));
@@ -836,16 +860,20 @@ mod completions {
 
 	#[tokio::test]
 	async fn a_stream_ends_at_done_and_is_cut_off_without_an_end() {
-		let (_, text, sink) = complete(Reply::sse(format!("{TEXT}data: [DONE]\n\n")).then(Step::Stall), true, Value::Null).await;
+		let (_, text, sink) = complete(Reply::sse(format!("{TEXT}{USAGE}data: [DONE]\n\n")).then(Step::Stall), true, Value::Null).await;
 		assert!(text.ends_with("data: [DONE]\n\n"), "{text}");
 		assert!(matches!(sink.records.lock().unwrap()[0].finalization, CostFinalization::Done));
 
-		let (_, text, sink) = complete(Reply::sse(TEXT), true, Value::Null).await;
+		let (_, text, sink) = complete(Reply::sse(format!("{TEXT}{USAGE}")), true, Value::Null).await;
 		assert!(text.contains("\"error\""), "{text}");
 		assert!(matches!(sink.records.lock().unwrap()[0].finalization, CostFinalization::Error));
 
-		let (_, text, _) = complete(Reply::sse(LAST), true, Value::Null).await;
+		let (_, text, sink) = complete(Reply::sse(LAST), true, Value::Null).await;
 		assert!(!text.contains("\"error\""), "{text}");
+		assert!(sink.records.lock().unwrap().is_empty(), "unknown usage is not a free request");
+
+		let (_, text, _) = complete(Reply::sse(TEXT.replace("null", "\"\"")), true, Value::Null).await;
+		assert!(text.contains("\"error\""), "{text}");
 	}
 
 	#[tokio::test]
@@ -859,6 +887,9 @@ mod completions {
 		assert_eq!((status, serde_json::from_str::<Value>(&body).unwrap()), (StatusCode::OK, whole));
 		assert_eq!(sink.records.lock().unwrap()[0].usage.input_tokens, 3);
 
+		let (status, ..) = complete(Reply::json(json!({})).then(Step::Stall), true, Value::Null).await;
+		assert_eq!(status, StatusCode::GATEWAY_TIMEOUT);
+
 		let (_, text, _) = complete(Reply::new(StatusCode::OK, "text/plain", TEXT), true, Value::Null).await;
 		assert!(text.contains("\"error\""), "{text}");
 	}
@@ -866,9 +897,11 @@ mod completions {
 	#[tokio::test]
 	async fn an_aborted_completion_is_an_error() {
 		for reason in ["abort", "error"] {
-			let whole = json!({"choices": [{"index": 0, "text": "b", "finish_reason": reason}]});
-			let (status, ..) = complete(Reply::json(whole.clone()), false, Value::Null).await;
+			let whole = json!({"choices": [{"index": 0, "text": "b", "finish_reason": reason}], "usage": {"prompt_tokens": 3, "completion_tokens": 1}});
+			let (status, _, sink) = complete(Reply::json(whole.clone()), false, Value::Null).await;
 			assert_eq!(status, StatusCode::BAD_GATEWAY);
+			let record = sink.records.lock().unwrap().pop().unwrap();
+			assert!(record.usage.input_tokens == 3 && matches!(record.finalization, CostFinalization::Error));
 			let (_, text, sink) = complete(Reply::sse(format!("{TEXT}data: {whole}\n\ndata: [DONE]\n\n")), true, Value::Null).await;
 			assert!(text.contains("\"error\":{"), "{text}");
 			assert!(matches!(sink.records.lock().unwrap()[0].finalization, CostFinalization::Error));

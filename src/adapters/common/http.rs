@@ -234,6 +234,15 @@ pub async fn read_body_limited(mut response: reqwest::Response, max_bytes: usize
 	Ok(buf)
 }
 
+/// [`read_body_limited`] for a call that was opened without a total timeout.
+pub(crate) async fn read_body_within(response: reqwest::Response, max_bytes: usize, timeout: Option<std::time::Duration>) -> Result<Vec<u8>, AdapterError> {
+	let read = read_body_limited(response, max_bytes);
+	match timeout {
+		Some(duration) => tokio::time::timeout(duration, read).await.unwrap_or(Err(AdapterError::Timeout)),
+		None => read.await,
+	}
+}
+
 /// Reads and deserializes a JSON upstream response body up to [`MAX_RESPONSE_BODY_BYTES`].
 pub(crate) async fn read_json_limited<T: serde::de::DeserializeOwned>(response: reqwest::Response, context: &str) -> Result<T, AdapterError> {
 	let body = read_body_limited(response, MAX_RESPONSE_BODY_BYTES).await?;

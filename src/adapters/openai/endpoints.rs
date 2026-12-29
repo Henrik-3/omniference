@@ -3,7 +3,7 @@ use crate::adapters::{
 	common::{
 		extra_body::strip_other_models,
 		http::{
-			MAX_RESPONSE_BODY_BYTES, endpoint_timeout, next_chunk, provider_headers, provider_request, read_body_limited, read_json_limited,
+			MAX_RESPONSE_BODY_BYTES, endpoint_timeout, next_chunk, provider_headers, provider_request, read_body_limited, read_body_within, read_json_limited,
 			send_with_timeout, shared_http_client,
 		},
 		upstream::{EndpointRedactor, is_error_value},
@@ -709,7 +709,7 @@ pub(crate) async fn completion(request: CompletionRequestIR, usage_cost: fn(&Val
 	};
 	if !stream || content_type.starts_with("application/json") {
 		let redactor = EndpointRedactor::from_endpoint(&endpoint, &response);
-		let bytes = read_body_limited(response, MAX_RESPONSE_BODY_BYTES).await?;
+		let bytes = read_body_within(response, MAX_RESPONSE_BODY_BYTES, endpoint_timeout(&endpoint)).await?;
 		let value: Value = serde_json::from_slice(&bytes).map_err(|error| AdapterError::http(format!("invalid completion response: {error}")))?;
 		if is_error_event(&value) {
 			return Err(match reported_error(&value, &redactor) {
@@ -731,10 +731,16 @@ pub(crate) async fn completion(request: CompletionRequestIR, usage_cost: fn(&Val
 				error => AdapterError::http(error.to_string()),
 			});
 		}
+		let (usage, provider_cost) = (completion_usage(&value), header_cost.or_else(|| cost(&value)));
 		if let Some(error) = failed_choice(&value) {
-			return Err(error);
+			let events = usage.map(ByteStreamEvent::Usage).into_iter().chain([ByteStreamEvent::Error(error.into())]);
+			return Ok(ByteStreamResponse {
+				content_type,
+				provider_cost,
+				body: Box::pin(futures_util::stream::iter(events)),
+			});
 		}
-		return Ok(whole_body(bytes, content_type, completion_usage(&value), header_cost.or_else(|| cost(&value))));
+		return Ok(whole_body(bytes, content_type, usage, provider_cost));
 	}
 	let mut finished_choices = BTreeSet::new();
 	Ok(ByteStreamResponse {
@@ -744,7 +750,8 @@ pub(crate) async fn completion(request: CompletionRequestIR, usage_cost: fn(&Val
 			let usage = completion_usage(data);
 			let choices = data.get("choices").and_then(Value::as_array);
 			for choice in choices.into_iter().flatten() {
-				if choice.get("finish_reason").is_some_and(|reason| !reason.is_null()) {
+				// Some servers send an empty reason with every token.
+				if choice.get("finish_reason").and_then(Value::as_str).is_some_and(|reason| !reason.is_empty()) {
 					finished_choices.insert(choice.get("index").and_then(Value::as_u64).unwrap_or(0));
 				}
 			}
@@ -766,8 +773,10 @@ pub(crate) async fn moderation(request: ModerationRequestIR) -> Result<Moderatio
 	struct WireResult {
 		#[serde(default)]
 		flagged: Option<bool>,
-		categories: std::collections::BTreeMap<String, Option<bool>>,
-		category_scores: std::collections::BTreeMap<String, Option<f64>>,
+		#[serde(default)]
+		categories: Option<std::collections::BTreeMap<String, Option<bool>>>,
+		#[serde(default)]
+		category_scores: Option<std::collections::BTreeMap<String, Option<f64>>>,
 	}
 	let mut body = request.raw_request.unwrap_or_default();
 	strip_other_models(&mut body);
@@ -783,11 +792,11 @@ pub(crate) async fn moderation(request: ModerationRequestIR) -> Result<Moderatio
 		.map_err(|error| AdapterError::http(format!("invalid moderation response: {error}")))?
 		.into_iter()
 		.map(|result| {
-			let categories: std::collections::BTreeMap<_, _> = result.categories.into_iter().map(|(name, applies)| (name, applies.unwrap_or(false))).collect();
+			let categories: std::collections::BTreeMap<_, _> = result.categories.into_iter().flatten().map(|(name, applies)| (name, applies.unwrap_or(false))).collect();
 			ModerationResult {
 				flagged: result.flagged.unwrap_or_else(|| categories.values().any(|applies| *applies)),
 				categories,
-				category_scores: result.category_scores.into_iter().filter_map(|(name, score)| Some((name, score?))).collect(),
+				category_scores: result.category_scores.into_iter().flatten().filter_map(|(name, score)| Some((name, score?))).collect(),
 			}
 		})
 		.collect();

@@ -165,7 +165,11 @@ impl SkinContext {
 	pub async fn completion(&self, request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
 		match &self.operations {
 			Operations::Service(service) => service.completion(request).await,
-			Operations::Router(router) => router.route_completion(request).await.map_err(crate::adapters::InferenceError::from_handler_error),
+			Operations::Router(router) => router
+				.route_completion(request)
+				.await
+				.map_err(crate::adapters::InferenceError::from_handler_error)?
+				.fail_at_start(),
 		}
 	}
 
@@ -224,6 +228,18 @@ impl SkinContext {
 			Some(serde_json::Value::String(model)) => self.resolve_model_for(model, operation).await,
 			_ => Err(self.handle_json_error(serde::de::Error::missing_field("model"))),
 		}
+	}
+
+	/// The qualified ID of `native_id` at a provider that serves `protocol`: OpenAI itself, else the first by name.
+	pub(crate) async fn model_serving(&self, native_id: &str, protocol: crate::types::Protocol) -> Option<String> {
+		let manager = self.provider_manager.read().await;
+		let served = manager.list_models().into_iter().filter_map(|model| {
+			let provider = manager.get_provider(&model.provider_name)?;
+			let same = model.id.split_once('/').is_some_and(|(_, native)| native == native_id);
+			let openai = provider.endpoint.kind == crate::types::ProviderKind::OpenAI && matches!(provider.vendor_slug(), None | Some("openai"));
+			(same && provider.enabled && provider.route(protocol).is_some()).then(|| (!openai, model.id.clone()))
+		});
+		served.min().map(|(_, id)| id)
 	}
 
 	async fn resolve_discovered(&self, model: &str) -> Option<(crate::types::DiscoveredModel, crate::types::ModelRef)> {
