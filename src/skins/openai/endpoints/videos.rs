@@ -85,8 +85,12 @@ async fn read_form(request: Request) -> Result<(Map<String, Value>, Option<Image
 	let (mut fields, mut file) = (Map::new(), None);
 	while let Some(field) = form.next_field().await.map_err(|error| invalid_body(error.status(), error.body_text()))? {
 		let name = field.name().unwrap_or_default().to_string();
-		let upload = field.file_name().is_some().then(|| field.content_type().unwrap_or_default().to_string());
+		let named = field.file_name().is_some();
+		let media_type = field.content_type().unwrap_or_default().to_string();
 		let bytes = field.bytes().await.map_err(|error| invalid_body(error.status(), error.body_text()))?;
+		// Some clients send the image without a file name.
+		let image = name == "input_reference" && (media_type.starts_with("image/") || image_type(&bytes).is_some());
+		let upload = (named || image).then_some(media_type);
 		match upload {
 			Some(media_type) if name == "input_reference" && file.is_none() => {
 				let declared = Some(media_type.as_str()).filter(|media_type| media_type.starts_with("image/"));
