@@ -396,6 +396,8 @@ pub enum ByteStreamEvent {
 	Usage(crate::catalog::UsageBreakdown),
 	/// The cost in US dollars the provider reported in the body.
 	Cost(f64),
+	/// The service tier the provider says it used, for pricing.
+	ServiceTier(String),
 	/// The upstream failed mid-body; no more events follow.
 	Error(crate::adapters::InferenceError),
 }
@@ -453,7 +455,7 @@ impl ByteStreamResponse {
 		while let Some(event) = body.next().await {
 			match event {
 				ByteStreamEvent::Data(chunk) => bytes.extend_from_slice(&chunk),
-				ByteStreamEvent::Usage(_) | ByteStreamEvent::Cost(_) => {}
+				ByteStreamEvent::Usage(_) | ByteStreamEvent::Cost(_) | ByteStreamEvent::ServiceTier(_) => {}
 				ByteStreamEvent::Error(error) => return Err(error),
 			}
 		}

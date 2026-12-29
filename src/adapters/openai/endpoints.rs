@@ -646,6 +646,7 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 		// Whatever its label, this body is one JSON document.
 		let content_type = "application/json".to_string();
 		let (usage, provider_cost) = (completion_usage(&value), header_cost.or_else(|| cost(&value)));
+		let tier = service_tier(&value).map(ByteStreamEvent::ServiceTier);
 		let error = if is_error_event(&value) {
 			Some(reported_error(&value, &redactor))
 		} else if value["choices"].as_array().is_some_and(|choices| !choices.is_empty()) {
@@ -654,14 +655,16 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 			Some(AdapterError::http("completion response did not contain choices").into())
 		};
 		if let Some(error) = error {
-			let events = usage.map(ByteStreamEvent::Usage).into_iter().chain([ByteStreamEvent::Error(error)]);
+			let events = tier.into_iter().chain(usage.map(ByteStreamEvent::Usage)).chain([ByteStreamEvent::Error(error)]);
 			return Ok(ByteStreamResponse {
 				content_type,
 				provider_cost,
 				body: Box::pin(futures_util::stream::iter(events)),
 			});
 		}
-		return Ok(whole_body(bytes, content_type, usage, provider_cost));
+		let mut reply = whole_body(bytes, content_type, usage, provider_cost);
+		reply.body = Box::pin(futures_util::StreamExt::chain(futures_util::stream::iter(tier), reply.body));
+		return Ok(reply);
 	}
 	let mut finished_choices = BTreeSet::new();
 	Ok(ByteStreamResponse {
@@ -681,6 +684,7 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 				hidden: hide_usage && data["usage"].is_object() && !choices.is_some_and(|choices| !choices.is_empty()),
 				finished: finished_choices.len() as u64 >= expected_choices,
 				failed: failed_choice(data, &redactor),
+				tier: service_tier(data),
 				usage,
 			}
 		}),
@@ -723,6 +727,10 @@ fn failed_choice(value: &Value, redactor: &EndpointRedactor) -> Option<Inference
 		.filter_map(|choice| choice.get("finish_reason").and_then(Value::as_str))
 		.find(|reason| matches!(*reason, "error" | "abort"))?;
 	Some(AdapterError::http(format!("provider ended the response with finish_reason `{reason}`")).into())
+}
+
+fn service_tier(value: &Value) -> Option<String> {
+	value.get("service_tier").and_then(Value::as_str).map(str::to_string)
 }
 
 /// Text completion usage; DeepSeek names cached tokens `prompt_cache_hit_tokens`.
@@ -787,6 +795,7 @@ fn content_type(response: &reqwest::Response) -> String {
 struct SseReading {
 	usage: Option<UsageBreakdown>,
 	cost: Option<f64>,
+	tier: Option<String>,
 	/// Keeps the event from the client.
 	hidden: bool,
 	/// The reply is complete, even if the body ends without `[DONE]`.
@@ -882,6 +891,9 @@ fn relay(
 				let counted = reading.usage.is_some();
 				if let Some(usage) = reading.usage {
 					yield ByteStreamEvent::Usage(usage);
+				}
+				if let Some(tier) = reading.tier {
+					yield ByteStreamEvent::ServiceTier(tier);
 				}
 				if let Some(cost) = reading.cost {
 					yield ByteStreamEvent::Cost(cost);
