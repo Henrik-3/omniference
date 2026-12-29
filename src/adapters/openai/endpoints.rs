@@ -819,7 +819,7 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 		});
 	}
 	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
-	let mut bytes = read_body_limited(response, MAX_RESPONSE_BODY_BYTES).await?;
+	let mut bytes = read_body_within(response, MAX_RESPONSE_BODY_BYTES, endpoint_timeout(endpoint)).await?;
 	if let Ok(mut object) = serde_json::from_slice::<Value>(&bytes) {
 		if redactor.redact_errors(&mut object) {
 			bytes = object.to_string().into_bytes();
@@ -1026,6 +1026,7 @@ fn relay(
 				let mut data = serde_json::from_str::<Value>(&event.data).ok();
 				if body_ended && data.is_none() {
 					// A last event without its closing blank line counts only when it is whole.
+					finished &= !resumed;
 					break;
 				}
 				if let Some(error) = data.as_ref().filter(|data| is_error_event(data)) {

@@ -410,7 +410,7 @@ impl OmniferenceService {
 		let Some(usage) = crate::adapters::openai::responses::response_usage(response) else {
 			return false;
 		};
-		let mut recorder = self.unit_usage_recorder(provider, model, metadata).await;
+		let mut recorder = self.unit_usage_recorder(provider, model, None, metadata).await;
 		recorder.started_at = started_at;
 		recorder.service_tier = response.get("service_tier").and_then(serde_json::Value::as_str).map(str::to_string);
 		if let Some(pricing) = &mut recorder.pricing {

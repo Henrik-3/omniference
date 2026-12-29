@@ -443,7 +443,8 @@ impl StoredCall {
 	/// that servers built on FastAPI take.
 	#[must_use]
 	pub fn streams(&self) -> bool {
-		self.query.as_deref().is_some_and(|query| {
+		let reads_response = self.protocol == crate::types::Protocol::StoredResponses && self.method == axum::http::Method::GET && self.path.len() == 1;
+		reads_response && self.query.as_deref().is_some_and(|query| {
 			let flag = |pair: &str| pair.strip_prefix("stream=").map(str::to_ascii_lowercase);
 			query.split('&').filter_map(flag).any(|value| matches!(value.as_str(), "true" | "1" | "yes" | "on" | "t" | "y"))
 		})
