@@ -681,6 +681,11 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 
 /// How many completions a request asks for: `n` for each prompt.
 fn completion_choices(prompt: Option<&EmbeddingInput>, body: &Map<String, Value>) -> u64 {
+	let embeds = match body.get("prompt_embeds") {
+		None | Some(Value::Null) => 0,
+		Some(Value::Array(embeds)) => embeds.len(),
+		Some(_) => 1,
+	};
 	let prompts = match prompt {
 		None => match body.get("prompt") {
 			None | Some(Value::Null) => 0,
@@ -688,14 +693,11 @@ fn completion_choices(prompt: Option<&EmbeddingInput>, body: &Map<String, Value>
 			Some(Value::Array(prompts)) if !prompts.iter().any(Value::is_number) => prompts.len(),
 			Some(_) => 1,
 		},
+		// Clients that must send a prompt next to `prompt_embeds` send an empty one, which counts for nothing there.
+		Some(EmbeddingInput::Text(text)) if text.is_empty() && embeds > 0 => 0,
 		Some(EmbeddingInput::Text(_) | EmbeddingInput::Tokens(_)) => 1,
 		Some(EmbeddingInput::Texts(texts)) => texts.len(),
 		Some(EmbeddingInput::TokenBatches(batches)) => batches.len(),
-	};
-	let embeds = match body.get("prompt_embeds") {
-		None | Some(Value::Null) => 0,
-		Some(Value::Array(embeds)) => embeds.len(),
-		Some(_) => 1,
 	};
 	let n = body.get("n").and_then(Value::as_u64).unwrap_or(1);
 	((prompts + embeds) as u64).saturating_mul(n).max(1)
@@ -715,9 +717,13 @@ fn failed_choice(value: &Value) -> Option<AdapterError> {
 fn completion_usage(value: &Value) -> Option<UsageBreakdown> {
 	let usage = value.get("usage").filter(|usage| usage.is_object())?;
 	let detail = |details: &str, key: &str| usage.get(details).and_then(|details| count(details, key));
+	let (input, output) = (count(usage, "prompt_tokens"), count(usage, "completion_tokens"));
+	if input.is_none() && output.is_none() {
+		return None;
+	}
 	Some(UsageBreakdown {
-		input_tokens: count(usage, "prompt_tokens").unwrap_or(0),
-		output_tokens: count(usage, "completion_tokens").unwrap_or(0),
+		input_tokens: input.unwrap_or(0),
+		output_tokens: output.unwrap_or(0),
 		cached_input_tokens: detail("prompt_tokens_details", "cached_tokens").or_else(|| count(usage, "prompt_cache_hit_tokens")).unwrap_or(0),
 		cache_write_tokens: detail("prompt_tokens_details", "cache_write_tokens").unwrap_or(0),
 		reasoning_tokens: detail("completion_tokens_details", "reasoning_tokens").unwrap_or(0),
@@ -883,7 +889,7 @@ fn reported_error(data: &Value, redactor: &EndpointRedactor) -> InferenceError {
 		.into_iter()
 		.flatten()
 		.map(|code| InferenceError::from_stream_error(redactor.redact(&code), message.clone()))
-		.find(|error| error.client_upstream_error().is_some())
+		.find(|error| error.client_upstream_error().is_some() || matches!(error, InferenceError::InvalidRequest(_) | InferenceError::Timeout))
 		.unwrap_or_else(|| InferenceError::Upstream("provider reported an error in its reply".into()))
 }
 
