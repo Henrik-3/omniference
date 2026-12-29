@@ -263,7 +263,7 @@ async fn a_videos_cost_is_what_the_provider_reports_else_unknown_without_a_lengt
 	assert!(service.record_video(&openrouter, "google/veo-3.1", (&asked, &shorter), SystemTime::now(), BTreeMap::new()).await);
 	let made = VideoUsage { seconds: 3.0, resolution: Some("720p".into()), audio: None };
 	assert_eq!(sink.recv().unwrap().usage.video, Some(made), "what was made counts, not what was asked for");
-	for (size, resolution) in [("960x960", "1080p"), ("1440x1440", "1080p"), ("1920x1088", "1080p"), ("854x480", "480p"), ("1280x704", "720p"), ("1344x768", "768p"), ("1024x576", "576p"), ("3840x2160", "4k"), ("1920*1080", "1080p"), ("4K", "4k")] {
+	for (size, resolution) in [("960x960", "1080p"), ("1440x1440", "1080p"), ("1920x1088", "1080p"), ("854x480", "480p"), ("1280x704", "720p"), ("1344x768", "768p"), ("1024x576", "576p"), ("1536x864", "720p"), ("1600x900", "1080p"), ("912x512", "512p"), ("7680x4320", "8k"), ("3840x2160", "4k"), ("1920*1080", "1080p"), ("4K", "4k")] {
 		let made = json!({"status": "completed", "duration": 3, "size": size});
 		assert!(service.record_video(&openrouter, "google/veo-3.1", (&asked, &made), SystemTime::now(), BTreeMap::new()).await);
 		assert_eq!(sink.recv().unwrap().usage.video.unwrap().resolution.as_deref(), Some(resolution), "{size}");

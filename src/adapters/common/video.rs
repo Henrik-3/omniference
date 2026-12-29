@@ -51,6 +51,7 @@ fn normalized(resolution: &str) -> String {
 	match resolution.to_ascii_lowercase().as_str() {
 		"1440p" => "2k".to_string(),
 		"2160p" => "4k".to_string(),
+		"4320p" => "8k".to_string(),
 		other => other.to_string(),
 	}
 }
@@ -66,7 +67,7 @@ fn is_name(size: &str) -> bool {
 fn is_standard(size: &str) -> bool {
 	let Some((width, height)) = dimensions(size) else { return false };
 	let (long, short) = (f64::from(width.max(height)), f64::from(width.min(height)));
-	(long / short - 16.0 / 9.0).abs() < 0.05 && resolution(size).is_some_and(|name| STANDARD_SIDES.iter().chain(&[576, 768]).any(|side| normalized(&format!("{side}p")) == name))
+	(long / short - 16.0 / 9.0).abs() < 0.05 && resolution(size).is_some_and(|name| STANDARD_SIDES.iter().chain(&OTHER_SIDES).any(|side| normalized(&format!("{side}p")) == name))
 }
 
 /// `720p`, `1080p`, `2k` or `4k` for `WIDTHxHEIGHT` or `WIDTH*HEIGHT`. A short side moved to the codec's grid of 16 pixels (1088, 704) counts
@@ -77,10 +78,13 @@ pub(crate) fn resolution(size: &str) -> Option<String> {
 	let (long, short) = (f64::from(width.max(height)), f64::from(side));
 	let sold = SOLD_SIDES.into_iter().find(|side| (long * short / wide_pixels(*side) - 1.0).abs() < 0.1);
 	let wide = (long / short - 16.0 / 9.0).abs() < 0.05;
-	let side = if wide { side } else { sold.unwrap_or_else(|| nearest_sold(side, long * short)) };
+	let side = sold.filter(|_| !wide).unwrap_or_else(|| nearest_sold(side, long * short));
 	let side = STANDARD_SIDES.into_iter().find(|standard| (standard - 16..standard + 16).contains(&side)).unwrap_or(side);
 	Some(normalized(&format!("{side}p")))
 }
+
+/// Short sides some price lists name besides the standard ones.
+const OTHER_SIDES: [u32; 4] = [512, 576, 768, 4320];
 
 const SOLD_SIDES: [u32; 5] = [480, 720, 1080, 1440, 2160];
 
@@ -91,7 +95,7 @@ fn wide_pixels(side: u32) -> f64 {
 /// The short side a size far from every sold number of pixels is priced under: its own when videos are sold by it, else
 /// the one with the nearest number of pixels.
 fn nearest_sold(side: u32, pixels: f64) -> u32 {
-	if STANDARD_SIDES.iter().chain(&[576, 768]).any(|standard| (standard - 16..standard + 16).contains(&side)) {
+	if STANDARD_SIDES.iter().chain(&OTHER_SIDES).any(|standard| (standard - 16..standard + 16).contains(&side)) {
 		return side;
 	}
 	let distance = |side: &u32| (pixels / wide_pixels(*side)).ln().abs();
