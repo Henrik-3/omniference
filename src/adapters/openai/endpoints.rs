@@ -169,16 +169,15 @@ fn holds_media(value: &Value) -> bool {
 			let has = |name: &str| fields.get(name).is_some_and(|value| !value.is_null());
 			let kind = fields.get("type").and_then(Value::as_str).filter(|kind| MEDIA_FIELDS.contains(kind));
 			let mime = ["mime_type", "mimeType", "media_type"].into_iter().find_map(|name| fields.get(name)?.as_str());
-			let text = mime.is_some_and(|mime| mime.starts_with("text/") || mime.starts_with("application/json"));
-			let inline = mime.is_some() && ((has("data") && !text) || has("file_uri") || has("fileUri"));
+			let binary = |mime: &str| ["image/", "video/", "audio/", "application/pdf", "application/octet-stream"].iter().any(|kind| mime.starts_with(kind));
+			let inline = mime.is_some_and(|mime| binary(mime) && fields.get("data").is_some_and(Value::is_string) || has("file_uri") || has("fileUri"));
+			let by_id = has("file_id") && fields.get("type").and_then(Value::as_str).is_some_and(|kind| MEDIA_FIELDS.contains(&kind.strip_prefix("input_").unwrap_or(kind)));
 			let typed = kind.is_some_and(|kind| has(kind) || fields.get("source").is_some_and(Value::is_object));
-			inline || typed || fields.iter().any(|(name, value)| (MEDIA_FIELDS.contains(&name.as_str()) && is_file(value)) || holds_media(value))
+			inline || typed || by_id || fields.iter().any(|(name, value)| (MEDIA_FIELDS.contains(&name.as_str()) && is_file(value)) || holds_media(value))
 		}
 		Value::Array(items) => items.iter().any(|item| {
 			let untyped = |fields: &Map<String, Value>| fields.iter().any(|(name, value)| is_media_field(name, value));
-			let kind = item["type"].as_str().map(|kind| kind.strip_prefix("input_").unwrap_or(kind));
-			let by_id = kind.is_some_and(|kind| MEDIA_FIELDS.contains(&kind)) && item["file_id"].is_string();
-			by_id || item.as_object().is_some_and(untyped) || holds_media(item)
+			item.as_object().is_some_and(untyped) || holds_media(item)
 		}),
 		_ => false,
 	}
