@@ -384,7 +384,7 @@ fn usage_events(
 /// The usage of a Responses object as it is stored; `None` while it has not run or when it reports none.
 pub(crate) fn response_usage(response: &serde_json::Value) -> Option<crate::catalog::UsageBreakdown> {
 	let usage = response.get("usage").filter(|usage| usage.is_object())?;
-	let count = |pointer: &str| usage.pointer(pointer).and_then(serde_json::Value::as_u64).map_or(0, |count| u32::try_from(count).unwrap_or(u32::MAX));
+	let count = |pointer: &str| usage.pointer(pointer).and_then(crate::types::providers::tolerant::count_value).unwrap_or(0);
 	// Opening a page and searching in it are `web_search_call` items too, but not billed.
 	let is_search = |item: &serde_json::Value| {
 		let action = item.pointer("/action/type").and_then(serde_json::Value::as_str).unwrap_or("search");
@@ -414,6 +414,6 @@ pub(crate) fn response_cost(provider: &ProviderConfig, response: &serde_json::Va
 fn usage_cache_write_tokens(response: &serde_json::Value) -> u32 {
 	response
 		.pointer("/usage/input_tokens_details/cache_write_tokens")
-		.and_then(serde_json::Value::as_u64)
-		.map_or(0, |tokens| u32::try_from(tokens).unwrap_or(u32::MAX))
+		.and_then(crate::types::providers::tolerant::count_value)
+		.unwrap_or(0)
 }
