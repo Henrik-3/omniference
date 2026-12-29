@@ -211,6 +211,33 @@ async fn a_resumed_stream_ends_with_its_terminal_event_and_may_be_empty() {
 }
 
 #[tokio::test]
+async fn a_quiet_stream_ends_once_its_response_has() {
+	const DELTA: &str = "data: {\"type\":\"response.output_text.delta\",\"sequence_number\":3}\n\n";
+	let upstream = FakeUpstream::start(move |request| {
+		let status = request.path.rsplit('/').next().unwrap().to_string();
+		match request.uri.contains("stream=") {
+			false => Reply::json(json!({"status": status})),
+			true if request.uri.contains("starting_after=3") => Reply::sse(": open\n\n").then(Step::Stall),
+			true => Reply::sse(DELTA).then(Step::Stall),
+		}
+	})
+	.await;
+	let mut openai = provider("openai", ProviderKind::OpenAI, upstream.base_url());
+	openai.endpoint.timeout = Some(900);
+	let (app, ..) = app(vec![openai]).await;
+	let read = |uri: &'static str| async { call(&app, "GET", uri, None, None).await.1 };
+	let (cancelled, caught_up, failed, running) = tokio::join!(
+		read("/v1/responses/cancelled?stream=true"),
+		read("/v1/responses/completed?stream=true&starting_after=3"),
+		read("/v1/responses/failed?stream=true"),
+		read("/v1/responses/in_progress?stream=true"),
+	);
+	assert_eq!((cancelled.as_str(), caught_up.contains("event:")), (DELTA, false), "{caught_up}");
+	assert!(failed.starts_with(DELTA) && failed.contains("event: error"), "{failed}");
+	assert!(running.starts_with(DELTA) && running.contains("event: error"), "{running}");
+}
+
+#[tokio::test]
 async fn the_error_of_a_failed_response_is_redacted() {
 	let failed = json!({"id": "resp_1", "status": "failed", "error": {"code": "server_error", "message": "refused key sk-secret-key"}});
 	let event = json!({"type": "response.failed", "sequence_number": 2, "response": failed});
