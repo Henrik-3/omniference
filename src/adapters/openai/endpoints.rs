@@ -99,7 +99,7 @@ pub(crate) fn rerank_v2_body(request: &RerankRequestIR) -> Result<Map<String, Va
 	body.remove("model");
 	body.remove("return_documents");
 	let rank_fields = body.remove("rank_fields").map(Option::<Vec<String>>::deserialize).transpose();
-	let rank_fields = rank_fields.map_err(|_| AdapterError::invalid("`rank_fields` must be a list of field names"))?.flatten();
+	let rank_fields = rank_fields.map_err(|_| AdapterError::invalid("`rank_fields` must be a list of field names"))?.flatten().filter(|names| !names.is_empty());
 	if body.contains_key("max_chunks_per_doc") {
 		return Err(AdapterError::invalid("this rerank provider takes `max_tokens_per_doc` instead of `max_chunks_per_doc`"));
 	}
@@ -123,10 +123,12 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 		_ => return Err(AdapterError::invalid("rerank documents must be strings or objects")),
 	};
 	let plain = |value: &Value| content_text(value).or_else(|| value.as_str().map(str::to_string)).unwrap_or_else(|| value.to_string());
-	let field = |name: &str| fields.get_key_value(name).filter(|(_, value)| !value.is_null());
+	// A record without a picture may hold an empty `image`.
+	let missing = |name: &str, value: &Value| value.is_null() || (name == "image" && [json!(""), json!([]), json!({})].contains(value));
+	let field = |name: &str| fields.get_key_value(name).filter(|(name, value)| !missing(name, value));
 	let ranked: Vec<(&String, &Value)> = match rank_fields {
 		Some(names) => names.iter().filter_map(|name| field(name)).collect(),
-		None => field("text").map_or_else(|| fields.iter().filter(|(_, value)| !value.is_null()).collect(), |text| vec![text]),
+		None => field("text").map_or_else(|| fields.iter().filter(|(name, value)| !missing(name, value)).collect(), |text| vec![text]),
 	};
 	let whole = rank_fields.is_none() && field("text").is_none();
 	let media = |(name, value): &(&String, &Value)| name.as_str() == "image" || is_media_field(name, value) || holds_media(value);
@@ -166,13 +168,17 @@ fn holds_media(value: &Value) -> bool {
 		Value::Object(fields) => {
 			let has = |name: &str| fields.get(name).is_some_and(|value| !value.is_null());
 			let kind = fields.get("type").and_then(Value::as_str).filter(|kind| MEDIA_FIELDS.contains(kind));
-			let inline = ["mime_type", "mimeType", "media_type"].into_iter().any(has) && ["data", "file_uri", "fileUri"].into_iter().any(has);
+			let mime = ["mime_type", "mimeType", "media_type"].into_iter().find_map(|name| fields.get(name)?.as_str());
+			let text = mime.is_some_and(|mime| mime.starts_with("text/") || mime.starts_with("application/json"));
+			let inline = mime.is_some() && ((has("data") && !text) || has("file_uri") || has("fileUri"));
 			let typed = kind.is_some_and(|kind| has(kind) || fields.get("source").is_some_and(Value::is_object));
 			inline || typed || fields.iter().any(|(name, value)| (MEDIA_FIELDS.contains(&name.as_str()) && is_file(value)) || holds_media(value))
 		}
 		Value::Array(items) => items.iter().any(|item| {
 			let untyped = |fields: &Map<String, Value>| fields.iter().any(|(name, value)| is_media_field(name, value));
-			item.as_object().is_some_and(untyped) || holds_media(item)
+			let kind = item["type"].as_str().map(|kind| kind.strip_prefix("input_").unwrap_or(kind));
+			let by_id = kind.is_some_and(|kind| MEDIA_FIELDS.contains(&kind)) && item["file_id"].is_string();
+			by_id || item.as_object().is_some_and(untyped) || holds_media(item)
 		}),
 		_ => false,
 	}
