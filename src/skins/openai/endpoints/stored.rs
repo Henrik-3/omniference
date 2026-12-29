@@ -1,5 +1,6 @@
 use super::audio::{relay, relay_with};
 use crate::adapters::InferenceError;
+use crate::adapters::openai::endpoints::sequence_number;
 use crate::skins::common::context::SkinContext;
 use crate::skins::common::errors::with_upstream_hints;
 use crate::skins::SkinErrorHandler;
@@ -46,8 +47,8 @@ impl OpenAIStoredSkin {
 		let resumed_after = call.query.as_deref().and_then(|query| query.split('&').find_map(|pair| pair.strip_prefix("starting_after=")?.parse().ok()));
 		match ctx.stored(provider, call).await {
 			Ok(response) if responses => relay_with(response, move |error, last| {
-				// The number of the last event, not the next one: a client that resumes after it must not miss a real event.
-				responses_stream_error_frame(error, sequence_number(last).or(resumed_after).unwrap_or(0))
+				// The number of the last event, not the next one: a client that resumes after it must not miss a real event. Before any event there is none.
+				responses_stream_error_frame(error, sequence_number(last).or(resumed_after))
 			}),
 			Ok(response) => relay(response),
 			// Final answers about the object, such as a server without delete, which a client would retry as a 502.
@@ -88,10 +89,4 @@ fn final_answer(error: &InferenceError) -> Response {
 	let mut body = openai_error_response(message, error_type.as_deref().unwrap_or("invalid_request_error"), code);
 	body.error.param = param.clone();
 	with_upstream_hints((status, axum::Json(body)).into_response(), error, "x-request-id")
-}
-
-/// The `sequence_number` of a relayed SSE event.
-fn sequence_number(event: &[u8]) -> Option<i64> {
-	let data = std::str::from_utf8(event).ok()?.lines().find_map(|line| line.strip_prefix("data: "))?;
-	serde_json::from_str::<serde_json::Value>(data).ok()?.get("sequence_number")?.as_i64()
 }

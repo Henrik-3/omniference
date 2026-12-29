@@ -18,8 +18,12 @@ pub(crate) fn responses_stream_error_event(error: &crate::adapters::InferenceErr
 }
 
 /// The same event as [`responses_stream_error_event`], framed as raw SSE bytes for relayed byte streams.
-pub(crate) fn responses_stream_error_frame(error: &crate::adapters::InferenceError, sequence_number: i64) -> bytes::Bytes {
-	bytes::Bytes::from(format!("event: error\ndata: {}\n\n", responses_error_data(error, sequence_number)))
+pub(crate) fn responses_stream_error_frame(error: &crate::adapters::InferenceError, sequence_number: Option<i64>) -> bytes::Bytes {
+	let mut data = responses_error_data(error, sequence_number.unwrap_or_default());
+	if let (None, Some(data)) = (sequence_number, data.as_object_mut()) {
+		data.remove("sequence_number");
+	}
+	bytes::Bytes::from(format!("event: error\ndata: {data}\n\n"))
 }
 
 fn responses_error_data(error: &crate::adapters::InferenceError, sequence_number: i64) -> serde_json::Value {

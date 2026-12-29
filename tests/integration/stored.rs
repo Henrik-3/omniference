@@ -171,6 +171,7 @@ async fn a_resumed_stream_ends_with_its_terminal_event_and_may_be_empty() {
 		"/v1/responses/partial" => Reply::sse("data: {\"type\":\"response.output_text.del"),
 		"/v1/responses/slow" => Reply::json(json!({})).then(Step::Stall),
 		"/v1/responses/cut" => Reply::sse("data: {\"type\":\"response.output_text.delta\",\"sequence_number\":3}\n\n"),
+		"/v1/responses/cancelled" if request.uri.ends_with("starting_after=3") => Reply::sse(CANCELLED.replace('3', "4")),
 		"/v1/responses/cancelled" if request.uri.contains("stream=") => Reply::sse(CANCELLED),
 		"/v1/responses/cancelled" => Reply::json(json!({"status": "cancelled"})),
 		"/v1/responses/aborted" => Reply::sse("data: {\"type\":\"response.output_text.delta\",\"sequence_number\":3}\n\ndata: [DONE]\n\n"),
@@ -191,14 +192,15 @@ async fn a_resumed_stream_ends_with_its_terminal_event_and_may_be_empty() {
 	assert!(call(&app, "GET", "/v1/responses/marked?stream=true&starting_after=9", None, None).await.1.contains("event: error"));
 	let (_, running) = call(&app, "GET", "/v1/responses/running?stream=true&starting_after=7", None, None).await;
 	assert!(running.contains("event: error") && running.contains("\"sequence_number\":7"), "{running}");
-	assert!(call(&app, "GET", "/v1/responses/read?stream=true", None, None).await.1.contains("event: error"));
+	let (_, nothing) = call(&app, "GET", "/v1/responses/read?stream=true", None, None).await;
+	assert!(nothing.contains("event: error") && !nothing.contains("sequence_number"), "{nothing}");
 	assert!(call(&app, "GET", "/v1/responses/partial?stream=true&starting_after=7", None, None).await.1.contains("event: error"));
 	assert_eq!(call(&app, "GET", "/v1/responses/slow?stream=true", None, None).await.0, StatusCode::GATEWAY_TIMEOUT);
 	let (_, cut) = call(&app, "GET", "/v1/responses/cut?stream=true", None, None).await;
 	assert!(cut.contains("event: error") && cut.contains("\"sequence_number\":3") && !cut.contains("\"sequence_number\":4"), "{cut}");
 	assert!(call(&app, "GET", "/v1/responses/aborted?stream=true", None, None).await.1.contains("event: error"));
 	for uri in ["/v1/responses/cancelled?stream=true", "/v1/responses/cancelled?stream=true&starting_after=2"] {
-		assert_eq!(call(&app, "GET", uri, None, None).await.1.trim_end(), CANCELLED.trim_end());
+		assert_eq!(call(&app, "GET", uri, None, None).await.1, format!("{CANCELLED}{}", CANCELLED.replace('3', "4")));
 	}
 	assert_eq!(call(&app, "GET", "/v1/responses/json?stream=true", None, None).await.1, "{\"status\":\"completed\"}");
 }
