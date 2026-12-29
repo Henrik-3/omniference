@@ -770,7 +770,8 @@ async fn the_default_moderation_model_is_openais_when_several_providers_have_it(
 	let mut openai = start(json!([{"flagged": false, "categories": {}, "category_scores": {}}])).await;
 	let gateway = start(json!([{"flagged": true, "category_scores": null}])).await;
 	let (mut server, _) = server(ProviderKind::OpenAI, openai.base_url(), ServerSecurityConfig::default()).await;
-	let other = ProviderConfig { name: "gateway".to_string(), ..provider(ProviderKind::OpenAICompat, gateway.base_url()) };
+	let slug = Some("openai".to_string());
+	let other = ProviderConfig { name: "gateway".to_string(), catalog_provider_slug: slug, ..provider(ProviderKind::OpenAICompat, gateway.base_url()) };
 	server.service().provider_manager().write().await.register_provider(other);
 	assert!(server.service().discover_models_report().await.unwrap().failures.is_empty());
 	let app = server.app();
