@@ -14,7 +14,8 @@ pub struct OpenAICompletionsSkin;
 
 #[derive(Deserialize)]
 struct CompletionFields {
-	prompt: EmbeddingInput,
+	#[serde(default)]
+	prompt: Option<EmbeddingInput>,
 	#[serde(default)]
 	suffix: Option<String>,
 	#[serde(default)]
