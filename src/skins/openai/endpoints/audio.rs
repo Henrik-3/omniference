@@ -190,15 +190,27 @@ async fn read_multipart(multipart: Result<Multipart, axum::extract::multipart::M
 /// Streams the provider body with its content type. A mid-stream failure becomes an OpenAI error
 /// event on SSE bodies; other bodies are cut off, since bytes were already sent.
 pub(super) fn relay(response: ByteStreamResponse) -> Response {
+	relay_with(response, |error, _| crate::skins::openai::errors::openai_stream_error_frame(error))
+}
+
+/// [`relay`] with the protocol's own frame for an error on an SSE body, made from the error and the last relayed event.
+pub(super) fn relay_with(
+	response: ByteStreamResponse,
+	error_frame: impl Fn(&crate::adapters::InferenceError, &[u8]) -> bytes::Bytes + Send + 'static,
+) -> Response {
 	let sse = response.content_type.starts_with("text/event-stream");
 	let content_type = HeaderValue::try_from(response.content_type).unwrap_or(HeaderValue::from_static("application/octet-stream"));
-	let body = response.body.filter_map(move |event| async move {
-		match event {
-			ByteStreamEvent::Data(bytes) => Some(Ok(bytes)),
+	let mut last = bytes::Bytes::new();
+	let body = response.body.filter_map(move |event| {
+		std::future::ready(match event {
+			ByteStreamEvent::Data(bytes) => {
+				last = bytes.clone();
+				Some(Ok(bytes))
+			}
 			ByteStreamEvent::Usage(_) | ByteStreamEvent::Cost(_) | ByteStreamEvent::ServiceTier(_) => None,
-			ByteStreamEvent::Error(error) if sse => Some(Ok(crate::skins::openai::errors::openai_stream_error_frame(&error))),
+			ByteStreamEvent::Error(error) if sse => Some(Ok(error_frame(&error, &last))),
 			ByteStreamEvent::Error(error) => Some(Err(std::io::Error::other(error.to_string()))),
-		}
+		})
 	});
 	let body = if sse {
 		axum::body::Body::from_stream(keep_alive(body.boxed()))

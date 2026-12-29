@@ -381,6 +381,55 @@ impl OmniferenceService {
 		.await
 	}
 
+	/// Reads or changes an object `provider_name` keeps (a stored response, a conversation). Nothing is recorded; see
+	/// [`Self::record_response`] for responses that ran in the background.
+	pub async fn stored(&self, provider_name: &str, call: crate::types::StoredCall) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
+		let provider = self
+			.get_provider(provider_name)
+			.await
+			.filter(|provider| provider.enabled)
+			.ok_or_else(|| crate::adapters::InferenceError::InvalidRequest(format!("unknown or disabled provider `{provider_name}`")))?;
+		self.router
+			.route_stored(&provider, call)
+			.await
+			.map_err(crate::adapters::InferenceError::from_handler_error)
+	}
+
+	/// Records the usage of a finished Responses object that was not relayed when it ran, which is how a `background`
+	/// response ends. Reading it again reports the same usage again, so the host calls this once per response. Returns
+	/// `false`, recording nothing, while the response runs or has no usage or reported cost. Web searches of a model without a search price are
+	/// counted but not charged, so that the tokens still are.
+	pub async fn record_response(
+		&self,
+		provider: &ProviderConfig,
+		model: &str,
+		response: &serde_json::Value,
+		started_at: std::time::SystemTime,
+		metadata: std::collections::BTreeMap<String, String>,
+	) -> bool {
+		let status = response.get("status").and_then(serde_json::Value::as_str);
+		if matches!(status, Some("queued" | "in_progress")) {
+			return false;
+		}
+		let usage = crate::adapters::openai::responses::response_usage(response);
+		let cost = crate::adapters::openai::responses::response_cost(provider, response);
+		if usage.is_none() && cost.is_none() {
+			return false;
+		}
+		let mut recorder = self.native_usage_recorder(provider, Self::upstream_id(provider, model), None, metadata).await;
+		recorder.started_at = started_at;
+		recorder.service_tier = response.get("service_tier").and_then(serde_json::Value::as_str).map(str::to_string);
+		if let Some(pricing) = &mut recorder.pricing {
+			pricing.optional.per_search.get_or_insert(0.0);
+		}
+		let finalization = match status {
+			Some("failed" | "cancelled") => crate::middleware::cost::CostFinalization::Error,
+			_ => crate::middleware::cost::CostFinalization::Done,
+		};
+		recorder.record(usage.unwrap_or_default(), cost, finalization);
+		true
+	}
+
 	/// Completes text or fills in the middle; the body is relayed as sent and usage recorded like [`Self::speech`].
 	pub async fn completion(&self, request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
 		let mut recorder = self
@@ -412,6 +461,26 @@ impl OmniferenceService {
 		recorder.record(usage, provider_cost, crate::middleware::cost::CostFinalization::Done);
 	}
 
+	/// The upstream ID of `model`, which may be the public name of a configured one, as in a request.
+	fn upstream_id<'a>(provider: &'a ProviderConfig, model: &'a str) -> &'a str {
+		let native = crate::adapters::strip_provider_prefix(model, &provider.name);
+		let Some(models) = &provider.endpoint.options.models else {
+			return native;
+		};
+		let public = |name: &str| models.iter().find(|entry| entry.public_id() == name);
+		let entry = public(native).or_else(|| public(model)).or_else(|| models.iter().find(|entry| entry.id == native));
+		let entry = entry.or_else(|| models.iter().find(|entry| entry.id == model));
+		entry.map_or(native, |entry| entry.id.as_str())
+	}
+
+	/// The source model discovery found for the native ID `model`, for callers that only have the ID.
+	async fn discovered_source(&self, provider: &ProviderConfig, model: &str) -> Option<String> {
+		// The host may hold a guard of the manager, behind which this read would wait forever.
+		let manager = tokio::time::timeout(std::time::Duration::from_secs(1), self.provider_manager.read()).await.ok()?;
+		let discovered = manager.get_model(&format!("{}/{model}", provider.name))?;
+		discovered.source_model.clone().filter(|_| discovered.provider_name.eq_ignore_ascii_case(&provider.name))
+	}
+
 	/// `source_model` prices a model the catalog does not know, such as an inference profile. Pricing is looked up first so usage can be recorded later without awaiting, including from `Drop`.
 	async fn unit_usage_recorder(
 		&self,
@@ -420,16 +489,35 @@ impl OmniferenceService {
 		source_model: Option<&str>,
 		metadata: std::collections::BTreeMap<String, String>,
 	) -> UnitUsageRecorder {
-		let native = if provider.endpoint.options.models.is_some() {
-			model
-		} else {
-			crate::adapters::strip_provider_prefix(model, &provider.name)
+		let native = match &provider.endpoint.options.models {
+			Some(_) => model,
+			None => crate::adapters::strip_provider_prefix(model, &provider.name),
+		};
+		UnitUsageRecorder {
+			model: model.to_string(),
+			..self.native_usage_recorder(provider, native, source_model, metadata).await
+		}
+	}
+
+	/// [`Self::unit_usage_recorder`] for an upstream ID, which may itself begin with the provider's name.
+	async fn native_usage_recorder(
+		&self,
+		provider: &ProviderConfig,
+		native: &str,
+		source_model: Option<&str>,
+		metadata: std::collections::BTreeMap<String, String>,
+	) -> UnitUsageRecorder {
+		let entry = provider.endpoint.options.models.iter().flatten().find(|entry| entry.id == native);
+		let known_source = entry.and_then(|entry| entry.source_model.clone());
+		let known_source = match source_model.map(str::to_string).or(known_source) {
+			None if provider.endpoint.options.models.is_none() => self.discovered_source(provider, native).await,
+			known => known,
 		};
 		UnitUsageRecorder {
 			sink: self.cost_sink.clone(),
-			pricing: self.catalog.lookup_serving_pricing(provider, native, source_model).await.into_pricing(),
+			pricing: self.catalog.lookup_serving_pricing(provider, native, known_source.as_deref()).await.into_pricing(),
 			provider: provider.name.clone(),
-			model: model.to_string(),
+			model: native.to_string(),
 			started_at: std::time::SystemTime::now(),
 			service_tier: None,
 			metadata,

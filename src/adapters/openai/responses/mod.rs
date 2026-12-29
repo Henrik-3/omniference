@@ -381,11 +381,41 @@ fn usage_events(
 	events
 }
 
+/// The usage of a Responses object as it is stored; `None` while it has not run or when it reports none.
+pub(crate) fn response_usage(response: &serde_json::Value) -> Option<crate::catalog::UsageBreakdown> {
+	let usage = response.get("usage")?;
+	let reported = |pointer: &str| usage.pointer(pointer).and_then(crate::types::providers::tolerant::count_value);
+	reported("/input_tokens").or_else(|| reported("/output_tokens"))?;
+	let count = |pointer: &str| reported(pointer).unwrap_or(0);
+	// Opening a page and searching in it are `web_search_call` items too, but not billed.
+	let is_search = |item: &serde_json::Value| {
+		let action = item.pointer("/action/type").and_then(serde_json::Value::as_str).unwrap_or("search");
+		item["type"] == "web_search_call" && item["status"] == "completed" && action == "search"
+	};
+	let searches = response["output"].as_array().map_or(0, |items| items.iter().filter(|item| is_search(item)).count());
+	Some(crate::catalog::UsageBreakdown {
+		input_tokens: count("/input_tokens"),
+		output_tokens: count("/output_tokens"),
+		cached_input_tokens: count("/input_tokens_details/cached_tokens"),
+		cache_write_tokens: usage_cache_write_tokens(response),
+		reasoning_tokens: count("/output_tokens_details/reasoning_tokens"),
+		searches: u32::try_from(searches).unwrap_or(u32::MAX),
+		..Default::default()
+	})
+}
+
+/// The cost a provider reports in a Responses object, where its endpoint or vendor says to read it.
+pub(crate) fn response_cost(provider: &ProviderConfig, response: &serde_json::Value) -> Option<f64> {
+	let configured = provider.endpoint.reported_cost.as_ref().and_then(|config| config.read_body(response));
+	let vendor = || provider.resolved_profile.as_ref()?.responses_dialect().usage_cost(response.get("usage")?);
+	configured.or_else(vendor).map(|cost| cost.total)
+}
+
 /// `usage.input_tokens_details.cache_write_tokens` of a response object (OpenAI and OpenRouter report prompt
 /// cache writes there); the typed usage details only carry `cached_tokens`.
 fn usage_cache_write_tokens(response: &serde_json::Value) -> u32 {
 	response
 		.pointer("/usage/input_tokens_details/cache_write_tokens")
-		.and_then(serde_json::Value::as_u64)
-		.map_or(0, |tokens| u32::try_from(tokens).unwrap_or(u32::MAX))
+		.and_then(crate::types::providers::tolerant::count_value)
+		.unwrap_or(0)
 }

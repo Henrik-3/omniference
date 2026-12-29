@@ -21,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 /// Implements [`crate::adapters::ChatAdapter`] for an OpenAI-family adapter, delegating the
 /// non-chat REST endpoints (`image`, `embeddings`, `rerank`, `ocr`, `transcription`, `speech`, `completion`,
-/// `moderation`) to
+/// `moderation`) and `stored` calls to
 /// [`crate::adapters::openai::endpoints`] while expanding before `#[async_trait]`.
 macro_rules! openai_chat_adapter {
 	($ty:ty, $kind:expr, { $($body:tt)* }) => {
@@ -56,6 +56,14 @@ macro_rules! openai_chat_adapter {
 
 			async fn execute_speech(&self, request: crate::types::SpeechRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::AdapterError> {
 				crate::adapters::openai::endpoints::speech(request).await
+			}
+
+			async fn execute_stored(
+				&self,
+				provider: &crate::types::ProviderConfig,
+				call: crate::types::StoredCall,
+			) -> Result<crate::types::ByteStreamResponse, crate::adapters::AdapterError> {
+				crate::adapters::openai::endpoints::stored(provider, call).await
 			}
 
 			async fn execute_moderation(&self, request: crate::types::ModerationRequestIR) -> Result<crate::types::ModerationResponse, crate::adapters::AdapterError> {

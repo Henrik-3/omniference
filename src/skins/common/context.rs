@@ -162,6 +162,33 @@ impl SkinContext {
 		}
 	}
 
+	/// Sends a call on a stored object to `provider_name`, which has to be registered and enabled.
+	pub async fn stored(&self, provider_name: &str, call: crate::types::StoredCall) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
+		let provider = self.provider_manager.read().await.get_provider(provider_name).cloned();
+		let provider = provider
+			.filter(|provider| provider.enabled)
+			.ok_or_else(|| crate::adapters::InferenceError::InvalidRequest(format!("unknown or disabled provider `{provider_name}`")))?;
+		match &self.operations {
+			Operations::Service(service) => service.stored(&provider.name, call).await,
+			Operations::Router(router) => router.route_stored(&provider, call).await.map_err(crate::adapters::InferenceError::from_handler_error),
+		}
+	}
+
+	/// The names of the enabled providers that serve `protocol`, else of those with a host's own adapter, which may.
+	pub(crate) async fn providers_serving(&self, protocol: crate::types::Protocol) -> Vec<String> {
+		let manager = self.provider_manager.read().await;
+		let names = |serves: &dyn Fn(&crate::types::ProviderConfig) -> bool| -> Vec<String> {
+			let providers = manager.list_providers().into_iter().filter(|provider| provider.enabled && serves(provider));
+			providers.map(|provider| provider.name.clone()).collect()
+		};
+		let own = |provider: &crate::types::ProviderConfig| self.registry().for_provider(&provider.name).is_some();
+		let served = names(&|provider| provider.route(protocol).is_some() && !own(provider));
+		if served.is_empty() {
+			return names(&own);
+		}
+		served
+	}
+
 	pub async fn completion(&self, request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
 		match &self.operations {
 			Operations::Service(service) => service.completion(request).await,
@@ -230,14 +257,18 @@ impl SkinContext {
 		}
 	}
 
+	fn registry(&self) -> &crate::router::AdapterRegistry {
+		match &self.operations {
+			Operations::Service(service) => &service.router().registry,
+			Operations::Router(router) => &router.registry,
+		}
+	}
+
 	/// The qualified ID of `native_id` at a provider that serves `protocol`: OpenAI itself, else a server of the OpenAI
 	/// kind, else any other, each by name. A provider with a host's own adapter comes last, since only a call shows
 	/// whether that adapter serves the protocol.
 	pub(crate) async fn model_serving(&self, native_id: &str, protocol: crate::types::Protocol) -> Option<String> {
-		let registry = match &self.operations {
-			Operations::Service(service) => &service.router().registry,
-			Operations::Router(router) => &router.registry,
-		};
+		let registry = self.registry();
 		let manager = self.provider_manager.read().await;
 		let served = manager.list_models().into_iter().filter_map(|model| {
 			let (_, resolved) = manager.resolve_model(&model.id)?;

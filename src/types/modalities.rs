@@ -429,6 +429,32 @@ pub struct CompletionRequestIR {
 	pub metadata: BTreeMap<String, String>,
 }
 
+/// A call on an object the provider keeps: a stored response, a conversation or its items. It names no model, only the
+/// object, so the caller has to know which provider keeps it.
+#[derive(Clone, Debug)]
+pub struct StoredCall {
+	/// [`crate::types::Protocol::StoredResponses`] or [`crate::types::Protocol::Conversations`].
+	pub protocol: crate::types::Protocol,
+	pub method: axum::http::Method,
+	/// The path below `/v1/responses` or `/v1/conversations`, unescaped: `["resp_1", "cancel"]`.
+	pub path: Vec<String>,
+	pub query: Option<String>,
+	pub body: Option<serde_json::Value>,
+}
+
+impl StoredCall {
+	/// Whether the call asks for an event stream: a background response resumed with `?stream=true`, in any spelling
+	/// that servers built on FastAPI take.
+	#[must_use]
+	pub fn streams(&self) -> bool {
+		let reads_response = self.protocol == crate::types::Protocol::StoredResponses && self.method == axum::http::Method::GET && self.path.len() == 1;
+		reads_response && self.query.as_deref().is_some_and(|query| {
+			let flag = |pair: &str| pair.strip_prefix("stream=").map(str::to_ascii_lowercase);
+			query.split('&').filter_map(flag).any(|value| matches!(value.as_str(), "true" | "1" | "yes" | "on" | "t" | "y"))
+		})
+	}
+}
+
 /// One item of a [`ByteStreamResponse`] body.
 #[derive(Debug)]
 pub enum ByteStreamEvent {

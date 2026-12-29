@@ -55,6 +55,8 @@ impl ProviderKind {
 					Protocol::Translations,
 					Protocol::Speech,
 					Protocol::Moderations,
+					Protocol::StoredResponses,
+					Protocol::Conversations,
 				],
 				Some("mistral") => &[
 					Protocol::Responses,
@@ -74,6 +76,8 @@ impl ProviderKind {
 					Protocol::Transcriptions,
 					Protocol::Translations,
 					Protocol::Speech,
+					Protocol::StoredResponses,
+					Protocol::Conversations,
 				],
 				Some("cortecs") => &[
 					Protocol::Responses,
@@ -259,7 +263,14 @@ impl ProviderEndpoint {
 	#[must_use]
 	pub fn url_below(&self, parent: &str, rest: &str) -> String {
 		let path = format!("{parent}{rest}");
-		if self.has_own_path(&path, parent) { self.url(&path) } else { format!("{}{rest}", self.url(parent)) }
+		if self.has_own_path(&path, parent) {
+			return self.url(&path);
+		}
+		let parent = self.url(parent);
+		match parent.split_once('?') {
+			Some((parent, query)) => format!("{parent}{rest}?{query}"),
+			None => format!("{parent}{rest}"),
+		}
 	}
 
 	/// The chat protocol chat requests are converted to: [`Self::chat_protocol`] when set, else the kind's.

@@ -15,9 +15,10 @@ use crate::catalog::providers::{ImageApi, image_api};
 use crate::types::{
 	ByteStreamEvent, ByteStreamResponse, CompletionOperation, CompletionRequestIR, DecisionAnswer, DecisionAnswerKind, DecisionInput, DecisionPart, DecisionProbability, DecisionProtocol, DecisionQuestion,
 	DecisionQuestionKind, DecisionRequestIR, DecisionResponse, Embedding, EmbeddingInput, EmbeddingRequestIR, EmbeddingResponse, EmbeddingVector, ImageInput, ImageOperation,
-	ImageRequestIR, ImageResponse, ModelRef, ModerationOperation, ModerationRequestIR, ModerationResponse, ModerationResult, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, Protocol, ProviderEndpoint, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, TranscriptionOperation, TranscriptionRequestIR,
+	ImageRequestIR, ImageResponse, ModelRef, ModerationOperation, ModerationRequestIR, ModerationResponse, ModerationResult, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, Protocol, ProviderConfig, ProviderEndpoint, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, StoredCall, TranscriptionOperation, TranscriptionRequestIR,
 };
-use futures_util::stream::BoxStream;
+use axum::http::Method;
+use futures_util::{StreamExt, stream::BoxStream};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -760,8 +761,17 @@ async fn open(
 	body: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
 	wait: Wait,
 ) -> Result<(reqwest::Response, Option<f64>), AdapterError> {
-	let endpoint = &model.provider.endpoint;
-	let builder = vendor_headers(shared_http_client().post(endpoint.url(path)), &model.provider);
+	open_call(&model.provider, shared_http_client().post(model.provider.endpoint.url(path)), body, wait).await
+}
+
+async fn open_call(
+	provider: &ProviderConfig,
+	builder: reqwest::RequestBuilder,
+	body: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+	wait: Wait,
+) -> Result<(reqwest::Response, Option<f64>), AdapterError> {
+	let endpoint = &provider.endpoint;
+	let builder = vendor_headers(builder, provider);
 	let mut call = match wait {
 		Wait::Total => provider_request(builder, endpoint)?,
 		Wait::Configured | Wait::Idle => provider_headers(builder, endpoint)?,
@@ -771,7 +781,7 @@ async fn open(
 	}
 	let response = send_with_timeout(body(call), endpoint, wait == Wait::Idle).await?;
 	if !response.status().is_success() {
-		return Err(crate::adapters::common::upstream::http_error(response, endpoint, &model.provider.name).await);
+		return Err(crate::adapters::common::upstream::http_error(response, endpoint, &provider.name).await);
 	}
 	let header_cost = endpoint.reported_cost.as_ref().and_then(|config| config.read_headers(response.headers()));
 	Ok((response, header_cost.map(|cost| cost.total)))
@@ -973,6 +983,224 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 	})
 }
 
+/// Forwards a call on a stored object below `{base}/v1/responses` or `{base}/v1/conversations`. It carries no usage of
+/// its own: a background response's usage belongs to the request that started it.
+pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Result<ByteStreamResponse, AdapterError> {
+	let endpoint = &provider.endpoint;
+	let mut below = String::new();
+	for segment in &call.path {
+		// A proxy may decode `%2F` and resolve the dots before it routes the call.
+		if segment.is_empty() || segment.split(['/', '\\']).any(|part| matches!(part, "." | "..")) {
+			return Err(AdapterError::invalid("invalid object ID"));
+		}
+		below.push('/');
+		below.push_str(&crate::adapters::bedrock::path_segment(segment));
+	}
+	let root = if call.protocol == Protocol::StoredResponses { Protocol::Responses } else { call.protocol };
+	let url = if below.is_empty() { endpoint.url(root.path()) } else { endpoint.url_below(root.path(), &below) };
+	let with_query = |url: &str, query: &str| match query {
+		"" => url.to_string(),
+		query => format!("{url}{}{query}", if url.contains('?') { '&' } else { '?' }),
+	};
+	let query = call.query.as_deref().unwrap_or_default();
+	let of_the_stream = |pair: &&str| ["stream=", "starting_after=", "include_obfuscation="].iter().any(|name| pair.starts_with(name));
+	let object_query: Vec<&str> = query.split('&').filter(|pair| !of_the_stream(pair)).collect();
+	let object_url = with_query(&url, &object_query.join("&"));
+	let (stream_base, stream_query) = (url.clone(), query.to_string());
+	let url = with_query(&url, query);
+	let streaming = call.streams();
+	let mut builder = shared_http_client().request(call.method.clone(), &url);
+	if call.method == Method::POST && call.body.is_none() {
+		// hyper leaves the length out over HTTP/1.1, which some servers answer with 411.
+		builder = builder.header(reqwest::header::CONTENT_LENGTH, 0);
+	}
+	let body = |request: reqwest::RequestBuilder| if let Some(body) = &call.body { request.json(body) } else { request };
+	let wait = if streaming { Wait::Idle } else { Wait::Total };
+	let (response, _) = open_call(provider, builder, body, wait).await?;
+	let content_type = content_type(&response);
+	if streaming && content_type.starts_with("text/event-stream") {
+		let may_be_empty = call.query.as_deref().is_some_and(|query| query.split('&').any(|pair| pair.starts_with("starting_after=")));
+		let events = resumed_events(response, endpoint, may_be_empty);
+		return Ok(ByteStreamResponse {
+			content_type,
+			provider_cost: None,
+			body: finished_as_the_object_says(events, may_be_empty, provider.clone(), object_url, move |last| match last {
+				Some(last) => {
+					let kept = stream_query.split('&').filter(|pair| !pair.is_empty() && !pair.starts_with("starting_after="));
+					let query: Vec<String> = kept.map(str::to_string).chain([format!("starting_after={last}")]).collect();
+					with_query(&stream_base, &query.join("&"))
+				}
+				None => url,
+			}),
+		});
+	}
+	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
+	let mut bytes = read_body_within(response, MAX_RESPONSE_BODY_BYTES, endpoint_timeout(endpoint)).await?;
+	if let Ok(mut object) = serde_json::from_slice::<Value>(&bytes) {
+		if redactor.redact_errors(&mut object) {
+			bytes = object.to_string().into_bytes();
+		}
+	}
+	Ok(whole_body(bytes, content_type, None, None))
+}
+
+/// The `sequence_number` of a relayed SSE event.
+pub(crate) fn sequence_number(event: &[u8]) -> Option<i64> {
+	let data = std::str::from_utf8(event).ok()?.lines().find_map(|line| line.strip_prefix("data: "))?;
+	serde_json::from_str::<Value>(data).ok()?.get("sequence_number")?.as_i64()
+}
+
+fn resumed_events(response: reqwest::Response, endpoint: &ProviderEndpoint, may_be_empty: bool) -> BoxStream<'static, ByteStreamEvent> {
+	relay(response, endpoint, StreamEnd::Resumed { may_be_empty }, |data| SseReading {
+		finished: matches!(
+			data.get("type").and_then(Value::as_str),
+			Some("response.completed" | "response.failed" | "response.incomplete" | "response.cancelled")
+		),
+		..SseReading::default()
+	})
+}
+
+/// How long a resumed stream is quiet before its object is read: first, and at most as the wait doubles.
+const MIN_QUIET: std::time::Duration = std::time::Duration::from_secs(5);
+const MAX_QUIET: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The status of a stored response that has ended, `None` while it runs.
+async fn object_status(provider: &ProviderConfig, url: &str) -> Result<Option<String>, AdapterError> {
+	let (response, _) = open_call(provider, shared_http_client().get(url), |call| call, Wait::Total).await?;
+	let object: Value = read_json_limited(response, "Failed to parse response").await?;
+	let status = object["status"].as_str().filter(|status| matches!(*status, "completed" | "failed" | "incomplete" | "cancelled"));
+	Ok(status.map(str::to_string))
+}
+
+/// A resumed stream that stops without its terminal event is complete only when the response has ended, which its object
+/// tells. The object may have ended after the stream was cut off, so the stream is then read on from its last event:
+/// no more events can follow. Nothing more is an end for a client that named the last event it has, and for a cancelled
+/// response, whose stream has no terminal event. A server may keep the connection open then (vLLM), so a quiet stream
+/// has its object read too.
+fn finished_as_the_object_says(
+	mut events: BoxStream<'static, ByteStreamEvent>,
+	may_be_empty: bool,
+	provider: ProviderConfig,
+	object_url: String,
+	resume_url: impl FnOnce(Option<i64>) -> String + Send + 'static,
+) -> BoxStream<'static, ByteStreamEvent> {
+	Box::pin(async_stream::stream! {
+		let cut_off = || ByteStreamEvent::Error(AdapterError::http(CUT_OFF).into());
+		let mut empty = may_be_empty;
+		let mut stopped = None;
+		let mut last = None;
+		let limit = endpoint_timeout(&provider.endpoint).map_or(MAX_QUIET, |timeout| (timeout / 3).min(MAX_QUIET));
+		let first_wait = MIN_QUIET.min(limit);
+		let mut wait = first_wait;
+		let mut ended = None;
+		let mut quiet = false;
+		let mut check = None;
+		loop {
+			// The object is read next to the stream, whose events must not wait for it.
+			let event = tokio::select! {
+				biased;
+				event = events.next() => event,
+				status = async { check.as_mut().expect("polled only while a check runs").await }, if check.is_some() => {
+					check = None;
+					ended = status;
+					wait = if ended.is_some() { first_wait } else { (wait * 2).min(limit) };
+					continue;
+				}
+				() = tokio::time::sleep(wait), if check.is_none() => {
+					// The last events may still be on their way when the object has just ended.
+					if ended.is_some() {
+						quiet = true;
+						break;
+					}
+					check = Some(Box::pin(async { object_status(&provider, &object_url).await.ok().flatten() }));
+					continue;
+				}
+			};
+			let Some(event) = event else { break };
+			if matches!(&event, ByteStreamEvent::Error(error) if matches!(error, InferenceError::Timeout) || error.to_string().contains(CUT_OFF)) {
+				stopped = Some(event);
+				break;
+			}
+			if empty && matches!(&event, ByteStreamEvent::Data(data) if data.ends_with(b"data: [DONE]\n\n")) {
+				continue;
+			}
+			empty = false;
+			if let ByteStreamEvent::Data(data) = &event {
+				last = sequence_number(data).or(last);
+			}
+			yield event;
+		}
+		if !empty && stopped.is_none() && !quiet {
+			return;
+		}
+		drop(events);
+		let status = match ended {
+			Some(status) => Ok(Some(status)),
+			None => object_status(&provider, &object_url).await,
+		};
+		let status = match (status, stopped) {
+			(Ok(Some(status)), _) => status,
+			(_, Some(stopped)) => {
+				yield stopped;
+				return;
+			}
+			(Ok(None), None) => {
+				yield cut_off();
+				return;
+			}
+			(Err(error), None) => {
+				yield ByteStreamEvent::Error(error.into());
+				return;
+			}
+		};
+		let whole = empty || status == "cancelled";
+		if !empty && last.is_none() {
+			if !whole {
+				yield cut_off();
+			}
+			return;
+		}
+		let mut rest = match open_call(&provider, shared_http_client().get(resume_url(last)), |call| call, Wait::Idle).await {
+			Ok((response, _)) => resumed_events(response, &provider.endpoint, true),
+			Err(error) => {
+				// A server may refuse to resume a response that has nothing more to send.
+				let error = InferenceError::from(error);
+				let refused = matches!(&error, InferenceError::Provider { http_status: Some(400 | 404 | 409 | 410 | 422), .. });
+				if !(whole && refused) {
+					yield ByteStreamEvent::Error(error);
+				}
+				return;
+			}
+		};
+		let mut nothing = true;
+		loop {
+			match tokio::time::timeout(first_wait * 2, rest.next()).await {
+				Ok(Some(ByteStreamEvent::Error(error))) if status == "cancelled" && error.to_string().contains(CUT_OFF) => return,
+				Ok(Some(ByteStreamEvent::Data(data))) if nothing && !whole && data.ends_with(b"data: [DONE]\n\n") => {}
+				Ok(Some(event)) => {
+					nothing = false;
+					let failed = matches!(event, ByteStreamEvent::Error(_));
+					yield event;
+					if failed {
+						return;
+					}
+				}
+				Ok(None) if nothing && !whole => {
+					yield cut_off();
+					return;
+				}
+				Ok(None) => return,
+				Err(_) => {
+					if status != "cancelled" && !(nothing && whole) {
+						yield cut_off();
+					}
+					return;
+				}
+			}
+		}
+	})
+}
+
 /// Posts to `{base}/v1/moderations` or Mistral's `{base}/v1/chat/moderations`, whose replies share one shape apart from
 /// `flagged`, which only OpenAI sends.
 pub(crate) async fn moderation(request: ModerationRequestIR) -> Result<ModerationResponse, AdapterError> {
@@ -1146,6 +1374,9 @@ enum StreamEnd {
 	Body,
 	/// A finished reading or `[DONE]`; a body that ends without either was cut off.
 	Marked,
+	/// The first finished reading, after which nothing follows. With `may_be_empty` a body without any event is
+	/// complete too: the client named the last event it has, and had already read to the end.
+	Resumed { may_be_empty: bool },
 }
 
 /// How long a completion that has ended waits for its usage, without which it goes unbilled.
@@ -1153,6 +1384,8 @@ const MISSING_USAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_sec
 
 /// How long a completion that has ended with its usage waits for `[DONE]`, and one that has failed for its usage.
 const LATE_USAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+const CUT_OFF: &str = "upstream stream ended before the reply was complete";
 
 /// The wait for the next chunk once that time is over: the client may have paused while chunks arrived in time.
 const LATE_CHUNK_GRACE: std::time::Duration = std::time::Duration::from_millis(50);
@@ -1169,12 +1402,13 @@ fn relay(
 	end: StreamEnd,
 	mut read: impl FnMut(&Value) -> SseReading + Send + 'static,
 ) -> BoxStream<'static, ByteStreamEvent> {
-	let sse = end == StreamEnd::Marked || content_type(&response).starts_with("text/event-stream");
+	let sse = end != StreamEnd::Body || content_type(&response).starts_with("text/event-stream");
 	let timeout = endpoint_timeout(endpoint);
 	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
 	Box::pin(async_stream::stream! {
 		let mut parser = crate::adapters::common::sse::SseParser::new();
-		let mut finished = false;
+		let resumed = matches!(end, StreamEnd::Resumed { .. });
+		let mut finished = end == StreamEnd::Resumed { may_be_empty: true };
 		let mut body_ended = false;
 		let mut counted = false;
 		// The failure of a completion, held back because its usage may come in a later event.
@@ -1215,22 +1449,33 @@ fn relay(
 					return;
 				}
 			};
-			for event in events {
+			for mut event in events {
 				if event.data == "[DONE]" {
 					if let Some(error) = failed {
 						yield ByteStreamEvent::Error(error);
 						return;
 					}
+					if resumed && !finished {
+						yield ByteStreamEvent::Error(AdapterError::http(CUT_OFF).into());
+						return;
+					}
 					yield ByteStreamEvent::Data(sse_frame(&event));
 					return;
 				}
-				let data = serde_json::from_str::<Value>(&event.data).ok();
+				let mut data = serde_json::from_str::<Value>(&event.data).ok();
 				if body_ended && data.is_none() {
 					// A last event without its closing blank line counts only when it is whole.
+					if resumed {
+						yield ByteStreamEvent::Error(AdapterError::http("upstream stream was cut off inside an event").into());
+						return;
+					}
 					break;
 				}
 				let reading = data.as_ref().map(&mut read).unwrap_or_default();
-				finished |= reading.finished;
+				finished = reading.finished || finished && !resumed;
+				if let Some(data) = data.as_mut().and_then(|data| redactor.redact_errors(data).then_some(data)) {
+					event.data = data.to_string();
+				}
 				if reading.continues && failed.is_none() {
 					finished = false;
 					late_usage = None;
@@ -1267,14 +1512,17 @@ fn relay(
 				if !reading.hidden {
 					yield ByteStreamEvent::Data(sse_frame(&event));
 				}
+				if resumed && finished {
+					return;
+				}
 			}
 		}
 		if let Some(error) = failed {
 			yield ByteStreamEvent::Error(error);
 			return;
 		}
-		if end == StreamEnd::Marked && !finished {
-			yield ByteStreamEvent::Error(AdapterError::http("upstream stream ended before a finish_reason or [DONE]").into());
+		if end != StreamEnd::Body && !finished {
+			yield ByteStreamEvent::Error(AdapterError::http(CUT_OFF).into());
 		}
 	})
 }
