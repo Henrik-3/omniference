@@ -18,7 +18,7 @@ use crate::types::{
 	ImageRequestIR, ImageResponse, ModelRef, ModerationOperation, ModerationRequestIR, ModerationResponse, ModerationResult, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, Protocol, ProviderConfig, ProviderEndpoint, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, StoredCall, TranscriptionOperation, TranscriptionRequestIR,
 };
 use axum::http::Method;
-use futures_util::stream::BoxStream;
+use futures_util::{StreamExt, stream::BoxStream};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -816,6 +816,7 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 	}
 	let root = if call.protocol == Protocol::StoredResponses { Protocol::Responses } else { call.protocol };
 	let mut url = if below.is_empty() { endpoint.url(root.path()) } else { endpoint.url_below(root.path(), &below) };
+	let object_url = url.clone();
 	if let Some(query) = call.query.as_deref().filter(|query| !query.is_empty()) {
 		url.push(if url.contains('?') { '&' } else { '?' });
 		url.push_str(query);
@@ -832,16 +833,17 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 	let content_type = content_type(&response);
 	if streaming && content_type.starts_with("text/event-stream") {
 		let may_be_empty = call.query.as_deref().is_some_and(|query| query.split('&').any(|pair| pair.starts_with("starting_after=")));
+		let events = relay(response, endpoint, StreamEnd::Resumed { may_be_empty }, |data| SseReading {
+			finished: matches!(
+				data.get("type").and_then(Value::as_str),
+				Some("response.completed" | "response.failed" | "response.incomplete" | "response.cancelled")
+			),
+			..SseReading::default()
+		});
 		return Ok(ByteStreamResponse {
 			content_type,
 			provider_cost: None,
-			body: relay(response, endpoint, StreamEnd::Resumed { may_be_empty }, |data| SseReading {
-				finished: matches!(
-					data.get("type").and_then(Value::as_str),
-					Some("response.completed" | "response.failed" | "response.incomplete" | "response.cancelled")
-				),
-				..SseReading::default()
-			}),
+			body: if may_be_empty { finished_if_empty(events, provider.clone(), object_url) } else { events },
 		});
 	}
 	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
@@ -852,6 +854,29 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 		}
 	}
 	Ok(whole_body(bytes, content_type, None, None))
+}
+
+/// A resumed stream without events is complete only when the response has ended, which its object at `url` tells.
+fn finished_if_empty(mut events: BoxStream<'static, ByteStreamEvent>, provider: ProviderConfig, url: String) -> BoxStream<'static, ByteStreamEvent> {
+	Box::pin(async_stream::stream! {
+		let mut empty = true;
+		while let Some(event) = events.next().await {
+			empty = false;
+			yield event;
+		}
+		if !empty {
+			return;
+		}
+		let object = match open_call(&provider, shared_http_client().get(url), |call| call, Wait::Total).await {
+			Ok((response, _)) => read_json_limited::<Value>(response, "Failed to parse response").await,
+			Err(error) => Err(error),
+		};
+		match object {
+			Ok(object) if matches!(object["status"].as_str(), Some("completed" | "failed" | "incomplete" | "cancelled")) => {}
+			Ok(_) => yield ByteStreamEvent::Error(AdapterError::http("upstream stream ended before the reply was complete").into()),
+			Err(error) => yield ByteStreamEvent::Error(error.into()),
+		}
+	})
 }
 
 /// Posts to `{base}/v1/moderations` or Mistral's `{base}/v1/chat/moderations`, whose replies share one shape apart from
