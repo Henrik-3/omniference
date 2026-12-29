@@ -65,6 +65,13 @@ fn a_vendors_paths_apply_unless_the_endpoint_sets_its_own() {
 	let mut moved = resolve_provider(provider("https://api.deepseek.com", None, None)).expect("resolves");
 	moved.endpoint.base_url = "http://localhost:8000".into();
 	assert_eq!(url(moved), "http://localhost:8000/v1/completions");
+
+	let below = |config: ProviderConfig| resolve_provider(config).expect("resolves").endpoint.url_below("/v1/responses", "/input_tokens");
+	let counting = profile("[paths]\n\"/v1/responses/input_tokens\" = \"/count/input_tokens\"");
+	let mut parent = provider("http://api", None, Some(counting));
+	assert_eq!(below(parent.clone()), "http://api/count/input_tokens");
+	parent.endpoint.paths.insert("/v1/responses".into(), "/gw/responses".into());
+	assert_eq!(below(parent), "http://api/gw/responses/input_tokens");
 }
 
 #[test]
