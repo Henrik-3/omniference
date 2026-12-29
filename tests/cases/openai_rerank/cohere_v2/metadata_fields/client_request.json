@@ -111,6 +111,40 @@
 		{
 			"text": " \n",
 			"title": "Washington, D.C."
+		},
+		{
+			"type": "document",
+			"sections": [
+				"Profit rose.",
+				"Costs fell."
+			],
+			"url": "https://a.example/r"
+		},
+		{
+			"type": "video",
+			"transcript": [
+				{
+					"start": 0,
+					"line": "Welcome to the talk"
+				}
+			],
+			"url": "https://a.example/v"
+		},
+		{
+			"title": "Report",
+			"body": "text",
+			"attachment": {
+				"type": "file",
+				"file_id": "f1"
+			}
+		},
+		{
+			"title": "Report",
+			"body": "text",
+			"source": {
+				"mime_type": "application/pdf",
+				"file_uri": "gs://b/r.pdf"
+			}
 		}
 	],
 	"rank_fields": []
