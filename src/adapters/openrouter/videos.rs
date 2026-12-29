@@ -3,9 +3,9 @@
 use crate::adapters::{
 	AdapterError,
 	common::video::{input_url, object, parse_form_fields, response, take_reference, unsupported_call, video_index},
-	openai::endpoints::{send, stored, video_job},
+	openai::endpoints::{start_video, stored, video_job},
 };
-use crate::types::{ByteStreamResponse, Protocol, ProviderConfig, StoredCall, VideoJob, VideoRequestIR};
+use crate::types::{ByteStreamResponse, ProviderConfig, StoredCall, VideoJob, VideoRequestIR};
 use axum::http::Method;
 use serde_json::{Map, Value, json};
 
@@ -47,7 +47,7 @@ pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterE
 		}
 		frames.push(frame);
 	}
-	let (reply, provider_cost) = send(&request.model, Protocol::Videos.path(), |call| call.json(&body)).await?;
+	let (reply, provider_cost) = start_video(&request.model, |call| call.json(&body)).await?;
 	let mut asked = Map::new();
 	for (name, field) in [
 		("model", "model"),

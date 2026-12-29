@@ -388,7 +388,7 @@ impl OmniferenceService {
 
 	/// Records a completed video job. `finished` is the job as the provider reports it last; what it leaves out
 	/// (OpenRouter repeats neither length nor size) is read from `created`, the job as it was started. The host calls this
-	/// once per job, since every later poll reports the same. Returns `false`, recording nothing, unless the job completed.
+	/// once per job, since every later poll reports the same. Returns `false`, recording nothing, unless this job completed.
 	/// A video of unknown length is recorded without a cost, unless its model has a price per request alone.
 	pub async fn record_video(
 		&self,
@@ -398,7 +398,9 @@ impl OmniferenceService {
 		started_at: std::time::SystemTime,
 		metadata: std::collections::BTreeMap<String, String>,
 	) -> bool {
-		if finished["status"] != "completed" {
+		// A Veo job's ID says what was made, so one the client changed must not set the price.
+		let other_job = finished["id"].as_str().is_some_and(|id| id != created.id);
+		if finished["status"] != "completed" || other_job {
 			return false;
 		}
 		let usage = crate::catalog::UsageBreakdown {

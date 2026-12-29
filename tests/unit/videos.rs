@@ -157,7 +157,11 @@ async fn forms_keep_references_and_repeated_fields_and_refuse_files_they_cannot_
 #[tokio::test]
 async fn errors_in_successful_replies_are_errors_and_keep_no_secret() {
 	let upstream = FakeUpstream::always(Reply::json(json!({"error": {"code": 502, "message": "failed for sk-secret-key"}}))).await;
+	let limited = FakeUpstream::always(Reply::json(json!({"error": {"code": 429, "message": "Slow down"}}))).await;
 	for kind in [ProviderKind::OpenAICompat, ProviderKind::OpenRouter] {
+		let (starts, ..) = self::app(provider(kind.clone(), limited.base_url(), "wan-2")).await;
+		let (status, _, body) = call(&starts, "POST", "/v1/videos", Some(json!({"model": "up/wan-2", "prompt": "a"}))).await;
+		assert!(status == StatusCode::TOO_MANY_REQUESTS && String::from_utf8_lossy(&body).contains("Slow down"));
 		let mut config = provider(kind.clone(), upstream.base_url(), "wan-2");
 		config.endpoint.api_key = Some("sk-secret-key".into());
 		let (app, ..) = app(config).await;
@@ -397,6 +401,7 @@ async fn what_a_reply_leaves_out_is_priced_as_asked_and_its_error_is_redacted() 
 	let request = serde_json::from_value(json!({"model": model, "prompt": "a", "raw_request": {"seconds": "5", "resolution": "720P"}}));
 	let created = service.video(request.unwrap()).await.unwrap();
 	assert!(service.record_video(&config, "Wan-AI/HappyWan", (&created, &json!({"status": "completed"})), SystemTime::now(), BTreeMap::new()).await);
+	assert!(!service.record_video(&config, "Wan-AI/HappyWan", (&created, &json!({"id": "video_other", "status": "completed"})), SystemTime::now(), BTreeMap::new()).await);
 	assert!((sink.recv().unwrap().cost.total - 5.0 * 0.14).abs() < 1e-9);
 }
 
