@@ -1,0 +1,9 @@
+{
+	"model": "rerank-v5.0-pro",
+	"query": "What is the capital of the United States?",
+	"documents": [
+		{"content": [{"type": "text", "text": "Carson City"}, {"type": "text", "text": "Nevada"}]},
+		{"content": [{"type": "text", "text": "Washington, D.C."}]},
+		{"type": "video", "title": "Saipan"}
+	]
+}
