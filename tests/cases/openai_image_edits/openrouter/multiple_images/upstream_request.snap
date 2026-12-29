@@ -22,7 +22,6 @@ input_file: tests/cases/openai_image_edits/openrouter/multiple_images/client_req
           }
         ],
         "model": "google/gemini-3.1-flash-image",
-        "output_format": "png",
         "prompt": "Put the hat on the cat"
       },
       "headers": {

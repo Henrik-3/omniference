@@ -251,6 +251,7 @@ pub(super) fn events(
 									audio_tokens: 0,
 									accepted_prediction_tokens: 0,
 									rejected_prediction_tokens: 0,
+									image_tokens: None,
 								}),
 							};
 							if let Some(event) = AnthropicAdapter::finish_event(stop_reason.as_deref()) {

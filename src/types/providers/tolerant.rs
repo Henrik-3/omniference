@@ -62,12 +62,17 @@ pub(crate) fn lenient_count<'de, D>(deserializer: D) -> Result<u32, D::Error>
 where
 	D: Deserializer<'de>,
 {
-	let count = match Option::<serde_json::Value>::deserialize(deserializer)? {
-		Some(serde_json::Value::Number(number)) => number.as_f64(),
-		Some(serde_json::Value::String(text)) => text.trim().parse::<f64>().ok(),
+	Ok(Option::<serde_json::Value>::deserialize(deserializer)?.as_ref().and_then(count_value).unwrap_or(0))
+}
+
+/// The token count in a number or numeric string.
+pub(crate) fn count_value(value: &serde_json::Value) -> Option<u32> {
+	let count = match value {
+		serde_json::Value::Number(number) => number.as_f64(),
+		serde_json::Value::String(text) => text.trim().parse::<f64>().ok(),
 		_ => None,
 	};
-	Ok(count.filter(|count| count.is_finite() && *count >= 0.0).map_or(0, |count| count.round() as u32))
+	count.filter(|count| count.is_finite() && *count >= 0.0).map(|count| count.round() as u32)
 }
 
 pub(crate) fn null_or_float_as_i64<'de, D>(deserializer: D) -> Result<i64, D::Error>

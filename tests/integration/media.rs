@@ -6,7 +6,8 @@ use omniference::middleware::cost::{CostFinalization, CostRecord, CostSink};
 use omniference::server::{OmniferenceServer, ServerSecurityConfig};
 use omniference::service::OmniferenceService;
 use omniference::stream::CostDetails;
-use omniference::types::{Protocol, ProviderConfig, ProviderEndpoint, ProviderKind};
+use omniference::skins::OpenAIImagesSkin;
+use omniference::types::{ImageInput, ImageOperation, ModelRef, Protocol, ProviderConfig, ProviderEndpoint, ProviderKind};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -52,9 +53,13 @@ async fn upstream() -> FakeUpstream {
 }
 
 async fn server(kind: ProviderKind, base_url: String, security: ServerSecurityConfig) -> (OmniferenceServer, Arc<RecordingSink>) {
+	server_for(provider(kind, base_url), security).await
+}
+
+async fn server_for(provider: ProviderConfig, security: ServerSecurityConfig) -> (OmniferenceServer, Arc<RecordingSink>) {
 	let sink = Arc::new(RecordingSink::default());
 	let service = OmniferenceService::with_cost_sink(sink.clone());
-	service.provider_manager().write().await.register_provider(provider(kind, base_url));
+	service.provider_manager().write().await.register_provider(provider);
 	let report = service.discover_models_report().await.unwrap();
 	assert!(report.failures.is_empty(), "{:?}", report.failures);
 	(OmniferenceServer::with_service(service).with_security_config(security), sink)
@@ -414,6 +419,129 @@ async fn image_generation_forwards_the_raw_request() {
 }
 
 #[tokio::test]
+async fn image_options_of_another_type_are_relayed_unchanged() {
+	let mut upstream = upstream().await;
+	let (mut server, _sink) = server(ProviderKind::OpenAICompat, upstream.base_url(), ServerSecurityConfig::default()).await;
+	let body = json!({"model": "up/gpt-image-2", "prompt": "cat", "resolution": 1024, "aspect_ratio": 1.5});
+	let (status, reply) = send(&server.app(), post_json("/api/openai-compatible/v1/images/generations", body)).await;
+	assert_eq!(status, StatusCode::OK, "{reply}");
+	let requests = upstream.requests();
+	let sent = &requests.last().unwrap().json;
+	assert_eq!((&sent["resolution"], &sent["aspect_ratio"]), (&json!(1024), &json!(1.5)));
+}
+
+#[tokio::test]
+async fn an_svg_request_answered_without_an_svg_fails_but_is_recorded() {
+	let reply = json!({
+		"status": "completed",
+		"steps": [{"type": "model_output", "content": [{"type": "image", "mime_type": "image/png", "data": "AQID"}]}],
+		"usage": {"total_input_tokens": 3, "total_output_tokens": 4}
+	});
+	let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
+		"/v1/models" => Reply::json(json!({"models": [{"name": "models/gemini-3.1-flash-image", "supportedGenerationMethods": ["generateContent"]}]})),
+		_ => Reply::json(reply.clone()),
+	})
+	.await;
+	let (mut server, sink) = server(ProviderKind::Google, upstream.base_url(), ServerSecurityConfig::default()).await;
+	let app = server.app();
+	let request = |format: &str| {
+		post_json(
+			"/api/openai-compatible/v1/images/generations",
+			json!({"model": "up/gemini-3.1-flash-image", "prompt": "cat", "output_format": format}),
+		)
+	};
+
+	for format in ["svg", "SVG", "image/svg+xml"] {
+		let (status, body) = send(&app, request(format)).await;
+		assert_eq!(status, StatusCode::BAD_GATEWAY, "{format}: {body}");
+		assert_eq!(body["error"]["code"], "svg_missing");
+	}
+	assert_eq!(sink.records.lock().unwrap()[0].usage.output_tokens, 4);
+
+	let (status, body) = send(&app, request("png")).await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(body["output_format"], "png");
+}
+
+#[tokio::test]
+async fn masks_reach_a_custom_provider_that_lists_image_edits() {
+	let upstream = upstream().await;
+	let mut custom = provider(ProviderKind::Custom("host".to_string()), upstream.base_url());
+	custom.endpoint.protocols = vec![Protocol::ImageEdits];
+	let model = |provider: &ProviderConfig| ModelRef {
+		alias: "gpt-image-2".to_string(),
+		provider: provider.clone(),
+		model_id: "gpt-image-2".to_string(),
+		source_model: None,
+		input_modalities: Vec::new(),
+		output_modalities: Vec::new(),
+		capabilities: Vec::new(),
+		reasoning_budget: None,
+	};
+	let edit = |provider: &ProviderConfig| {
+		let image = ImageInput {
+			bytes: vec![1],
+			media_type: "image/png".to_string(),
+		};
+		let fields = json!({"model": "up/gpt-image-2", "prompt": "hat"}).as_object().cloned().unwrap();
+		OpenAIImagesSkin::external_to_ir(fields, vec![image.clone()], Some(image), ImageOperation::Edit, model(provider))
+	};
+	assert!(edit(&custom).is_ok_and(|request| request.mask.is_some()));
+	custom.endpoint.protocols.clear();
+	assert!(edit(&custom).is_err());
+}
+
+#[test]
+fn an_openai_mask_is_refused_where_a_profile_says_white_pixels_change() {
+	let edit = |colour: &str| {
+		let mut vendor = provider(ProviderKind::OpenAICompat, "http://localhost".to_string());
+		vendor.profile = Some(toml::from_str(&format!("[image]\nfields = []\nmask = \"{colour}\"")).unwrap());
+		let model = ModelRef {
+			alias: "m".to_string(),
+			provider: omniference::catalog::providers::resolve_provider(vendor).unwrap(),
+			model_id: "m".to_string(),
+			source_model: None,
+			input_modalities: Vec::new(),
+			output_modalities: Vec::new(),
+			capabilities: Vec::new(),
+			reasoning_budget: None,
+		};
+		let image = || ImageInput {
+			bytes: vec![1],
+			media_type: "image/png".to_string(),
+		};
+		let body = json!({"model": "m", "prompt": "p"}).as_object().cloned().unwrap();
+		OpenAIImagesSkin::external_to_ir(body, vec![image()], Some(image()), ImageOperation::Edit, model)
+	};
+	assert!(edit("transparent").is_ok());
+	assert!(edit("white").unwrap_err().to_string().contains("white pixels"));
+}
+
+#[tokio::test]
+async fn an_edit_without_a_prompt_reaches_a_model_that_takes_none() {
+	let mut upstream = FakeUpstream::start(|request| match request.path.as_str() {
+		"/v1/images/models" => Reply::json(json!({"data": [
+			{"id": "recraft/remove-background", "architecture": {"input_modalities": ["image"], "output_modalities": ["image"]}, "supported_parameters": {}},
+			{"id": "openai/gpt-image-2", "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["image"]}, "supported_parameters": {}}
+		]})),
+		"/v1/images" => Reply::json(image_body()),
+		_ => Reply::json(json!({"data": []})),
+	})
+	.await;
+	let (mut server, _sink) = server(ProviderKind::OpenRouter, upstream.base_url(), ServerSecurityConfig::default()).await;
+	let app = server.app();
+	let edit = |model: &str| multipart(&[("model", None, model.as_bytes()), ("image", Some("a.png"), b"PNG")]);
+
+	let (status, body) = send(&app, edit("up/recraft/remove-background")).await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let (status, _) = send(&app, edit("up/openai/gpt-image-2")).await;
+	assert_eq!(status, StatusCode::BAD_REQUEST, "it reads text, so the prompt is missing");
+	let sent = upstream.requests_to("/v1/images");
+	assert_eq!(sent.len(), 1);
+	assert!(sent[0].json.get("prompt").is_none(), "{}", sent[0].json);
+}
+
+#[tokio::test]
 async fn image_edits_parse_multipart_under_their_own_body_limit() {
 	let mut upstream = upstream().await;
 	let security = ServerSecurityConfig {
@@ -539,6 +667,7 @@ async fn endpoints_reject_models_of_another_kind() {
 fn models_without_kind_facts_are_allowed_everywhere() {
 	use omniference::types::{DiscoveredModel, Modality, ModelCapabilities, ModelOperation};
 	let mut model = DiscoveredModel {
+		image: None,
 		source_model: None,
 		id: "vllm/my-model".into(),
 		name: "my-model".into(),
@@ -572,6 +701,7 @@ fn models_without_kind_facts_are_allowed_everywhere() {
 fn decision_capability_adds_to_chat_while_system_one_excludes_it() {
 	use omniference::types::{DiscoveredModel, Modality, ModelCapabilities, ModelOperation};
 	let model = |capabilities| DiscoveredModel {
+		image: None,
 		source_model: None,
 		id: "up/model".into(),
 		name: "model".into(),
@@ -653,6 +783,82 @@ async fn completions_hide_the_usage_chunk_the_client_did_not_ask_for_and_record_
 	assert!(text.contains("a + b") && text.contains("[DONE]") && !text.contains("completion_tokens"), "{text}");
 	let records = sink.records.lock().unwrap();
 	assert_eq!((records.len(), records[0].usage.input_tokens, records[0].usage.output_tokens), (1, 4, 6));
+}
+
+mod completions {
+	use super::*;
+	use crate::common::upstream::Step;
+	use omniference::middleware::cost::CostFinalization;
+
+	async fn complete(reply: Reply, stream: bool, reported_cost: Value) -> (StatusCode, String, Arc<RecordingSink>) {
+		let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
+			"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "base-7b"}]})),
+			_ => reply.clone(),
+		})
+		.await;
+		let mut provider = provider(ProviderKind::OpenAICompat, upstream.base_url());
+		provider.endpoint.reported_cost = serde_json::from_value(reported_cost).unwrap();
+		let (mut server, sink) = server_for(provider, ServerSecurityConfig::default()).await;
+		let request = post_json("/v1/completions", json!({"model": "up/base-7b", "prompt": "a", "stream": stream}));
+		let response = server.app().oneshot(request).await.unwrap();
+		let status = response.status();
+		let read = axum::body::to_bytes(response.into_body(), usize::MAX);
+		let bytes = tokio::time::timeout(std::time::Duration::from_secs(5), read).await.expect("the reply ends").unwrap();
+		(status, String::from_utf8_lossy(&bytes).into_owned(), sink)
+	}
+
+	const TEXT: &str = "data: {\"choices\":[{\"index\":0,\"text\":\"b\",\"finish_reason\":null}]}\n\n";
+	const LAST: &str = "data: {\"choices\":[{\"index\":0,\"text\":\"c\",\"finish_reason\":\"stop\"}]}\n\n";
+
+	#[tokio::test]
+	async fn an_error_or_other_text_in_a_successful_reply_is_an_error() {
+		let error = json!({"error": {"code": 429, "message": "Rate limit exceeded"}});
+		let (status, body, _) = complete(Reply::json(error), false, Value::Null).await;
+		assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+		assert!(body.contains("Rate limit exceeded"), "{body}");
+		let (status, ..) = complete(Reply::new(StatusCode::OK, "text/html", "<html>"), false, Value::Null).await;
+		assert_eq!(status, StatusCode::BAD_GATEWAY);
+	}
+
+	#[tokio::test]
+	async fn an_error_in_a_stream_keeps_its_code_and_message() {
+		let body = format!("{TEXT}data: {{\"error\":{{\"code\":429,\"message\":\"Rate limit exceeded for test-key\"}}}}\n\n");
+		let (_, text, sink) = complete(Reply::sse(body), true, Value::Null).await;
+		assert!(text.contains("\"429\"") && text.contains("Rate limit exceeded"), "{text}");
+		assert!(matches!(sink.records.lock().unwrap()[0].finalization, CostFinalization::Error));
+	}
+
+	#[tokio::test]
+	async fn a_stream_ends_at_done_and_is_cut_off_without_an_end() {
+		let (_, text, sink) = complete(Reply::sse(format!("{TEXT}data: [DONE]\n\n")).then(Step::Stall), true, Value::Null).await;
+		assert!(text.ends_with("data: [DONE]\n\n"), "{text}");
+		assert!(matches!(sink.records.lock().unwrap()[0].finalization, CostFinalization::Done));
+
+		let (_, text, sink) = complete(Reply::sse(TEXT), true, Value::Null).await;
+		assert!(text.contains("\"error\""), "{text}");
+		assert!(matches!(sink.records.lock().unwrap()[0].finalization, CostFinalization::Error));
+
+		let (_, text, _) = complete(Reply::sse(LAST), true, Value::Null).await;
+		assert!(!text.contains("\"error\""), "{text}");
+	}
+
+	#[tokio::test]
+	async fn usage_counts_in_a_last_event_without_its_blank_line_and_in_any_number_form() {
+		let usage = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1200.0,\"completion_tokens\":\"300\",\"prompt_tokens_details\":{\"cache_write_tokens\":1000}}}\n";
+		let (_, _, sink) = complete(Reply::sse(format!("{LAST}{usage}")), true, Value::Null).await;
+		let records = sink.records.lock().unwrap();
+		let usage = &records[0].usage;
+		assert_eq!((usage.input_tokens, usage.output_tokens, usage.cache_write_tokens), (1200, 300, 1000));
+	}
+
+	#[tokio::test]
+	async fn a_cost_outside_usage_is_recorded() {
+		let cost = "data: {\"choices\":[],\"x_nanogpt_pricing\":{\"cost\":0.25}}\n\n";
+		let (_, _, sink) = complete(Reply::sse(format!("{LAST}{cost}data: [DONE]\n\n")), true, json!({"unit": {"type": "usd"}})).await;
+		let records = sink.records.lock().unwrap();
+		assert_eq!(records[0].cost.total, 0.25);
+		assert!(matches!(records[0].finalization, CostFinalization::ProviderReported));
+	}
 }
 
 mod audio {

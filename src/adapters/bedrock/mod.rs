@@ -7,6 +7,8 @@ mod request;
 mod rerank;
 mod stream;
 
+pub(crate) use images::generates_images;
+
 use crate::{
 	adapters::{AdapterError, ChatAdapter},
 	stream::*,

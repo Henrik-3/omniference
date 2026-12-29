@@ -1,11 +1,11 @@
 mod count_tokens;
 mod embeddings;
+mod images;
 mod request;
 mod stream;
 
 use crate::{
 	adapters::{AdapterError, ChatAdapter},
-	adapters::common::image::output_image,
 	stream::*,
 	types::*,
 };
@@ -74,78 +74,7 @@ impl ChatAdapter for GeminiAdapter {
 	}
 
 	async fn execute_image(&self, request: ImageRequestIR) -> Result<ImageResponse, AdapterError> {
-		crate::adapters::common::image::require_single_unmasked(&request)?;
-		let endpoint = &request.model.provider.endpoint;
-		let model_id = self.upstream_model_id(&request.model);
-
-		if request.operation == ImageOperation::Edit && request.input_images.is_empty() {
-			return Err(AdapterError::invalid("editing requires an input image"));
-		}
-		if request.options.quality.is_some() {
-			return Err(AdapterError::invalid("Gemini Interactions does not support image quality"));
-		}
-		if request.options.background.is_some() {
-			return Err(AdapterError::invalid("Gemini Interactions does not support image background"));
-		}
-
-		let (image_size, derived_aspect_ratio) = Self::image_size(&request.options.size)?;
-		let response_format = GeminiResponseFormat::Single(GeminiResponseFormatItem::Image {
-			mime_type: Self::image_mime_type(request.options.output_format.as_deref())?,
-			aspect_ratio: request.options.aspect_ratio.clone().or(derived_aspect_ratio),
-			image_size,
-		});
-		let mut content = vec![GeminiInteractionContent::Text { text: request.prompt.clone() }];
-		content.extend(request.input_images.iter().map(|image| GeminiInteractionContent::Image {
-			data: Some(BASE64.encode(&image.bytes)),
-			mime_type: Some(image.media_type.clone()),
-			uri: None,
-		}));
-		let payload = GeminiInteractionRequest {
-			model: model_id,
-			input: vec![GeminiInteractionStep::UserInput { content }],
-			system_instruction: None,
-			tools: None,
-			response_format: Some(response_format),
-			stream: false,
-			store: false,
-			generation_config: None,
-		};
-
-		let client = crate::adapters::common::http::shared_http_client().clone();
-		let mut call = client.post(endpoint.url("/v1/interactions")).json(&payload);
-		call = Self::configure_request(call, endpoint);
-		let response = crate::adapters::common::http::send_with_timeout(call, endpoint, false).await?;
-		if !response.status().is_success() {
-			return Err(crate::adapters::common::upstream::http_error(response, endpoint, &request.model.provider.name).await);
-		}
-		let interaction: GeminiInteraction = crate::adapters::common::http::read_json_limited(response, "failed to parse interaction").await?;
-		Self::validate_terminal_status(&interaction.status)?;
-
-		let mut images = Vec::new();
-		for step in &interaction.steps {
-			if let GeminiInteractionStep::ModelOutput { content } = step {
-				for item in content {
-					if let GeminiInteractionContent::Image { data: Some(data), mime_type, .. } = item {
-						images.push(output_image(&json!({"data": data, "mime_type": mime_type}))?);
-					}
-				}
-			}
-		}
-		if images.is_empty() {
-			return Err(AdapterError::provider("invalid_response", "provider response did not contain an image"));
-		}
-		let usage = interaction.usage.unwrap_or_default();
-		Ok(ImageResponse {
-			raw: None,
-			usage: ImageUsage {
-				input_tokens: (usage.total_input_tokens + usage.total_tool_use_tokens) as u64,
-				output_tokens: (usage.total_output_tokens + usage.total_thought_tokens) as u64,
-				input_images: request.input_images.len() as u32,
-				output_images: images.len() as u32,
-				provider_cost: None,
-			},
-			images,
-		})
+		images::execute(self, request).await
 	}
 
 	async fn execute_chat(&self, ir: ChatRequestIR, cancel: CancellationToken) -> Result<Box<dyn futures_util::Stream<Item = StreamEvent> + Send + Unpin>, AdapterError> {
@@ -262,6 +191,7 @@ impl GeminiAdapter {
 					audio_tokens: 0,
 					accepted_prediction_tokens: 0,
 					rejected_prediction_tokens: 0,
+					image_tokens: usage.image_output_tokens(),
 				}),
 			},
 		]
@@ -290,28 +220,6 @@ impl GeminiAdapter {
 		match Self::status_event(status) {
 			Some(StreamEvent::Error { code, message }) => Err(AdapterError::provider(code, message)),
 			_ => Ok(()),
-		}
-	}
-
-	fn image_mime_type(format: Option<&str>) -> Result<Option<String>, AdapterError> {
-		format
-			.map(|format| match format.to_ascii_lowercase().as_str() {
-				"jpg" | "jpeg" | "image/jpeg" => Ok("image/jpeg".to_string()),
-				_ => Err(AdapterError::invalid(format!("unsupported Gemini image output format: {format}"))),
-			})
-			.transpose()
-	}
-
-	fn image_size(size: &Option<String>) -> Result<(Option<String>, Option<String>), AdapterError> {
-		let Some(size) = size else {
-			return Ok((None, None));
-		};
-		match size.as_str() {
-			"512" | "1K" | "2K" | "4K" => Ok((Some(size.clone()), None)),
-			"1024x1024" => Ok((Some("1K".to_string()), Some("1:1".to_string()))),
-			"1536x1024" => Ok((Some("1K".to_string()), Some("3:2".to_string()))),
-			"1024x1536" => Ok((Some("1K".to_string()), Some("2:3".to_string()))),
-			_ => Err(AdapterError::invalid(format!("unsupported Gemini image size: {size}"))),
 		}
 	}
 

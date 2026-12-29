@@ -56,6 +56,7 @@ fn model(provider_name: &str, id: &str, name: &str, source: &Value, source_model
 		reasoning_budget: None,
 		chat_protocol: chat_protocol(source),
 		source_model: source_model.map(str::to_string),
+		image: None,
 	}
 }
 
