@@ -1,0 +1,8 @@
+provider = "google"
+id = "gemini-nano-banana-3"
+
+# The public lists name neither masks, layers nor upscaling: https://aistudio.google.com/docs/image-generation
+[image]
+mask = "white"
+upscale_resolutions = ["2K", "4K", "8K"]
+layers = true

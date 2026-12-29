@@ -1,3 +1,7 @@
 slug = "google-vertex"
 # Explicit only. Many protocols share the same Google hosts.
 dialect = "google-vertex"
+
+# Gemini image models, sent as on the Gemini API.
+[image]
+fields = ["aspect_ratio", "resolution", "output_format", "background", "n"]

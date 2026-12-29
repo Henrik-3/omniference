@@ -1,0 +1,23 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_image_edits/openrouter/empty_prompt
+input_file: tests/cases/openai_image_edits/openrouter/empty_prompt/client_request.json
+---
+{
+  "body": {
+    "created": "[timestamp]",
+    "data": [
+      {
+        "b64_json": "iVBORw0KGgo="
+      }
+    ],
+    "output_format": "png",
+    "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "total_tokens": 0
+    }
+  },
+  "content_type": "application/json",
+  "status": 200
+}

@@ -1,0 +1,5 @@
+canonical = "recraft/remove-background"
+
+# The lists only say that it takes a picture and no prompt.
+[image]
+tool = "remove_background"

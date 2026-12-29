@@ -290,7 +290,7 @@ pub(super) fn events(
 										system_fingerprint: None,
 										service_tier,
 										prompt_tokens_details: Some(crate::types::PromptTokensDetails { cached_tokens, audio_tokens: 0, cache_write_tokens, cache_write_1h_tokens: 0 }),
-										completion_tokens_details: Some(crate::types::CompletionTokensDetails { reasoning_tokens, accepted_prediction_tokens: 0, audio_tokens: 0, rejected_prediction_tokens: 0 }),
+										completion_tokens_details: Some(crate::types::CompletionTokensDetails { reasoning_tokens, accepted_prediction_tokens: 0, audio_tokens: 0, rejected_prediction_tokens: 0, image_tokens: None }),
 									};
 								}
 								for item in response.get("output").and_then(serde_json::Value::as_array).into_iter().flatten() {
