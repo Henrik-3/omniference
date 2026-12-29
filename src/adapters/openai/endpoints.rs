@@ -819,7 +819,7 @@ enum StreamEnd {
 	Marked,
 }
 
-/// How long a failed completion waits for usage in a later event before the client learns of the failure.
+/// How long a completion that has ended or failed waits for usage or `[DONE]` in a later event.
 const LATE_USAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Relays the body under the idle-gap timeout. Non-SSE bodies pass through chunk by chunk, but a
@@ -856,6 +856,8 @@ fn relay(
 					bytes::Bytes::from_static(b"\n\n")
 				}
 				Ok(None) => return,
+				// The reply is whole, only its usage or `[DONE]` never came.
+				Err(_) if failed.is_none() && late_usage_until.is_some() => return,
 				Err(error) => {
 					yield ByteStreamEvent::Error(failed.unwrap_or_else(|| error.into()));
 					return;
@@ -888,6 +890,9 @@ fn relay(
 				}
 				let reading = data.as_ref().map(&mut read).unwrap_or_default();
 				finished |= reading.finished;
+				if reading.finished && end == StreamEnd::Marked {
+					late_usage_until.get_or_insert_with(|| tokio::time::Instant::now() + LATE_USAGE_TIMEOUT);
+				}
 				let counted = reading.usage.is_some();
 				if let Some(usage) = reading.usage {
 					yield ByteStreamEvent::Usage(usage);
