@@ -46,8 +46,8 @@ impl OpenAIStoredSkin {
 		let resumed_after = call.query.as_deref().and_then(|query| query.split('&').find_map(|pair| pair.strip_prefix("starting_after=")?.parse().ok()));
 		match ctx.stored(provider, call).await {
 			Ok(response) if responses => relay_with(response, move |error, last| {
-				let after = sequence_number(last).or(resumed_after);
-				responses_stream_error_frame(error, after.map_or(0, |number: i64| number.saturating_add(1)))
+				// The number of the last event, not the next one: a client that resumes after it must not miss a real event.
+				responses_stream_error_frame(error, sequence_number(last).or(resumed_after).unwrap_or(0))
 			}),
 			Ok(response) => relay(response),
 			// Final answers about the object, such as a server without delete, which a client would retry as a 502.

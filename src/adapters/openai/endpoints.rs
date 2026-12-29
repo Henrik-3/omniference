@@ -972,7 +972,7 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 		return Ok(ByteStreamResponse {
 			content_type,
 			provider_cost: None,
-			body: if may_be_empty { finished_if_empty(events, provider.clone(), object_url, url) } else { events },
+			body: finished_as_the_object_says(events, may_be_empty, provider.clone(), object_url, url),
 		});
 	}
 	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
@@ -996,29 +996,42 @@ fn resumed_events(response: reqwest::Response, endpoint: &ProviderEndpoint, may_
 }
 
 /// A resumed stream without events is complete only when the response has ended, which its object tells. It may have
-/// ended after the stream was cut off, so the stream is then read again: no more events can follow.
-fn finished_if_empty(
+/// ended after the stream was cut off, so the stream is then read again: no more events can follow. The stream of a
+/// cancelled response has no terminal event, so the object also tells whether its end was the whole.
+fn finished_as_the_object_says(
 	mut events: BoxStream<'static, ByteStreamEvent>,
+	may_be_empty: bool,
 	provider: ProviderConfig,
 	object_url: String,
 	resume_url: String,
 ) -> BoxStream<'static, ByteStreamEvent> {
 	Box::pin(async_stream::stream! {
-		let mut empty = true;
+		let mut empty = may_be_empty;
+		let mut cut_off = None;
 		while let Some(event) = events.next().await {
+			if matches!(&event, ByteStreamEvent::Error(error) if error.to_string().contains(CUT_OFF)) {
+				cut_off = Some(event);
+				break;
+			}
 			if empty && matches!(&event, ByteStreamEvent::Data(data) if data.ends_with(b"data: [DONE]\n\n")) {
 				continue;
 			}
 			empty = false;
 			yield event;
 		}
-		if !empty {
+		if !empty && cut_off.is_none() {
 			return;
 		}
 		let object = match open_call(&provider, shared_http_client().get(object_url), |call| call, Wait::Total).await {
 			Ok((response, _)) => read_json_limited::<Value>(response, "Failed to parse response").await,
 			Err(error) => Err(error),
 		};
+		if let Some(cut_off) = cut_off {
+			if !object.is_ok_and(|object| object["status"] == "cancelled") {
+				yield cut_off;
+			}
+			return;
+		}
 		match object {
 			Ok(object) if matches!(object["status"].as_str(), Some("completed" | "failed" | "incomplete" | "cancelled")) => {
 				match open_call(&provider, shared_http_client().get(resume_url), |call| call, Wait::Idle).await {
@@ -1031,7 +1044,7 @@ fn finished_if_empty(
 					Err(error) => yield ByteStreamEvent::Error(error.into()),
 				}
 			}
-			Ok(_) => yield ByteStreamEvent::Error(AdapterError::http("upstream stream ended before the reply was complete").into()),
+			Ok(_) => yield ByteStreamEvent::Error(AdapterError::http(CUT_OFF).into()),
 			Err(error) => yield ByteStreamEvent::Error(error.into()),
 		}
 	})
@@ -1218,6 +1231,8 @@ enum StreamEnd {
 /// How long a completion that has ended or failed waits for usage or `[DONE]` in a later event.
 const LATE_USAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
+const CUT_OFF: &str = "upstream stream ended before the reply was complete";
+
 /// Relays the body under the idle-gap timeout. Non-SSE bodies pass through chunk by chunk, but a
 /// [`StreamEnd::Marked`] body is always read as SSE, whatever its label. SSE
 /// bodies are relayed one complete event at a time, so a failure never lands inside a forwarded
@@ -1281,7 +1296,7 @@ fn relay(
 						return;
 					}
 					if resumed && !finished {
-						yield ByteStreamEvent::Error(AdapterError::http("upstream stream ended before the reply was complete").into());
+						yield ByteStreamEvent::Error(AdapterError::http(CUT_OFF).into());
 						return;
 					}
 					yield ByteStreamEvent::Data(sse_frame(&event));
@@ -1290,7 +1305,10 @@ fn relay(
 				let mut data = serde_json::from_str::<Value>(&event.data).ok();
 				if body_ended && data.is_none() {
 					// A last event without its closing blank line counts only when it is whole.
-					finished &= !resumed;
+					if resumed {
+						yield ByteStreamEvent::Error(AdapterError::http("upstream stream was cut off inside an event").into());
+						return;
+					}
 					break;
 				}
 				let reading = data.as_ref().map(&mut read).unwrap_or_default();
@@ -1341,7 +1359,7 @@ fn relay(
 			return;
 		}
 		if end != StreamEnd::Body && !finished {
-			yield ByteStreamEvent::Error(AdapterError::http("upstream stream ended before the reply was complete").into());
+			yield ByteStreamEvent::Error(AdapterError::http(CUT_OFF).into());
 		}
 	})
 }
