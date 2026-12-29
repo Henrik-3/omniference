@@ -70,10 +70,16 @@ fn is_standard(size: &str) -> bool {
 }
 
 /// `720p`, `1080p`, `2k` or `4k` for `WIDTHxHEIGHT` or `WIDTH*HEIGHT`. A short side moved to the codec's grid of 16 pixels (1088, 704) counts
-/// as the standard one next to it.
+/// as the standard one next to it. Other shapes than 16:9 are sold by their number of pixels: 1440x1440 is a `1080p`.
 pub(crate) fn resolution(size: &str) -> Option<String> {
 	let (width, height) = dimensions(size)?;
 	let side = width.min(height);
+	let (long, short) = (f64::from(width.max(height)), f64::from(side));
+	let sold = [480, 720, 1080, 1440, 2160].into_iter().find(|side| {
+		let standard = f64::from(*side) * f64::from(*side) * 16.0 / 9.0;
+		(long * short / standard - 1.0).abs() < 0.1
+	});
+	let side = if (long / short - 16.0 / 9.0).abs() < 0.05 { side } else { sold.unwrap_or(side) };
 	let side = STANDARD_SIDES.into_iter().find(|standard| (standard - 16..standard + 16).contains(&side)).unwrap_or(side);
 	Some(normalized(&format!("{side}p")))
 }

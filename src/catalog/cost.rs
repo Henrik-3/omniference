@@ -95,8 +95,10 @@ impl ResolvedRates {
 				&mut self.optional.per_request,
 				&mut self.optional.per_search,
 				&mut self.optional.per_page,
-				&mut self.optional.per_video_second,
 			]);
+		}
+		if all || modalities.contains(&Modality::Video) {
+			unit_rates.push(&mut self.optional.per_video_second);
 			for rate in &mut self.optional.video_rates {
 				rate.per_second *= factor;
 			}

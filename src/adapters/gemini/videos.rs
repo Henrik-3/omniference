@@ -4,7 +4,7 @@
 use crate::adapters::{
 	AdapterError,
 	common::video::{dimensions, input_url, object, parse_form_fields, resolution as resolution_of, resolution_name, response, take_reference, unsupported_call, video_index},
-	openai::endpoints::{send_to, video_job},
+	openai::endpoints::{send_to_google, video_job},
 };
 use crate::types::{ByteStreamResponse, Protocol, ProviderConfig, StoredCall, VideoJob, VideoRequestIR};
 use axum::http::Method;
@@ -131,7 +131,7 @@ pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterE
 		};
 	}
 	let body = json!({"instances": [instance], "parameters": parameters});
-	let reply = send_to(provider, url(provider, &model, "predictLongRunning"), &body).await?;
+	let reply = send_to_google(provider, url(provider, &model, "predictLongRunning"), &body).await?;
 	let operation = reply["name"].as_str().and_then(|name| name.rsplit('/').next()).filter(|operation| is_segment(operation));
 	let job = Job {
 		model,
@@ -158,7 +158,7 @@ pub(super) async fn call(provider: &ProviderConfig, call: StoredCall) -> Result<
 	let model_path = format!("{}/{}", models_path(provider)?, job.model);
 	let name = model_path.find(PROJECTS).map_or("", |start| &model_path[start..]);
 	let body = json!({"operationName": format!("{name}/operations/{}", job.operation)});
-	let operation = send_to(provider, url(provider, &job.model, "fetchPredictOperation"), &body).await?;
+	let operation = send_to_google(provider, url(provider, &job.model, "fetchPredictOperation"), &body).await?;
 	let video = operation.pointer("/response/videos/0");
 	let failure = operation.get("error").filter(|error| !error.is_null());
 	let failure = failure.map(|error| error["message"].as_str().unwrap_or("the provider failed without a reason"));

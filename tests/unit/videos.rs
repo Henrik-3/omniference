@@ -256,6 +256,11 @@ async fn a_videos_cost_is_what_the_provider_reports_else_unknown_without_a_lengt
 		assert!(service.record_video(&openrouter, "google/veo-3.1", (&asked, &made), SystemTime::now(), BTreeMap::new()).await);
 		assert_eq!(sink.recv().unwrap().usage.video.unwrap().resolution.as_deref(), Some(resolution), "{size}");
 	}
+	for (size, resolution) in [("1440x1440", "1080p"), ("960x960", "720p"), ("1088x832", "720p"), ("1088x1920", "1080p"), ("720x720", "720p")] {
+		let made = json!({"status": "completed", "duration": 3, "size": size});
+		assert!(service.record_video(&openrouter, "google/veo-3.1", (&job(&json!({"id": "gen-1"})), &made), SystemTime::now(), BTreeMap::new()).await);
+		assert_eq!(sink.recv().unwrap().usage.video.unwrap().resolution.as_deref(), Some(resolution), "{size}");
+	}
 	assert!((records[0].cost.total - 3.36).abs() < 1e-9);
 	assert_eq!((records.len(), records[1].cost.total), (2, 0.7), "a video of unknown length has no cost");
 }
@@ -421,6 +426,7 @@ async fn the_gemini_api_no_longer_serves_veo() {
 	let id = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, json!({"model": "veo", "operation": "op-1", "seconds": 4, "resolution": "720p", "audio": true}).to_string());
 	call(&self::app(versioned).await.0, "GET", &format!("/v1/videos/video_{id}"), None).await;
 	let polled = upstream.requests_to(&format!("{VEO_MODELS}/veo:fetchPredictOperation"));
+	assert_eq!((polled[0].headers.get("x-goog-api-key").map(|key| key.as_bytes()), polled[0].headers.get("authorization")), (Some(b"sk-test".as_slice()), None));
 	assert_eq!(polled[0].json["operationName"], format!("{}/veo/operations/op-1", VEO_MODELS.trim_start_matches("/v1/")));
 	let mut profiled = config.clone();
 	profiled.endpoint.base_url.push_str("/v1");
@@ -468,6 +474,9 @@ async fn the_catalog_prices_videos_by_resolution_and_sound() {
 	assert_eq!((hailuo(6.04), hailuo(10.0)), (Some(0.082), Some(0.047)));
 
 	let usage = UsageBreakdown { video: Some(VideoUsage { seconds: 1.0, ..VideoUsage::default() }), ..UsageBreakdown::default() };
+	let mut halved = pricing.clone();
+	halved.windows = serde_json::from_value(json!([{"start": "00:00", "end": "00:00", "multiplier": 0.5, "modalities": ["VIDEO"]}])).unwrap();
+	assert_eq!(compute_cost(Some(&halved), &usage, SystemTime::now(), None).unwrap().total, 0.05);
 	let mut unpriced = pricing.clone();
 	(unpriced.optional.per_video_second, unpriced.optional.video_rates) = (None, Vec::new());
 	assert!(compute_cost(Some(&unpriced), &usage, SystemTime::now(), None).is_err(), "a video without a rate is not free");

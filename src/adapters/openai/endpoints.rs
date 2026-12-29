@@ -640,10 +640,18 @@ pub(crate) async fn send(
 	Ok((value, cost))
 }
 
-/// Posts JSON to a full `url` of `provider` and reads the JSON reply.
-pub(crate) async fn send_to(provider: &ProviderConfig, url: String, body: &Value) -> Result<Value, AdapterError> {
-	let (response, _) = open_call(provider, shared_http_client().post(url), |call| call.json(body), Wait::Total).await?;
-	read_reply(response, &provider.endpoint).await
+/// Posts JSON to a full `url` of a Google `provider`, which takes an API key in its own header, and reads the JSON reply.
+pub(crate) async fn send_to_google(provider: &ProviderConfig, url: String, body: &Value) -> Result<Value, AdapterError> {
+	let endpoint = &provider.endpoint;
+	let mut call = provider_request(vendor_headers(shared_http_client().post(url), provider), endpoint)?;
+	if let Some(api_key) = endpoint.api_key.as_deref() {
+		call = call.header("x-goog-api-key", api_key);
+	}
+	let response = send_with_timeout(call.json(body), endpoint, false).await?;
+	if !response.status().is_success() {
+		return Err(crate::adapters::common::upstream::http_error(response, endpoint, &provider.name).await);
+	}
+	read_reply(response, endpoint).await
 }
 
 /// The JSON of a successful reply; an error it holds, such as that of a failed job, is redacted.

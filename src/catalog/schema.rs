@@ -299,7 +299,7 @@ pub struct TimeWindow {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub multiplier: Option<f64>,
 	/// The modalities a `multiplier` scales: `TEXT` text tokens and characters, `AUDIO` audio tokens
-	/// and seconds, `IMAGE` input and output tokens. Empty scales every rate.
+	/// and seconds, `IMAGE` input and output tokens, `VIDEO` seconds of video. Empty scales every rate.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub modalities: Vec<Modality>,
 	#[serde(default)]
