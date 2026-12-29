@@ -253,9 +253,11 @@ async fn a_finished_background_response_is_recorded_with_its_tier_when_the_host_
 	let metadata = BTreeMap::from([("request_id".to_string(), "r1".to_string())]);
 	let queued = json!({"id": "resp_1", "status": "queued", "usage": null});
 	assert!(!service.record_response(&openai, "gpt-5.4", &queued, started, metadata.clone()).await);
+	let running = json!({"id": "resp_1", "status": "in_progress", "usage": {"input_tokens": 0, "output_tokens": 0}});
+	assert!(!service.record_response(&openai, "gpt-5.4", &running, started, metadata.clone()).await);
 	let done = json!({
 		"id": "resp_1", "status": "completed", "service_tier": "flex", "output": [{"type": "web_search_call", "status": "completed"}],
-		"usage": {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 40}, "output_tokens": 20, "output_tokens_details": {"reasoning_tokens": 5}, "total_tokens": 120}
+		"usage": {"input_tokens": 100.0, "input_tokens_details": {"cached_tokens": 40}, "output_tokens": "20", "output_tokens_details": {"reasoning_tokens": 5}, "total_tokens": 120}
 	});
 	assert!(service.record_response(&openai, "gpt-5.4", &done, started, metadata.clone()).await);
 	let records: Vec<_> = sink.try_iter().collect();
@@ -275,6 +277,50 @@ async fn a_failed_background_response_is_an_error_priced_by_its_source_model() {
 		let record = sink.try_iter().next().unwrap();
 		assert!(record.cost.total > 0.0 && matches!(record.finalization, CostFinalization::Error), "{record:?}");
 	}
+}
+
+#[tokio::test]
+async fn an_alias_is_priced_as_the_model_it_names_not_as_one_with_that_id() {
+	let mut openai = provider("openai", ProviderKind::OpenAI, "http://localhost:1".into());
+	openai.endpoint.options.models = serde_json::from_value(json!([{"id": "gpt-5.4", "alias": "big"}, {"id": "gpt-5.4-mini", "alias": "gpt-5.4"}])).unwrap();
+	let (_, service, sink) = app(vec![openai.clone()]).await;
+	let done = json!({"id": "resp_1", "status": "completed", "usage": {"input_tokens": 1_000_000, "output_tokens": 0}});
+	for name in ["big", "gpt-5.4"] {
+		assert!(service.record_response(&openai, name, &done, std::time::SystemTime::now(), BTreeMap::new()).await);
+	}
+	let records: Vec<_> = sink.try_iter().collect();
+	assert_eq!((records[0].model.as_str(), records[1].model.as_str()), ("gpt-5.4", "gpt-5.4-mini"));
+	assert!(records[0].cost.total > records[1].cost.total);
+}
+
+#[tokio::test]
+async fn a_hosts_own_adapter_is_asked_when_no_other_provider_stores_objects() {
+	struct Own;
+	#[async_trait::async_trait]
+	impl omniference::ChatAdapter for Own {
+		fn provider_kind(&self) -> ProviderKind {
+			ProviderKind::Custom("own".into())
+		}
+
+		async fn execute_chat(
+			&self,
+			_: omniference::ChatRequestIR,
+			_: tokio_util::sync::CancellationToken,
+		) -> Result<Box<dyn futures_util::Stream<Item = omniference::stream::StreamEvent> + Send + Unpin>, omniference::adapters::AdapterError> {
+			unreachable!("only stored calls are made")
+		}
+
+		async fn execute_stored(&self, _: &ProviderConfig, _: omniference::types::StoredCall) -> Result<omniference::types::ByteStreamResponse, omniference::adapters::AdapterError> {
+			let body = futures_util::stream::iter([omniference::types::ByteStreamEvent::Data(bytes::Bytes::from_static(b"{}"))]);
+			Ok(omniference::types::ByteStreamResponse { content_type: "application/json".into(), provider_cost: None, body: Box::pin(body) })
+		}
+	}
+	let mut registry = omniference::router::AdapterRegistry::default();
+	registry.register_for_provider("mine", Arc::new(Own));
+	let service = OmniferenceService::with_router(omniference::router::Router::new(registry));
+	service.provider_manager().write().await.register_provider(provider("mine", ProviderKind::Custom("own".into()), "http://localhost:1".into()));
+	let app = OmniferenceServer::with_service(service).app();
+	assert_eq!(call(&app, "GET", "/v1/responses/resp_1", None, None).await, (StatusCode::OK, "{}".to_string()));
 }
 
 #[tokio::test]

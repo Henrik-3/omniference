@@ -124,13 +124,14 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 		Value::Object(fields) => fields,
 		_ => return Err(AdapterError::invalid("rerank documents must be strings or objects")),
 	};
-	let plain = |value: &Value| value.as_str().map_or_else(|| value.to_string(), str::to_string);
+	let plain = |value: &Value| content_text(value).or_else(|| value.as_str().map(str::to_string)).unwrap_or_else(|| value.to_string());
 	let field = |name: &str| fields.get_key_value(name).filter(|(_, value)| !value.is_null());
 	let ranked: Vec<(&String, &Value)> = match rank_fields {
 		Some(names) => names.iter().filter_map(|name| field(name)).collect(),
 		None => field("text").map_or_else(|| fields.iter().filter(|(_, value)| !value.is_null()).collect(), |text| vec![text]),
 	};
-	if ranked.iter().any(|(name, value)| matches!(name.as_str(), "image" | "image_url") || holds_image(value)) {
+	let whole = rank_fields.is_none() && field("text").is_none();
+	if ranked.iter().any(|(name, value)| matches!(name.as_str(), "image" | "image_url") || holds_media(value)) || (whole && holds_media(document)) {
 		return Err(AdapterError::invalid("this rerank provider takes only text documents"));
 	}
 	match ranked.as_slice() {
@@ -140,14 +141,24 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 	}
 }
 
-/// Whether a field holds an image part, such as Cohere's `{"content": [{"type": "image_url", "image_url": …}]}`.
-fn holds_image(value: &Value) -> bool {
+/// The text of a list of text parts, such as Cohere's `{"content": [{"type": "text", "text": …}]}`.
+fn content_text(value: &Value) -> Option<String> {
+	let parts = value.as_array().filter(|parts| !parts.is_empty())?;
+	let text = |part: &Value| part.get("text").filter(|_| part["type"] == "text")?.as_str().map(str::to_string);
+	Some(parts.iter().map(text).collect::<Option<Vec<_>>>()?.join("\n"))
+}
+
+/// Whether a value holds an image, video or sound part, such as `{"type": "image_url", "image_url": …}`. A `type` without
+/// the matching payload is only data about a document.
+fn holds_media(value: &Value) -> bool {
 	match value {
 		Value::Object(fields) => {
-			let image_type = matches!(fields.get("type").and_then(Value::as_str), Some("image" | "image_url"));
-			image_type || fields.get("image_url").is_some_and(|image| !image.is_null()) || fields.values().any(holds_image)
+			let has = |name: &str| fields.get(name).is_some_and(|value| !value.is_null());
+			let kind = fields.get("type").and_then(Value::as_str);
+			let kind = kind.filter(|kind| matches!(*kind, "image" | "image_url" | "video" | "video_url" | "audio" | "audio_url" | "input_audio"));
+			has("image_url") || kind.is_some_and(|kind| has(kind) || has("source") || has("data")) || fields.values().any(holds_media)
 		}
-		Value::Array(items) => items.iter().any(holds_image),
+		Value::Array(items) => items.iter().any(holds_media),
 		_ => false,
 	}
 }
@@ -964,7 +975,12 @@ pub(crate) async fn moderation(request: ModerationRequestIR) -> Result<Moderatio
 /// How many completions a request asks for: `n` for each prompt.
 fn completion_choices(prompt: Option<&EmbeddingInput>, body: &Map<String, Value>) -> u64 {
 	let prompts = match prompt {
-		None => 0,
+		None => match body.get("prompt") {
+			None | Some(Value::Null) => 0,
+			// Token IDs mixed with text are one prompt.
+			Some(Value::Array(prompts)) if !prompts.iter().any(Value::is_number) => prompts.len(),
+			Some(_) => 1,
+		},
 		Some(EmbeddingInput::Text(_) | EmbeddingInput::Tokens(_)) => 1,
 		Some(EmbeddingInput::Texts(texts)) => texts.len(),
 		Some(EmbeddingInput::TokenBatches(batches)) => batches.len(),

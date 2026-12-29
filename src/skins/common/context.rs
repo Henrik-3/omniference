@@ -181,10 +181,18 @@ impl SkinContext {
 		}
 	}
 
-	/// The names of the enabled providers that serve `protocol`.
+	/// The names of the enabled providers that serve `protocol`, else of those with a host's own adapter, which may.
 	pub(crate) async fn providers_serving(&self, protocol: crate::types::Protocol) -> Vec<String> {
 		let manager = self.provider_manager.read().await;
-		manager.list_providers().into_iter().filter(|provider| provider.enabled && provider.route(protocol).is_some()).map(|provider| provider.name.clone()).collect()
+		let names = |serves: &dyn Fn(&crate::types::ProviderConfig) -> bool| -> Vec<String> {
+			let providers = manager.list_providers().into_iter().filter(|provider| provider.enabled && serves(provider));
+			providers.map(|provider| provider.name.clone()).collect()
+		};
+		let served = names(&|provider| provider.route(protocol).is_some());
+		if served.is_empty() {
+			return names(&|provider| self.registry().for_provider(&provider.name).is_some());
+		}
+		served
 	}
 
 	pub async fn completion(&self, request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
@@ -255,14 +263,18 @@ impl SkinContext {
 		}
 	}
 
+	fn registry(&self) -> &crate::router::AdapterRegistry {
+		match &self.operations {
+			Operations::Service(service) => &service.router().registry,
+			Operations::Router(router) => &router.registry,
+		}
+	}
+
 	/// The qualified ID of `native_id` at a provider that serves `protocol`: OpenAI itself, else a server of the OpenAI
 	/// kind, else any other, each by name. A provider with a host's own adapter comes last, since only a call shows
 	/// whether that adapter serves the protocol.
 	pub(crate) async fn model_serving(&self, native_id: &str, protocol: crate::types::Protocol) -> Option<String> {
-		let registry = match &self.operations {
-			Operations::Service(service) => &service.router().registry,
-			Operations::Router(router) => &router.registry,
-		};
+		let registry = self.registry();
 		let manager = self.provider_manager.read().await;
 		let served = manager.list_models().into_iter().filter_map(|model| {
 			let (_, resolved) = manager.resolve_model(&model.id)?;
@@ -272,13 +284,15 @@ impl SkinContext {
 				return None;
 			}
 			let rank = if registry.for_provider(&provider.name).is_some() {
-				3
+				4
 			} else {
 				provider.route(protocol)?;
+				let host = reqwest::Url::parse(&provider.endpoint.base_url).ok().and_then(|url| url.host_str().map(str::to_string));
 				match (&provider.endpoint.kind, provider.vendor_slug()) {
-					(crate::types::ProviderKind::OpenAI, Some("openai")) => 0,
-					(crate::types::ProviderKind::OpenAI, None) => 1,
-					_ => 2,
+					_ if host.is_some_and(|host| host == "openai.com" || host.ends_with(".openai.com")) => 0,
+					(crate::types::ProviderKind::OpenAI, Some("openai")) => 1,
+					(crate::types::ProviderKind::OpenAI, None) => 2,
+					_ => 3,
 				}
 			};
 			Some((rank, model.id.clone()))

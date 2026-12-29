@@ -436,7 +436,7 @@ impl OmniferenceService {
 
 	/// Records the usage of a finished Responses object that was not relayed when it ran, which is how a `background`
 	/// response ends. Reading it again reports the same usage again, so the host calls this once per response. Returns
-	/// `false`, recording nothing, while the response has no usage or reported cost yet. Web searches of a model without a search price are
+	/// `false`, recording nothing, while the response runs or has no usage or reported cost. Web searches of a model without a search price are
 	/// counted but not charged, so that the tokens still are.
 	pub async fn record_response(
 		&self,
@@ -446,18 +446,22 @@ impl OmniferenceService {
 		started_at: std::time::SystemTime,
 		metadata: std::collections::BTreeMap<String, String>,
 	) -> bool {
+		let status = response.get("status").and_then(serde_json::Value::as_str);
+		if matches!(status, Some("queued" | "in_progress")) {
+			return false;
+		}
 		let usage = crate::adapters::openai::responses::response_usage(response);
 		let cost = crate::adapters::openai::responses::response_cost(provider, response);
 		if usage.is_none() && cost.is_none() {
 			return false;
 		}
-		let mut recorder = self.unit_usage_recorder(provider, model, None, metadata).await;
+		let mut recorder = self.unit_usage_recorder(provider, Self::upstream_id(provider, model), None, metadata).await;
 		recorder.started_at = started_at;
 		recorder.service_tier = response.get("service_tier").and_then(serde_json::Value::as_str).map(str::to_string);
 		if let Some(pricing) = &mut recorder.pricing {
 			pricing.optional.per_search.get_or_insert(0.0);
 		}
-		let finalization = match response.get("status").and_then(serde_json::Value::as_str) {
+		let finalization = match status {
 			Some("failed" | "cancelled") => crate::middleware::cost::CostFinalization::Error,
 			_ => crate::middleware::cost::CostFinalization::Done,
 		};
@@ -494,6 +498,13 @@ impl OmniferenceService {
 		recorder.record(usage, provider_cost, crate::middleware::cost::CostFinalization::Done);
 	}
 
+	/// The upstream ID of `model`, which may be the public name of a configured one, as in a request.
+	fn upstream_id<'a>(provider: &'a ProviderConfig, model: &'a str) -> &'a str {
+		let names = [model, crate::adapters::strip_provider_prefix(model, &provider.name)];
+		let models = provider.endpoint.options.models.iter().flatten();
+		models.into_iter().find(|entry| names.contains(&entry.public_id())).map_or(model, |entry| entry.id.as_str())
+	}
+
 	/// The source model discovery found for the native ID `model`, for callers that only have the ID.
 	async fn discovered_source(&self, provider: &ProviderConfig, model: &str) -> Option<String> {
 		let manager = self.provider_manager.read().await;
@@ -509,14 +520,12 @@ impl OmniferenceService {
 		source_model: Option<&str>,
 		metadata: std::collections::BTreeMap<String, String>,
 	) -> UnitUsageRecorder {
-		let stripped = crate::adapters::strip_provider_prefix(model, &provider.name);
 		let (native, known_source) = match &provider.endpoint.options.models {
 			Some(models) => {
-				let by_id = models.iter().find(|entry| entry.id == model);
-				let entry = by_id.or_else(|| models.iter().find(|entry| [model, stripped].contains(&entry.public_id())));
-				entry.map_or((model, None), |entry| (entry.id.as_str(), entry.source_model.clone()))
+				let entry = models.iter().find(|entry| entry.id == model);
+				(model, entry.and_then(|entry| entry.source_model.clone()))
 			}
-			None => (stripped, None),
+			None => (crate::adapters::strip_provider_prefix(model, &provider.name), None),
 		};
 		let known_source = match source_model.map(str::to_string).or(known_source) {
 			None if provider.endpoint.options.models.is_none() => self.discovered_source(provider, native).await,
