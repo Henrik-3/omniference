@@ -897,11 +897,15 @@ mod completions {
 			let (status, body, _) = complete(reply, false, Value::Null).await;
 			assert!(status == StatusCode::BAD_REQUEST && body.contains("prompt is too long"), "{status} {body}");
 		}
-		for code in [json!("invalid_api_key"), json!(500)] {
+		for code in [json!("invalid_organization"), json!(500)] {
 			let ours = json!({"error": {"type": "invalid_request_error", "code": code, "message": "Incorrect API key"}});
 			let (status, body, _) = complete(Reply::json(ours), false, Value::Null).await;
 			assert!(status == StatusCode::BAD_GATEWAY && !body.contains("Incorrect"), "{status} {body}");
 		}
+		let choice = json!({"index": 0, "text": "", "finish_reason": "error", "error": {"code": 429, "message": "Slow down"}});
+		let (status, body, _) = complete(Reply::json(json!({"choices": [choice]})), false, Value::Null).await;
+		assert!(status == StatusCode::TOO_MANY_REQUESTS && body.contains("Slow down"), "{status} {body}");
+		assert_eq!(complete(Reply::json(json!({"message": "model is loading"})), false, Value::Null).await.0, StatusCode::BAD_GATEWAY);
 		let flat = json!({"object": "error", "type": "BadRequestError", "code": 400, "message": "prompt is too long"});
 		assert_eq!(complete(Reply::json(flat), false, Value::Null).await.0, StatusCode::BAD_REQUEST);
 		let record = sink.records.lock().unwrap().pop().unwrap();
@@ -979,8 +983,9 @@ mod completions {
 		assert!(!text.contains("\"error\""), "{text}");
 		assert!(sink.records.lock().unwrap().is_empty(), "unknown usage is not a free request");
 
-		for choices in ["\"choices\":null,", ""] {
-			let (_, text, _) = complete(Reply::sse(format!("{LAST}{}", USAGE.replace("\"choices\":[],", choices))), true, Value::Null).await;
+		let uncounted = "data: {\"choices\":[],\"usage\":{}}\n\n".to_string();
+		for usage in [USAGE.replace("\"choices\":[]", "\"choices\":null"), USAGE.replace("\"choices\":[],", ""), uncounted] {
+			let (_, text, _) = complete(Reply::sse(format!("{LAST}{usage}")), true, Value::Null).await;
 			assert!(!text.contains("usage") && !text.contains("\"error\""), "{text}");
 		}
 
