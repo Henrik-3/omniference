@@ -673,16 +673,20 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 		body: relay(response, &endpoint, StreamEnd::Marked, move |data| {
 			let usage = completion_usage(data);
 			let choices = data.get("choices").and_then(Value::as_array);
+			let index = |choice: &Value| choice.get("index").and_then(Value::as_u64).unwrap_or(0);
+			// A server's own field, such as llama.cpp's `n_cmpl`, can ask for more choices than `n`.
+			let continues = choices.into_iter().flatten().any(|choice| !finished_choices.contains(&index(choice)));
 			for choice in choices.into_iter().flatten() {
 				// Some servers send an empty reason with every token.
 				if choice.get("finish_reason").and_then(Value::as_str).is_some_and(|reason| !reason.is_empty()) {
-					finished_choices.insert(choice.get("index").and_then(Value::as_u64).unwrap_or(0));
+					finished_choices.insert(index(choice));
 				}
 			}
 			SseReading {
 				cost: cost(data),
 				hidden: hide_usage && data["usage"].is_object() && !choices.is_some_and(|choices| !choices.is_empty()),
 				finished: finished_choices.len() as u64 >= expected_choices,
+				continues,
 				failed: failed_choice(data, &redactor),
 				tier: service_tier(data),
 				usage,
@@ -711,7 +715,8 @@ fn completion_choices(prompt: Option<&EmbeddingInput>, body: &Map<String, Value>
 		Some(EmbeddingInput::Texts(texts)) => texts.len(),
 		Some(EmbeddingInput::TokenBatches(batches)) => batches.len(),
 	};
-	let n = body.get("n").and_then(Value::as_u64).unwrap_or(1);
+	// Some servers take a count as text.
+	let n = body.get("n").and_then(crate::types::providers::tolerant::count_value).map_or(1, u64::from);
 	((prompts + embeds) as u64).saturating_mul(n).max(1)
 }
 
@@ -800,6 +805,8 @@ struct SseReading {
 	hidden: bool,
 	/// The reply is complete, even if the body ends without `[DONE]`.
 	finished: bool,
+	/// The event continues the reply, which was not complete after all.
+	continues: bool,
 	/// The event reports a failed generation, which ends the stream in its place.
 	failed: Option<InferenceError>,
 }
@@ -895,6 +902,9 @@ fn relay(
 				finished |= reading.finished;
 				if reading.finished && end == StreamEnd::Marked {
 					late_usage.get_or_insert(LATE_USAGE_TIMEOUT);
+				}
+				if reading.continues && failed.is_none() {
+					late_usage = late_usage.map(|_| LATE_USAGE_TIMEOUT);
 				}
 				let counted = reading.usage.is_some();
 				if let Some(usage) = reading.usage {

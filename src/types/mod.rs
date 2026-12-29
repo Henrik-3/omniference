@@ -245,12 +245,18 @@ impl ProviderEndpoint {
 		self.paths.get(path).or_else(|| self.options.vendor_paths.get(path))
 	}
 
-	/// The URL of a route below another one (`/v1/messages` + `/count_tokens`): its own entry in [`Self::paths`],
+	/// Whether `route` has a path of its own next to `parent`; one the vendor profile gives does not count once the
+	/// endpoint itself moves the parent.
+	pub(crate) fn has_own_path(&self, route: &str, parent: &str) -> bool {
+		self.paths.contains_key(route) || (!self.paths.contains_key(parent) && self.custom_path(route).is_some())
+	}
+
+	/// The URL of a route below another one (`/v1/messages` + `/count_tokens`): its own path ([`Self::has_own_path`]),
 	/// else below the parent's URL, so an endpoint that moves the parent moves both.
 	#[must_use]
 	pub fn url_below(&self, parent: &str, rest: &str) -> String {
 		let path = format!("{parent}{rest}");
-		if self.custom_path(&path).is_some() { self.url(&path) } else { format!("{}{rest}", self.url(parent)) }
+		if self.has_own_path(&path, parent) { self.url(&path) } else { format!("{}{rest}", self.url(parent)) }
 	}
 
 	/// The chat protocol chat requests are converted to: [`Self::chat_protocol`] when set, else the kind's.
