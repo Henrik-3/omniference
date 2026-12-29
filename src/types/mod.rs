@@ -108,11 +108,12 @@ impl ProviderKind {
 		}
 	}
 
-	/// The routes besides chat the kind's adapter serves through an API of its own instead of the OpenAI shape.
+	/// The routes besides chat the kind's adapter serves through an API of its own instead of the OpenAI shape. Videos of
+	/// a Google endpoint are missing because they depend on its paths: see [`ProviderConfig::route`].
 	#[must_use]
 	pub fn own_api(&self) -> &'static [Protocol] {
 		match self {
-			Self::OpenRouter => &[Protocol::Images, Protocol::ImageEdits],
+			Self::OpenRouter => &[Protocol::Images, Protocol::ImageEdits, Protocol::Videos],
 			Self::Google => &[Protocol::Embeddings, Protocol::Images, Protocol::ImageEdits],
 			Self::Bedrock => &[Protocol::Embeddings, Protocol::Images, Protocol::Rerank],
 			_ => &[],
@@ -356,7 +357,13 @@ impl ProviderConfig {
 	/// How a request arriving in `inbound` reaches the provider; `None` when the provider does not serve it.
 	#[must_use]
 	pub fn route(&self, inbound: Protocol) -> Option<crate::router::Route> {
-		crate::router::Route::of(&self.endpoint.kind, self.vendor_slug(), &self.listed_protocols(), self.endpoint.main_chat_protocol(), inbound)
+		let listed = self.listed_protocols();
+		// Only Vertex serves Veo, and an endpoint of it names the path of its models; the Gemini API has no videos.
+		let veo = self.endpoint.kind == ProviderKind::Google && self.endpoint.custom_path(Protocol::Videos.path()).is_some();
+		if inbound == Protocol::Videos && veo && !listed.contains(&inbound) {
+			return Some(crate::router::Route { inbound, outbound: None, native: false });
+		}
+		crate::router::Route::of(&self.endpoint.kind, self.vendor_slug(), &listed, self.endpoint.main_chat_protocol(), inbound)
 	}
 
 	/// The protocol a decision request goes out in: its own when the provider serves it, else the first one it
@@ -443,6 +450,8 @@ pub enum ModelOperation {
 	Completion,
 	/// Whether text or images fall into the provider's categories of harmful content.
 	Moderation,
+	/// A video generated from text or an image, as a job.
+	VideoGeneration,
 }
 
 impl ModelOperation {
@@ -459,11 +468,13 @@ impl ModelOperation {
 			Self::Ocr => "ocr",
 			Self::Completion => "text completions",
 			Self::Moderation => "moderation",
+			Self::VideoGeneration => "video generation",
 		}
 	}
 }
 
-/// `Decision` is not among them: like image generation, it is added to models that also chat (gpt-6-luna).
+/// `Decision` and `VideoGeneration` are not among them: like image generation, they are added to models that also chat
+/// (gpt-6-luna, Gemini Omni).
 const NON_CHAT_KINDS: [ModelCapabilities; 7] = [
 	ModelCapabilities::Embeddings,
 	ModelCapabilities::SpeechToText,
@@ -476,14 +487,15 @@ const NON_CHAT_KINDS: [ModelCapabilities; 7] = [
 
 /// Values of [`DiscoveredModel::model_type`]: the models.dev `type` names, plus omniference's own
 /// `decision`, `systemone`, `ocr` and `moderation`.
-pub const MODEL_TYPES: [&str; 10] = ["chat", "embedding", "reranking", "transcription", "speech", "image", "decision", "systemone", "ocr", "moderation"];
+pub const MODEL_TYPES: [&str; 11] = ["chat", "embedding", "reranking", "transcription", "speech", "image", "video", "decision", "systemone", "ocr", "moderation"];
 
 impl DiscoveredModel {
 	/// The model's primary kind, one of [`MODEL_TYPES`]. A model that outputs images counts as `image` even
 	/// when it also chats, tools or reasons (Nano Banana); one that only lists image generation next to text
-	/// output and tools or reasoning counts as `chat`, and a model without kind facts defaults to `chat`.
+	/// output and tools or reasoning counts as `chat`, as does one that makes videos and does the same (Gemini Omni), and a model without kind facts defaults to `chat`.
 	pub fn model_type(&self) -> &'static str {
 		let has = |capability: ModelCapabilities| self.capabilities.contains(&capability);
+		let writes = self.output_modalities.contains(&Modality::Text) && (has(ModelCapabilities::Tools) || has(ModelCapabilities::Reasoning));
 		if has(ModelCapabilities::Embeddings) {
 			"embedding"
 		} else if has(ModelCapabilities::Rerank) {
@@ -498,13 +510,11 @@ impl DiscoveredModel {
 			"ocr"
 		} else if has(ModelCapabilities::Moderation) {
 			"moderation"
+		} else if has(ModelCapabilities::VideoGeneration) && !writes {
+			"video"
 		} else if has(ModelCapabilities::Decision) && !has(ModelCapabilities::Tools) && !has(ModelCapabilities::Reasoning) {
 			"decision"
-		} else if has(ModelCapabilities::ImageGeneration)
-			&& !(self.output_modalities.contains(&Modality::Text)
-				&& !self.output_modalities.contains(&Modality::Image)
-				&& (has(ModelCapabilities::Tools) || has(ModelCapabilities::Reasoning)))
-		{
+		} else if has(ModelCapabilities::ImageGeneration) && !(writes && !self.output_modalities.contains(&Modality::Image)) {
 			"image"
 		} else {
 			"chat"
@@ -520,9 +530,12 @@ impl DiscoveredModel {
 		let image = has(&ModelCapabilities::ImageGeneration) || has(&ModelCapabilities::ImageEditing);
 		let chat = has(&ModelCapabilities::Tools) || has(&ModelCapabilities::Reasoning);
 		let decision = has(&ModelCapabilities::Decision);
-		let unknown = !non_chat && !image && !chat && !decision;
+		let video = has(&ModelCapabilities::VideoGeneration);
+		let unknown = !non_chat && !image && !chat && !decision && !video;
+		// Text output next to a video capability is a fact only when video output is listed too: text is the default.
+		let video_only = video && !self.output_modalities.contains(&Modality::Video);
 		match operation {
-			ModelOperation::Chat | ModelOperation::Completion => !non_chat && (chat || !decision) && self.output_modalities.contains(&Modality::Text),
+			ModelOperation::Chat | ModelOperation::Completion => !non_chat && (chat || !(decision || video_only)) && self.output_modalities.contains(&Modality::Text),
 			ModelOperation::Embeddings => unknown || has(&ModelCapabilities::Embeddings),
 			ModelOperation::ImageGeneration => unknown || has(&ModelCapabilities::ImageGeneration),
 			ModelOperation::ImageEditing => unknown || has(&ModelCapabilities::ImageEditing),
@@ -531,6 +544,7 @@ impl DiscoveredModel {
 			ModelOperation::Rerank => unknown || has(&ModelCapabilities::Rerank),
 			ModelOperation::Decision => unknown || decision || has(&ModelCapabilities::SystemOne),
 			ModelOperation::Ocr => unknown || has(&ModelCapabilities::Ocr),
+			ModelOperation::VideoGeneration => unknown || video,
 			ModelOperation::Moderation => unknown || has(&ModelCapabilities::Moderation),
 		}
 	}
@@ -564,6 +578,7 @@ pub enum ModelCapabilities {
 	SystemOne,
 	Ocr,
 	Moderation,
+	VideoGeneration,
 }
 
 /// Skips codes this version does not know, so models saved by another version still load.
@@ -601,6 +616,7 @@ impl ModelCapabilities {
 			Self::SystemOne => "SYSTEM_ONE",
 			Self::Ocr => "OCR",
 			Self::Moderation => "MODERATION",
+			Self::VideoGeneration => "VIDEO_GENERATION",
 		}
 	}
 	pub fn from_code(s: &str) -> Option<Self> {
@@ -623,6 +639,7 @@ impl ModelCapabilities {
 			"SYSTEM_ONE" => Some(Self::SystemOne),
 			"OCR" => Some(Self::Ocr),
 			"MODERATION" => Some(Self::Moderation),
+			"VIDEO_GENERATION" => Some(Self::VideoGeneration),
 			_ => None,
 		}
 	}

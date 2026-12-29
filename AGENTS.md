@@ -29,7 +29,7 @@ Before you change code in an area, read its topic file: it holds the behaviour, 
 | Bedrock, SigV4, AWS event streams (`src/adapters/bedrock/`) | `docs/agents/bedrock.md` |
 | Gemini, Vertex AI, Google credentials (`src/adapters/gemini/`, `src/google_auth/`, `src/vertex.rs`) | `docs/agents/google.md` |
 | Errors, finish reasons, reasoning blocks, refusals, unsupported parameters, `allowed_tools`, tool results, images and files in messages, token counting or stream events in any adapter or skin | `docs/agents/cross-protocol.md` |
-| Images, audio, embeddings, rerank, OCR, decisions, System One, text completions, moderation, stored responses, conversations (`src/types/modalities.rs`, `src/adapters/system_one.rs`) | `docs/agents/non-chat.md` |
+| Images, audio, embeddings, rerank, OCR, decisions, System One, text completions, moderation, stored responses, conversations, videos (`src/types/modalities.rs`, `src/adapters/system_one.rs`) | `docs/agents/non-chat.md` |
 | Catalog, models.dev, prices, `CostMiddleware`, cost sinks (`src/catalog/`, `catalog/*.toml`) | `docs/agents/catalog-costs.md` |
 | Vendor profiles, request rules, dialects (`catalog/providers/`, `src/adapters/vendors/`) | `docs/agents/vendor-profiles.md`, then the guide `docs/vendor-profiles.md` |
 | Provider registration, native protocols, routes, discovery, model IDs (`src/router.rs`, `src/service.rs`) | `docs/agents/providers-routing.md` |

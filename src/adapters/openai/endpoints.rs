@@ -7,6 +7,7 @@ use crate::adapters::{
 			send_with_timeout, shared_http_client, vendor_headers,
 		},
 		upstream::{EndpointRedactor, is_error_value},
+		video::{parse_form_fields, reference_url, remove_reference},
 	},
 };
 use crate::adapters::vendors::dialects::ChatDialect;
@@ -15,7 +16,7 @@ use crate::catalog::providers::{ImageApi, image_api};
 use crate::types::{
 	ByteStreamEvent, ByteStreamResponse, CompletionOperation, CompletionRequestIR, DecisionAnswer, DecisionAnswerKind, DecisionInput, DecisionPart, DecisionProbability, DecisionProtocol, DecisionQuestion,
 	DecisionQuestionKind, DecisionRequestIR, DecisionResponse, Embedding, EmbeddingInput, EmbeddingRequestIR, EmbeddingResponse, EmbeddingVector, ImageInput, ImageOperation,
-	ImageRequestIR, ImageResponse, ModelRef, ModerationOperation, ModerationRequestIR, ModerationResponse, ModerationResult, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, Protocol, ProviderConfig, ProviderEndpoint, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, StoredCall, TranscriptionOperation, TranscriptionRequestIR,
+	ImageRequestIR, ImageResponse, ModelRef, ModerationOperation, ModerationRequestIR, ModerationResponse, ModerationResult, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, Protocol, ProviderConfig, ProviderEndpoint, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, StoredCall, TranscriptionOperation, TranscriptionRequestIR, VideoInput, VideoJob, VideoRequestIR,
 };
 use axum::http::Method;
 use futures_util::{StreamExt, stream::BoxStream};
@@ -738,9 +739,31 @@ pub(crate) async fn send(
 	body: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
 ) -> Result<(Value, Option<f64>), AdapterError> {
 	let (response, header_cost) = open(model, path, body, Wait::Total).await?;
-	let value: Value = read_json_limited(response, "Failed to parse response").await?;
+	let value = read_reply(response, &model.provider.endpoint).await?;
 	let cost = header_cost.or_else(|| body_cost(model, &value));
 	Ok((value, cost))
+}
+
+/// Posts JSON to a full `url` of a Google `provider`, which takes an API key in its own header, and reads the JSON reply.
+pub(crate) async fn send_to_google(provider: &ProviderConfig, url: String, body: &Value) -> Result<Value, AdapterError> {
+	let endpoint = &provider.endpoint;
+	let mut call = provider_request(vendor_headers(shared_http_client().post(url), provider), endpoint)?;
+	if let Some(api_key) = endpoint.api_key.as_deref() {
+		call = call.header("x-goog-api-key", api_key);
+	}
+	let response = send_with_timeout(call.json(body), endpoint, false).await?;
+	if !response.status().is_success() {
+		return Err(crate::adapters::common::upstream::http_error(response, endpoint, &provider.name).await);
+	}
+	read_reply(response, endpoint).await
+}
+
+/// The JSON of a successful reply; an error it holds, such as that of a failed job, is redacted.
+async fn read_reply(response: reqwest::Response, endpoint: &ProviderEndpoint) -> Result<Value, AdapterError> {
+	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
+	let mut value: Value = read_json_limited(response, "Failed to parse response").await?;
+	redactor.redact_errors(&mut value);
+	Ok(value)
 }
 
 /// What the endpoint timeout bounds.
@@ -983,8 +1006,108 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 	})
 }
 
-/// Forwards a call on a stored object below `{base}/v1/responses` or `{base}/v1/conversations`. It carries no usage of
-/// its own: a background response's usage belongs to the request that started it.
+/// Posts to `{base}/v1/videos` as JSON, or as a form when the client sent one or uploads an image.
+pub(crate) async fn video(request: VideoRequestIR) -> Result<VideoJob, AdapterError> {
+	let VideoRequestIR {
+		model,
+		prompt,
+		seconds,
+		size,
+		input,
+		form,
+		raw_request,
+		..
+	} = request;
+	let mut fields = raw_request.unwrap_or_default();
+	strip_other_models(&mut fields);
+	if !prompt.is_empty() {
+		fields.insert("prompt".into(), json!(prompt));
+	}
+	fields.insert("model".into(), json!(model.model_id));
+	set_if_some(&mut fields, "size", size.map(Value::from));
+	if let Some(seconds) = seconds {
+		// OpenAI's `seconds` is a string, other servers take a number: a number stays one.
+		let number = fields.get("seconds").is_some_and(Value::is_number);
+		fields.insert("seconds".into(), if number { json!(seconds) } else { json!(seconds.to_string()) });
+	}
+	let mut requested: Map<String, Value> = ["seconds", "duration", "size", "resolution", "generate_audio", "service_tier"]
+		.into_iter()
+		.filter_map(|name| Some((name.to_string(), fields.get(name)?.clone())))
+		.collect();
+	if form {
+		parse_form_fields(&mut requested, &["generate_audio"]);
+	}
+	let file = match input {
+		Some(VideoInput::File(file)) => {
+			remove_reference(&mut fields);
+			Some(file_part(file, "input_reference".to_string())?)
+		}
+		Some(VideoInput::Url(url)) => {
+			if reference_url(&fields).as_ref() != Some(&url) {
+				remove_reference(&mut fields);
+				fields.insert("input_reference".into(), json!({"image_url": url}));
+			}
+			None
+		}
+		None => None,
+	};
+	let (raw, provider_cost) = if form || file.is_some() {
+		let mut body = text_form(fields);
+		if let Some(file) = file {
+			body = body.part("input_reference", file);
+		}
+		start_video(&model, |call| call.multipart(body)).await?
+	} else {
+		start_video(&model, |call| call.json(&fields)).await?
+	};
+	Ok(VideoJob {
+		requested,
+		..video_job(raw, provider_cost)?
+	})
+}
+
+pub(crate) fn adapter_error(error: InferenceError) -> AdapterError {
+	match error {
+		InferenceError::Provider { code, message, http_status, error_type, param, hints } => AdapterError::Provider { code, message, http_status, error_type, param, hints },
+		InferenceError::Timeout => AdapterError::Timeout,
+		error => AdapterError::http(error.to_string()),
+	}
+}
+
+/// Whether a reply is an error instead of a video job, which may hold the `error` it failed with.
+fn is_refusal(reply: &Value) -> bool {
+	reply["id"].as_str().is_none_or(str::is_empty) && is_error_event(reply)
+}
+
+/// Posts to `{base}/v1/videos`. A reply that holds an error instead of a job is that error.
+pub(crate) async fn start_video(
+	model: &ModelRef,
+	body: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+) -> Result<(Value, Option<f64>), AdapterError> {
+	let endpoint = &model.provider.endpoint;
+	let (response, header_cost) = open(model, Protocol::Videos.path(), body, Wait::Total).await?;
+	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
+	let value = read_reply(response, endpoint).await?;
+	if is_refusal(&value) {
+		return Err(adapter_error(reported_error(&value, &redactor)));
+	}
+	let cost = header_cost.or_else(|| body_cost(model, &value));
+	Ok((value, cost))
+}
+
+pub(crate) fn video_job(raw: Value, provider_cost: Option<f64>) -> Result<VideoJob, AdapterError> {
+	let id = raw.get("id").and_then(Value::as_str).filter(|id| !id.is_empty());
+	let id = id.ok_or_else(|| AdapterError::http("video response did not contain a job id"))?.to_string();
+	Ok(VideoJob {
+		id,
+		raw,
+		provider_cost,
+		requested: Map::new(),
+	})
+}
+
+/// Forwards a call on a stored object below `{base}/v1/responses`, `{base}/v1/conversations` or `{base}/v1/videos`. It
+/// carries no usage of its own: what a background response or a video used belongs to the request that started it.
 pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Result<ByteStreamResponse, AdapterError> {
 	let endpoint = &provider.endpoint;
 	let mut below = String::new();
@@ -1018,6 +1141,13 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 	let wait = if streaming { Wait::Idle } else { Wait::Total };
 	let (response, _) = open_call(provider, builder, body, wait).await?;
 	let content_type = content_type(&response);
+	if call.is_video_download() && !content_type.starts_with("application/json") {
+		return Ok(ByteStreamResponse {
+			content_type,
+			provider_cost: None,
+			body: relay(response, endpoint, StreamEnd::Body, |_| SseReading::default()),
+		});
+	}
 	if streaming && content_type.starts_with("text/event-stream") {
 		let may_be_empty = call.query.as_deref().is_some_and(|query| query.split('&').any(|pair| pair.starts_with("starting_after=")));
 		let events = resumed_events(response, endpoint, may_be_empty);
@@ -1037,6 +1167,13 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
 	let mut bytes = read_body_within(response, MAX_RESPONSE_BODY_BYTES, endpoint_timeout(endpoint)).await?;
 	if let Ok(mut object) = serde_json::from_slice::<Value>(&bytes) {
+		if call.protocol == Protocol::Videos && is_refusal(&object) {
+			return Ok(ByteStreamResponse {
+				content_type,
+				provider_cost: None,
+				body: Box::pin(futures_util::stream::iter([ByteStreamEvent::Error(reported_error(&object, &redactor))])),
+			});
+		}
 		if redactor.redact_errors(&mut object) {
 			bytes = object.to_string().into_bytes();
 		}

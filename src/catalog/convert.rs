@@ -25,6 +25,7 @@ pub fn raw_to_entry(raw: RawCatalogEntry) -> CatalogEntry {
 		Some("image") => capabilities.push(ModelCapabilities::ImageGeneration),
 		Some("ocr") => capabilities.push(ModelCapabilities::Ocr),
 		Some("moderation") => capabilities.push(ModelCapabilities::Moderation),
+		Some("video") => capabilities.push(ModelCapabilities::VideoGeneration),
 		_ => {}
 	}
 

@@ -229,6 +229,12 @@ impl Router {
 		adapter.execute_moderation(request).await.map_err(Into::into)
 	}
 
+	pub async fn route_video(&self, mut request: crate::types::VideoRequestIR) -> Result<crate::types::VideoJob, anyhow::Error> {
+		let adapter = self.resolve_route(&request.model, Protocol::Videos, request.metadata.get("request_id").map(String::as_str))?;
+		request.model.model_id = adapter.upstream_model_id(&request.model);
+		adapter.execute_video(request).await.map_err(Into::into)
+	}
+
 	/// Sends a call on a stored object to the provider that keeps it.
 	pub async fn route_stored(&self, provider: &crate::types::ProviderConfig, call: crate::types::StoredCall) -> Result<crate::types::ByteStreamResponse, anyhow::Error> {
 		self.resolve_provider_route(provider, call.protocol)?.execute_stored(provider, call).await.map_err(Into::into)

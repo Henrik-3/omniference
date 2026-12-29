@@ -56,7 +56,7 @@ pub struct ServerSecurityConfig {
 	/// Body limit for `/api/anthropic/v1/messages`; Claude Code sessions with long histories or images exceed `max_body_bytes`.
 	pub max_messages_body_bytes: usize,
 	pub permissive_cors: bool,
-	/// Serves `/responses/{id}` and `/conversations`. Off by default: clients share the provider's key, so one that knows
+	/// Serves `/responses/{id}`, `/conversations` and `/videos`. Off by default: clients share the provider's key, so one that knows
 	/// an ID can read and delete what another client stored.
 	pub serve_stored_objects: bool,
 	pub allow_unauthenticated_public: bool,
@@ -418,7 +418,7 @@ fn openai_routes(security: &ServerSecurityConfig) -> Router<crate::skins::common
 		.route("/responses/input_tokens", post(crate::skins::openai::OpenAIResponsesSkin::handle_input_tokens))
 		.route("/moderations", post(crate::skins::OpenAIModerationsSkin::handle_moderations).layer(image_limit))
 		.route("/chat/moderations", post(crate::skins::OpenAIModerationsSkin::handle_chat_moderations))
-		.merge(if security.serve_stored_objects { stored_routes() } else { Router::new() })
+		.merge(if security.serve_stored_objects { stored_routes(image_limit) } else { Router::new() })
 		.route("/embeddings", post(crate::skins::OpenAIEmbeddingsSkin::handle_embeddings))
 		.route("/rerank", post(crate::skins::OpenAIRerankSkin::handle_rerank))
 		.route("/ocr", post(crate::skins::OpenAIOcrSkin::handle_ocr).layer(image_limit))
@@ -437,7 +437,7 @@ fn openai_routes(security: &ServerSecurityConfig) -> Router<crate::skins::common
 		.route("/audio/speech", post(crate::skins::OpenAIAudioSkin::handle_speech))
 }
 
-fn stored_routes() -> Router<crate::skins::common::context::SkinContext> {
+fn stored_routes(image_limit: DefaultBodyLimit) -> Router<crate::skins::common::context::SkinContext> {
 	use crate::skins::OpenAIStoredSkin;
 	Router::new()
 		// Not served, but `/responses/{id}` would take it for an ID.
@@ -452,6 +452,9 @@ fn stored_routes() -> Router<crate::skins::common::context::SkinContext> {
 		)
 		.route("/conversations/{id}/items", get(OpenAIStoredSkin::handle).post(OpenAIStoredSkin::handle))
 		.route("/conversations/{id}/items/{item}", get(OpenAIStoredSkin::handle).delete(OpenAIStoredSkin::handle))
+		.route("/videos", post(crate::skins::OpenAIVideosSkin::handle_create).layer(image_limit))
+		.route("/videos/{id}", get(OpenAIStoredSkin::handle).delete(OpenAIStoredSkin::handle))
+		.route("/videos/{id}/content", get(OpenAIStoredSkin::handle))
 }
 
 /// Composable Anthropic `/v1` skin router for embedding under any prefix (e.g., `/api/anthropic/v1`).

@@ -381,8 +381,55 @@ impl OmniferenceService {
 		.await
 	}
 
-	/// Reads or changes an object `provider_name` keeps (a stored response, a conversation). Nothing is recorded; see
-	/// [`Self::record_response`] for responses that ran in the background.
+	/// Starts a video job. Nothing is recorded, since a failed job is free: see [`Self::record_video`].
+	pub async fn video(&self, request: crate::types::VideoRequestIR) -> Result<crate::types::VideoJob, crate::adapters::InferenceError> {
+		self.router.route_video(request).await.map_err(crate::adapters::InferenceError::from_handler_error)
+	}
+
+	/// Records a completed video job. `finished` is the job as the provider reports it last; what it leaves out
+	/// (OpenRouter repeats neither length nor size) is read from `created`, the job as it was started. The host calls this
+	/// once per job, since every later poll reports the same. Returns `false`, recording nothing, unless this job completed.
+	/// A video of unknown length is recorded without a cost, unless its model has a price per request alone.
+	pub async fn record_video(
+		&self,
+		provider: &ProviderConfig,
+		model: &str,
+		(created, finished): (&crate::types::VideoJob, &serde_json::Value),
+		started_at: std::time::SystemTime,
+		metadata: std::collections::BTreeMap<String, String>,
+	) -> bool {
+		// A Veo job's ID says what was made, so one the client changed must not set the price.
+		let other_job = finished["id"].as_str().is_some_and(|id| id != created.id);
+		if finished["status"] != "completed" || other_job {
+			return false;
+		}
+		let usage = crate::catalog::UsageBreakdown {
+			requests: 1,
+			video: crate::adapters::common::video::usage(created, finished),
+			..Default::default()
+		};
+		let reported = provider.endpoint.reported_cost.as_ref().and_then(|config| config.read_body(finished)).map(|cost| cost.total);
+		let openrouter = || (provider.endpoint.kind == crate::types::ProviderKind::OpenRouter).then(|| crate::adapters::openrouter::usage_cost(finished)).flatten();
+		let mut recorder = self.native_usage_recorder(provider, Self::upstream_id(provider, model), None, metadata).await;
+		recorder.started_at = started_at;
+		recorder.service_tier = [finished.get("service_tier"), created.raw.get("service_tier"), created.requested.get("service_tier")]
+			.into_iter()
+			.flatten()
+			.find_map(|tier| tier.as_str())
+			.map(str::to_string);
+		if usage.video.is_none() {
+			recorder.pricing = recorder
+				.pricing
+				.filter(|pricing| pricing.optional.per_request.is_some() && pricing.optional.per_video_second.is_none() && pricing.optional.video_rates.is_empty());
+		}
+		// Zero in the reply that only queued the job is a placeholder.
+		let cost = reported.or_else(openrouter).or(created.provider_cost.filter(|cost| *cost > 0.0));
+		recorder.record(usage, cost, crate::middleware::cost::CostFinalization::Done);
+		true
+	}
+
+	/// Reads or changes an object `provider_name` keeps (a stored response, a conversation, a video job). Nothing is
+	/// recorded; see [`Self::record_response`] and [`Self::record_video`].
 	pub async fn stored(&self, provider_name: &str, call: crate::types::StoredCall) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
 		let provider = self
 			.get_provider(provider_name)
@@ -392,7 +439,8 @@ impl OmniferenceService {
 		self.router
 			.route_stored(&provider, call)
 			.await
-			.map_err(crate::adapters::InferenceError::from_handler_error)
+			.map_err(crate::adapters::InferenceError::from_handler_error)?
+			.fail_at_start()
 	}
 
 	/// Records the usage of a finished Responses object that was not relayed when it ran, which is how a `background`

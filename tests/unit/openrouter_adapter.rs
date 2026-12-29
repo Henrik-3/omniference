@@ -420,7 +420,7 @@ mod discovery {
 		assert!(models[2].capabilities.is_empty());
 		assert_eq!(
 			upstream.requests()[0].uri,
-			"/v1/models/user?output_modalities=text%2Cembeddings%2Crerank%2Cdecisions%2Ctranscription%2Cspeech"
+			"/v1/models/user?output_modalities=text%2Cembeddings%2Crerank%2Cdecisions%2Ctranscription%2Cspeech%2Cvideo"
 		);
 		assert_eq!(upstream.requests()[0].header("x-title"), Some("Omniference"));
 		assert_eq!(upstream.requests()[0].header("http-referer"), Some("https://github.com/Henrik-3/omniference"));
@@ -471,6 +471,18 @@ mod discovery {
 
 		let ids: Vec<_> = models.iter().map(|model| model.name.as_str()).collect();
 		assert_eq!(ids, ["acme/chat", "acme/both", "acme/unlisted", "acme/empty"]);
+	}
+
+	#[tokio::test]
+	async fn a_video_model_keeps_token_prices_only_when_it_writes_text() {
+		let model = |id: &str, output: serde_json::Value, price: &str| json!({"id": id, "name": id, "pricing": {"prompt": price, "completion": price}, "architecture": {"input_modalities": ["text"], "output_modalities": output}, "supported_parameters": ["tools"]});
+		let upstream = FakeUpstream::sequence(vec![Reply::json(json!({
+			"data": [model("acme/omni", json!(["text", "video"]), "0.000001"), model("acme/omni-free", json!(["text", "video"]), "0"), model("acme/video", json!(["video"]), "0")]
+		}))])
+		.await;
+		let models = OpenRouterAdapter.discover_models("openrouter", &endpoint(upstream.base_url())).await.unwrap();
+		let priced: Vec<_> = models.iter().map(|model| (model.model_type(), model.pricing.is_some())).collect();
+		assert_eq!(priced, [("chat", true), ("chat", false), ("video", false)]);
 	}
 
 	#[tokio::test]

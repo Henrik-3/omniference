@@ -439,7 +439,7 @@ async fn stored_objects_are_served_only_when_the_host_says_so() {
 	let mut upstream = FakeUpstream::always(Reply::json(json!({"id": "resp_1"}))).await;
 	let (_, service, _) = app(vec![provider("openai", ProviderKind::OpenAI, upstream.base_url())]).await;
 	let closed = OmniferenceServer::with_service(service).app();
-	for (method, uri) in [("GET", "/v1/responses/resp_1"), ("DELETE", "/v1/responses/resp_1"), ("POST", "/v1/responses/resp_1/cancel"), ("POST", "/v1/conversations"), ("GET", "/api/openai/v1/conversations/conv_1/items")] {
+	for (method, uri) in [("GET", "/v1/responses/resp_1"), ("DELETE", "/v1/responses/resp_1"), ("POST", "/v1/responses/resp_1/cancel"), ("POST", "/v1/conversations"), ("GET", "/api/openai/v1/conversations/conv_1/items"), ("POST", "/v1/videos"), ("GET", "/v1/videos/video_1/content")] {
 		assert_eq!(call(&closed, method, uri, None, None).await.0, StatusCode::NOT_FOUND, "{method} {uri}");
 	}
 	assert!(upstream.requests_to("/v1/responses/resp_1").is_empty());

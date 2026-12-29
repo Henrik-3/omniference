@@ -1,3 +1,5 @@
+mod videos;
+
 use crate::{
 	adapters::common::extra_body::strip_other_models,
 	adapters::common::http::{provider_request, read_json_limited},
@@ -42,9 +44,9 @@ fn attributed(endpoint: &ProviderEndpoint) -> ProviderEndpoint {
 
 /// Output modalities listed by discovery: `/models/user` returns text models only by default. OpenRouter serves
 /// decision (System One), transcription and speech models itself. Image models come from `/v1/images/models` instead.
-const DISCOVERED_MODALITIES: &str = "text,embeddings,rerank,decisions,transcription,speech";
+const DISCOVERED_MODALITIES: &str = "text,embeddings,rerank,decisions,transcription,speech,video";
 
-fn usage_cost(value: &Value) -> Option<f64> {
+pub(crate) fn usage_cost(value: &Value) -> Option<f64> {
 	value.get("usage").and_then(|usage| OpenRouterDialect.usage_cost(usage)).map(|cost| cost.total)
 }
 
@@ -81,7 +83,12 @@ impl ChatAdapter for OpenRouterAdapter {
 				discovered.capabilities = capabilities.capabilities;
 				discovered.context_length = capabilities.context_length;
 				discovered.max_tokens = capabilities.max_tokens;
-				discovered.pricing = self.live_pricing(&model.pricing);
+				// The token prices of a model that only makes videos are listed as 0, which would make it free; the catalog
+				// has its price per second.
+				let video = discovered.capabilities.contains(&ModelCapabilities::VideoGeneration);
+				let live = self.live_pricing(&model.pricing);
+				let writes = discovered.output_modalities.contains(&Modality::Text);
+				discovered.pricing = live.filter(|live| !video || (writes && (live.input > 0.0 || live.output > 0.0)));
 				discovered
 			})
 			.collect();
@@ -111,6 +118,20 @@ impl ChatAdapter for OpenRouterAdapter {
 	async fn execute_speech(&self, mut request: crate::types::SpeechRequestIR) -> Result<crate::types::ByteStreamResponse, AdapterError> {
 		attribute(&mut request.model.provider);
 		crate::adapters::openai::endpoints::speech(request).await
+	}
+
+	async fn execute_video(&self, mut request: crate::types::VideoRequestIR) -> Result<crate::types::VideoJob, AdapterError> {
+		attribute(&mut request.model.provider);
+		videos::create(request).await
+	}
+
+	async fn execute_stored(&self, provider: &crate::types::ProviderConfig, call: crate::types::StoredCall) -> Result<crate::types::ByteStreamResponse, AdapterError> {
+		let mut provider = provider.clone();
+		attribute(&mut provider);
+		match call.protocol {
+			crate::types::Protocol::Videos => videos::call(&provider, call).await,
+			_ => crate::adapters::openai::endpoints::stored(&provider, call).await,
+		}
 	}
 
 	async fn execute_completion(&self, mut request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, AdapterError> {
@@ -279,6 +300,10 @@ impl OpenRouterAdapter {
 				"speech" => {
 					capabilities.capabilities.push(ModelCapabilities::TextToSpeech);
 					capabilities.output_modalities.push(Modality::Audio);
+				}
+				"video" => {
+					capabilities.capabilities.push(ModelCapabilities::VideoGeneration);
+					capabilities.output_modalities.push(Modality::Video);
 				}
 				_ => {}
 			}

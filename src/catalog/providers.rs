@@ -99,6 +99,8 @@ pub enum Protocol {
 	StoredResponses,
 	/// The OpenAI Conversations API (`/v1/conversations`).
 	Conversations,
+	/// Video generation jobs in OpenAI's shape (`/v1/videos`): create, poll, download, delete.
+	Videos,
 }
 
 impl Protocol {
@@ -106,7 +108,7 @@ impl Protocol {
 	/// In the order an endpoint that does not serve a request's own decision protocol picks one.
 	pub const DECISIONS: [Self; 2] = [Self::Decisions, Self::SystemOne];
 	/// The routes besides chat and decisions; each has one wire format.
-	pub const MEDIA: [Self; 15] = [
+	pub const MEDIA: [Self; 16] = [
 		Self::Embeddings,
 		Self::Rerank,
 		Self::Images,
@@ -122,8 +124,9 @@ impl Protocol {
 		Self::RerankV2,
 		Self::StoredResponses,
 		Self::Conversations,
+		Self::Videos,
 	];
-	pub const ALL: [Self; 20] = [
+	pub const ALL: [Self; 21] = [
 		Self::Chat,
 		Self::Responses,
 		Self::Messages,
@@ -144,6 +147,7 @@ impl Protocol {
 		Self::RerankV2,
 		Self::StoredResponses,
 		Self::Conversations,
+		Self::Videos,
 	];
 
 	/// The protocols a model of `model_type` ([`crate::types::DiscoveredModel::model_type`]) is reached through.
@@ -158,6 +162,7 @@ impl Protocol {
 			"transcription" => &[Self::Transcriptions, Self::Translations],
 			"speech" => &[Self::Speech],
 			"ocr" => &[Self::Ocr],
+			"video" => &[Self::Videos],
 			"moderation" => &[Self::Moderations, Self::ChatModerations],
 			_ => &[],
 		}
@@ -187,6 +192,7 @@ impl Protocol {
 			Self::RerankV2 => "/v2/rerank",
 			Self::StoredResponses => "/v1/responses/{id}",
 			Self::Conversations => "/v1/conversations",
+			Self::Videos => "/v1/videos",
 		}
 	}
 

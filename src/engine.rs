@@ -161,7 +161,12 @@ impl OmniferenceEngine {
 		self.service.moderation(request).await
 	}
 
-	/// Reads or changes an object a provider keeps, such as a stored response or a conversation.
+	/// Starts a video job, which [`Self::stored`] polls, downloads and deletes.
+	pub async fn video(&self, request: crate::types::VideoRequestIR) -> Result<crate::types::VideoJob, crate::adapters::InferenceError> {
+		self.service.video(request).await
+	}
+
+	/// Reads or changes an object a provider keeps, such as a stored response, a conversation or a video job.
 	pub async fn stored(&self, provider_name: &str, call: crate::types::StoredCall) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
 		self.service.stored(provider_name, call).await
 	}

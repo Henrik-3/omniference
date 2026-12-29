@@ -429,29 +429,88 @@ pub struct CompletionRequestIR {
 	pub metadata: BTreeMap<String, String>,
 }
 
-/// A call on an object the provider keeps: a stored response, a conversation or its items. It names no model, only the
+/// The image a video starts from.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum VideoInput {
+	/// An uploaded file, sent on as one.
+	File(super::ImageInput),
+	/// A `data:` or HTTP(S) URL.
+	Url(String),
+}
+
+/// A request for a video job in OpenAI's shape. `raw_request` holds the client's body or form fields; providers with that
+/// shape get them with `model` rewritten and the set typed fields written over them.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VideoRequestIR {
+	pub model: ModelRef,
+	/// Empty for a model that makes a video from an image alone.
+	#[serde(default)]
+	pub prompt: String,
+	#[serde(default)]
+	pub seconds: Option<u32>,
+	/// `WIDTHxHEIGHT`.
+	#[serde(default)]
+	pub size: Option<String>,
+	#[serde(default)]
+	pub input: Option<VideoInput>,
+	/// The client sent a form; it is forwarded as one, since some servers take nothing else.
+	#[serde(default)]
+	pub form: bool,
+	#[serde(default)]
+	pub raw_request: Option<serde_json::Map<String, serde_json::Value>>,
+	#[serde(default)]
+	pub metadata: BTreeMap<String, String>,
+}
+
+/// The job a provider started, as an OpenAI `video` object: `id`, `status` (`queued`, `in_progress`, `completed`,
+/// `failed`) and what the provider adds. It is polled, downloaded and deleted through [`StoredCall`]s to `Videos`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VideoJob {
+	pub id: String,
+	pub raw: serde_json::Value,
+	/// The cost the provider reported when it took the job, for [`crate::service::OmniferenceService::record_video`].
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub provider_cost: Option<f64>,
+	/// What the request asked for (`seconds`, `size`, `resolution`, `generate_audio`, `service_tier`), as far as a reply may leave it out.
+	#[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+	pub requested: serde_json::Map<String, serde_json::Value>,
+}
+
+/// A call on an object the provider keeps: a stored response, a conversation or its items, a video job. It names no model, only the
 /// object, so the caller has to know which provider keeps it.
 #[derive(Clone, Debug)]
 pub struct StoredCall {
-	/// [`crate::types::Protocol::StoredResponses`] or [`crate::types::Protocol::Conversations`].
+	/// [`crate::types::Protocol::StoredResponses`], [`crate::types::Protocol::Conversations`] or
+	/// [`crate::types::Protocol::Videos`].
 	pub protocol: crate::types::Protocol,
 	pub method: axum::http::Method,
-	/// The path below `/v1/responses` or `/v1/conversations`, unescaped: `["resp_1", "cancel"]`.
+	/// The path below `/v1/responses`, `/v1/conversations` or `/v1/videos`, unescaped: `["resp_1", "cancel"]`.
 	pub path: Vec<String>,
 	pub query: Option<String>,
 	pub body: Option<serde_json::Value>,
 }
 
 impl StoredCall {
-	/// Whether the call asks for an event stream: a background response resumed with `?stream=true`, in any spelling
-	/// that servers built on FastAPI take.
+	/// `GET /v1/videos/{id}/content`.
+	#[must_use]
+	pub fn is_video_download(&self) -> bool {
+		self.protocol == crate::types::Protocol::Videos && matches!(self.path.as_slice(), [_, content] if content == "content")
+	}
+
+	/// Whether the reply is relayed as it arrives: a background response resumed with `?stream=true`, in any spelling
+	/// that servers built on FastAPI take, or a video.
 	#[must_use]
 	pub fn streams(&self) -> bool {
 		let reads_response = self.protocol == crate::types::Protocol::StoredResponses && self.method == axum::http::Method::GET && self.path.len() == 1;
-		reads_response && self.query.as_deref().is_some_and(|query| {
-			let flag = |pair: &str| pair.strip_prefix("stream=").map(str::to_ascii_lowercase);
-			query.split('&').filter_map(flag).any(|value| matches!(value.as_str(), "true" | "1" | "yes" | "on" | "t" | "y"))
-		})
+		let asked = reads_response
+			&& self.query.as_deref().is_some_and(|query| {
+				let flag = |pair: &str| pair.strip_prefix("stream=").map(str::to_ascii_lowercase);
+				query
+					.split('&')
+					.filter_map(flag)
+					.any(|value| matches!(value.as_str(), "true" | "1" | "yes" | "on" | "t" | "y"))
+			});
+		self.is_video_download() || asked
 	}
 }
 

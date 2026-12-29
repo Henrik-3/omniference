@@ -32,6 +32,21 @@ pub struct UsageBreakdown {
 	/// Document pages read by OCR.
 	#[serde(default, skip_serializing_if = "is_zero")]
 	pub pages: u32,
+	/// The video a request generated.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub video: Option<VideoUsage>,
+}
+
+/// What a generated video is billed by.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct VideoUsage {
+	pub seconds: f64,
+	/// The short side (`720p`, `1080p`) or `4k`, when known.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub resolution: Option<String>,
+	/// Whether it has sound, when known.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub audio: Option<bool>,
 }
 
 fn is_zero(count: &u32) -> bool {
@@ -76,7 +91,17 @@ impl ResolvedRates {
 			unit_rates.push(&mut self.optional.per_audio_second);
 		}
 		if all {
-			unit_rates.extend([&mut self.optional.per_request, &mut self.optional.per_search, &mut self.optional.per_page]);
+			unit_rates.extend([
+				&mut self.optional.per_request,
+				&mut self.optional.per_search,
+				&mut self.optional.per_page,
+			]);
+		}
+		if all || modalities.contains(&Modality::Video) {
+			unit_rates.push(&mut self.optional.per_video_second);
+			for rate in &mut self.optional.video_rates {
+				rate.per_second *= factor;
+			}
 		}
 		for rate in unit_rates {
 			*rate = rate.map(|rate| rate * factor);
@@ -282,6 +307,9 @@ impl OptionalRates {
 				return Err(PricingError::InvalidRate(name));
 			}
 		}
+		if self.video_rates.iter().any(|rate| !rate.per_second.is_finite() || rate.per_second < 0.0) {
+			return Err(PricingError::InvalidRate("video_rates"));
+		}
 		Ok(())
 	}
 }
@@ -362,6 +390,15 @@ pub fn compute(pricing: Option<&ModelPricing>, usage: &UsageBreakdown, started_a
 	} else {
 		0.0
 	};
+	let video = match &usage.video {
+		Some(video) => match rates.optional.video_second(video) {
+			Some(rate) => video.seconds * rate,
+			// A model priced per video alone; the length is informational.
+			None if rates.optional.per_request.is_some() && rates.optional.video_rates.is_empty() => 0.0,
+			None => return Err(CostSkip::MissingRate { class: "per_video_second" }),
+		},
+		None => 0.0,
+	};
 	// Unit charges are input-side, so they count toward the prompt cost. A request fee is optional
 	// because every non-chat call reports one request.
 	let units = usage.input_audio_seconds * audio_second_rate
@@ -396,7 +433,8 @@ pub fn compute(pricing: Option<&ModelPricing>, usage: &UsageBreakdown, started_a
 	});
 	let completion = millionths(output_tokens, output_rate)
 		+ millionths(output_text, output_text_rate.unwrap_or(0.0))
-		+ millionths(usage.output_audio_tokens, output_audio_rate.unwrap_or(0.0));
+		+ millionths(usage.output_audio_tokens, output_audio_rate.unwrap_or(0.0))
+		+ video;
 
 	let total = prompt + completion + reasoning_cost.unwrap_or(0.0);
 

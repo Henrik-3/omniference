@@ -118,7 +118,7 @@ fn coarse_modalities(values: Option<&Value>) -> Vec<String> {
 	kinds
 }
 
-// shortcut: per-image and per-output-second prices and batch multipliers are not read: the pricing
+// shortcut: per-image prices and batch multipliers are not read: the pricing
 // model has no such rates; map them when it does (batch: HEN-145).
 fn v2_cost(cost: &Value) -> RawCost {
 	let side = |pointer: &str| token_priced(cost, pointer);
@@ -148,6 +148,8 @@ fn v2_cost(cost: &Value) -> RawCost {
 				output_audio: price(side("/audio/output")),
 				per_audio_second: unit_price("/audio/input", "second").or_else(|| unit_price("/audio/input", "minute").map(|per_minute| per_minute / 60.0)),
 				per_character: unit_price("/text/input", "character").map(|per_million| per_million / 1_000_000.0),
+				per_video_second: unit_price("/video/output", "second"),
+				video_rates: video_rates(cost),
 				per_search: cost.pointer("/web_search/price").and_then(Value::as_f64).map(|per_thousand| per_thousand / 1000.0),
 				..super::schema::OptionalRates::default()
 			},
@@ -165,12 +167,49 @@ fn v2_cost(cost: &Value) -> RawCost {
 		raw.rates.optional.input_audio,
 		raw.rates.optional.per_audio_second,
 		raw.rates.optional.per_character,
+		raw.rates.optional.per_video_second,
 	];
 	if raw.rates.input.is_some() || raw.rates.output.is_some() || other_rates.iter().any(Option::is_some) {
 		raw.rates.input.get_or_insert(0.0);
 		raw.rates.output.get_or_insert(0.0);
 	}
 	raw
+}
+
+/// Overrides of the price per generated second whose conditions are only resolution, sound and length.
+// shortcut: overrides by `mode`, `quality` or with an input video are skipped, so such requests are priced at the base rate;
+// read them when requests of those models carry the same fields.
+fn video_rates(cost: &Value) -> Vec<super::schema::VideoRate> {
+	let overrides = cost
+		.pointer("/video/output")
+		.filter(|side| side.get("unit").and_then(Value::as_str) == Some("second"))
+		.and_then(|side| side.get("overrides")?.as_array());
+	overrides
+		.into_iter()
+		.flatten()
+		.filter_map(|over| {
+			let per_second = over.get("price")?.as_f64()?;
+			let (mut resolutions, mut audio, mut seconds) = (vec![None], None, None);
+			// The conditions are fields of `when`, or of the items of its `all`.
+			let when = over.get("when")?;
+			let groups = when.get("all").and_then(Value::as_array).map_or(std::slice::from_ref(when), Vec::as_slice);
+			for (name, condition) in groups.iter().filter_map(Value::as_object).flatten() {
+				match name.as_str() {
+					"resolution" => {
+						let wanted = condition.get("in").and_then(Value::as_array).cloned().or_else(|| Some(vec![condition.get("equals")?.clone()]))?;
+						resolutions = wanted.iter().map(|value| Some(Some(crate::adapters::common::video::resolution_name(value.as_str()?)))).collect::<Option<_>>()?;
+					}
+					// `/v1/videos` has no field for an input video.
+					"input_video" if condition.get("equals") == Some(&Value::Bool(false)) => {}
+					"generate_audio" => audio = Some(condition.get("equals")?.as_bool()?),
+					"duration" => seconds = Some(condition.get("equals")?.as_f64()?),
+					_ => return None,
+				}
+			}
+			Some(resolutions.into_iter().map(move |resolution| super::schema::VideoRate { resolution, audio, seconds, per_second }))
+		})
+		.flatten()
+		.collect()
 }
 
 /// The prices at `pointer` when they are per token.

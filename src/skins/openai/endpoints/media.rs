@@ -383,7 +383,7 @@ fn text_only<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option
 }
 
 /// Multipart edits carry `n` as text, JSON generations as a number.
-fn number_or_string<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<u32>, D::Error> {
+pub(super) fn number_or_string<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<u32>, D::Error> {
 	match Option::<Value>::deserialize(deserializer)? {
 		None | Some(Value::Null) => Ok(None),
 		Some(Value::Number(number)) => number

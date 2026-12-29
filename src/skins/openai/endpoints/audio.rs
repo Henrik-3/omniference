@@ -175,16 +175,21 @@ async fn read_multipart(multipart: Result<Multipart, axum::extract::multipart::M
 			});
 			continue;
 		}
-		let text = Value::String(String::from_utf8_lossy(&bytes).into_owned());
-		match fields.get_mut(&name) {
-			Some(Value::Array(items)) => items.push(text),
-			Some(existing) => *existing = Value::Array(vec![existing.take(), text]),
-			None => {
-				fields.insert(name, text);
-			}
-		}
+		insert_text(&mut fields, name, &bytes);
 	}
 	Ok((fields, audio))
+}
+
+/// Adds a form's text part; a repeated name collects its values in an array.
+pub(super) fn insert_text(fields: &mut Map<String, Value>, name: String, bytes: &[u8]) {
+	let text = Value::String(String::from_utf8_lossy(bytes).into_owned());
+	match fields.get_mut(&name) {
+		Some(Value::Array(items)) => items.push(text),
+		Some(existing) => *existing = Value::Array(vec![existing.take(), text]),
+		None => {
+			fields.insert(name, text);
+		}
+	}
 }
 
 /// Streams the provider body with its content type. A mid-stream failure becomes an OpenAI error
