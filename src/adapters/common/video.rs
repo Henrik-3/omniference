@@ -62,11 +62,11 @@ fn is_name(size: &str) -> bool {
 	size.strip_suffix(['p', 'P', 'k', 'K']).is_some_and(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-/// Whether a size alone names its resolution: 16:9 or 9:16, give or take the padding, with a standard short side.
+/// Whether a size alone names its resolution: 16:9 or 9:16, give or take the padding, with a short side videos are sold by.
 fn is_standard(size: &str) -> bool {
 	let Some((width, height)) = dimensions(size) else { return false };
 	let (long, short) = (f64::from(width.max(height)), f64::from(width.min(height)));
-	(long / short - 16.0 / 9.0).abs() < 0.05 && resolution(size).is_some_and(|name| STANDARD_SIDES.iter().any(|side| normalized(&format!("{side}p")) == name))
+	(long / short - 16.0 / 9.0).abs() < 0.05 && resolution(size).is_some_and(|name| STANDARD_SIDES.iter().chain(&[576, 768]).any(|side| normalized(&format!("{side}p")) == name))
 }
 
 /// `720p`, `1080p`, `2k` or `4k` for `WIDTHxHEIGHT` or `WIDTH*HEIGHT`. A short side moved to the codec's grid of 16 pixels (1088, 704) counts
