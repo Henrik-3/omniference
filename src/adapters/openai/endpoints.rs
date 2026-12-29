@@ -887,13 +887,16 @@ fn relay(
 		let mut body_ended = false;
 		// The failure of a completion, held back because its usage may come in a later event.
 		let mut failed: Option<InferenceError> = None;
-		let mut late_usage_until = None;
+		// What is left of the wait for late usage. Only waiting for the server counts, not a client that reads slowly.
+		let mut late_usage: Option<std::time::Duration> = None;
 		while !body_ended {
-			let late_usage = late_usage_until.map(|until: tokio::time::Instant| until.saturating_duration_since(tokio::time::Instant::now()));
 			if late_usage.is_some_and(|left| left.is_zero()) {
 				break;
 			}
-			let chunk = match next_chunk(&mut response, [late_usage, timeout].into_iter().flatten().min()).await {
+			let waiting = tokio::time::Instant::now();
+			let chunk = next_chunk(&mut response, [late_usage, timeout].into_iter().flatten().min()).await;
+			late_usage = late_usage.map(|left| left.saturating_sub(waiting.elapsed()));
+			let chunk = match chunk {
 				Ok(Some(chunk)) => chunk,
 				Ok(None) if sse => {
 					body_ended = true;
@@ -901,7 +904,7 @@ fn relay(
 				}
 				Ok(None) => return,
 				// The reply is whole, only its usage or `[DONE]` never came.
-				Err(_) if failed.is_none() && late_usage_until.is_some() => return,
+				Err(_) if failed.is_none() && late_usage.is_some() => return,
 				Err(error) => {
 					yield ByteStreamEvent::Error(failed.unwrap_or_else(|| error.into()));
 					return;
@@ -935,7 +938,7 @@ fn relay(
 				let reading = data.as_ref().map(&mut read).unwrap_or_default();
 				finished |= reading.finished;
 				if reading.finished && end == StreamEnd::Marked {
-					late_usage_until.get_or_insert_with(|| tokio::time::Instant::now() + LATE_USAGE_TIMEOUT);
+					late_usage.get_or_insert(LATE_USAGE_TIMEOUT);
 				}
 				let counted = reading.usage.is_some();
 				if let Some(usage) = reading.usage {
@@ -958,7 +961,7 @@ fn relay(
 						return;
 					}
 					failed = Some(error);
-					late_usage_until.get_or_insert_with(|| tokio::time::Instant::now() + LATE_USAGE_TIMEOUT);
+					late_usage.get_or_insert(LATE_USAGE_TIMEOUT);
 					continue;
 				}
 				if !reading.hidden {
