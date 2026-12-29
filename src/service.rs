@@ -399,6 +399,7 @@ impl OmniferenceService {
 	/// response ends. Reading it again reports the same usage again, so the host calls this once per response. Returns
 	/// `false`, recording nothing, while the response runs or has no usage or reported cost. Web searches of a model without a search price are
 	/// counted but not charged, so that the tokens still are.
+	/// Like [`Self::record_unit_usage`], it must not be called while a guard of the provider manager is held.
 	pub async fn record_response(
 		&self,
 		provider: &ProviderConfig,
@@ -444,7 +445,8 @@ impl OmniferenceService {
 	}
 
 	/// Records usage and cost for a non-streaming, non-chat request: provider-reported cost is
-	/// authoritative, otherwise catalog pricing applies. Mirrors `CostMiddleware` finalization.
+	/// authoritative, otherwise catalog pricing applies. Mirrors `CostMiddleware` finalization. Reads
+	/// [`Self::provider_manager`], so clone the provider out of it and drop its guard first.
 	pub async fn record_unit_usage(
 		&self,
 		provider: &ProviderConfig,
@@ -467,7 +469,8 @@ impl OmniferenceService {
 		};
 		let public = |name: &str| models.iter().find(|entry| entry.public_id() == name);
 		let entry = public(native).or_else(|| public(model)).or_else(|| models.iter().find(|entry| entry.id == native));
-		entry.map_or(model, |entry| entry.id.as_str())
+		let entry = entry.or_else(|| models.iter().find(|entry| entry.id == model));
+		entry.map_or(native, |entry| entry.id.as_str())
 	}
 
 	/// The source model discovery found for the native ID `model`, for callers that only have the ID.
