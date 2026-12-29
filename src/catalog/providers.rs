@@ -93,6 +93,8 @@ pub enum Protocol {
 	Moderations,
 	/// Mistral moderation of a conversation (`/v1/chat/moderations`).
 	ChatModerations,
+	/// Cohere v2 rerank (`/v2/rerank`), outbound only: rerank requests arrive in [`Self::Rerank`] and are converted.
+	RerankV2,
 }
 
 impl Protocol {
@@ -100,7 +102,7 @@ impl Protocol {
 	/// In the order an endpoint that does not serve a request's own decision protocol picks one.
 	pub const DECISIONS: [Self; 2] = [Self::Decisions, Self::SystemOne];
 	/// The routes besides chat and decisions; each has one wire format.
-	pub const MEDIA: [Self; 12] = [
+	pub const MEDIA: [Self; 13] = [
 		Self::Embeddings,
 		Self::Rerank,
 		Self::Images,
@@ -113,8 +115,9 @@ impl Protocol {
 		Self::Fim,
 		Self::Moderations,
 		Self::ChatModerations,
+		Self::RerankV2,
 	];
-	pub const ALL: [Self; 17] = [
+	pub const ALL: [Self; 18] = [
 		Self::Chat,
 		Self::Responses,
 		Self::Messages,
@@ -132,6 +135,7 @@ impl Protocol {
 		Self::Fim,
 		Self::Moderations,
 		Self::ChatModerations,
+		Self::RerankV2,
 	];
 
 	/// The protocols a model of `model_type` ([`crate::types::DiscoveredModel::model_type`]) is reached through.
@@ -172,6 +176,7 @@ impl Protocol {
 			Self::Fim => "/v1/fim/completions",
 			Self::Moderations => "/v1/moderations",
 			Self::ChatModerations => "/v1/chat/moderations",
+			Self::RerankV2 => "/v2/rerank",
 		}
 	}
 

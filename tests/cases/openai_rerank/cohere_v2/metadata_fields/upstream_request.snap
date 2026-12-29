@@ -1,0 +1,41 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_rerank/cohere_v2/metadata_fields
+input_file: tests/cases/openai_rerank/cohere_v2/metadata_fields/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "documents": [
+          "Carson City",
+          "data: {\"year\":2021}\nimage: ワシントンの国会議事堂を正面から撮影した夕暮れの写真、観光客が階段に座っている\nmedia_type: film\nsource: {\"name\":\"Wikipedia\",\"url\":\"https://en.wikipedia.org/wiki/Washington\"}\ntitle: Washington, D.C.\ntype: document",
+          "authors: [{\"image\":\"https://example.com/a.png\",\"name\":\"A\"}]\ndata: An island\neditor: {\"image\":{\"url\":\"https://example.com/b.png\"},\"name\":\"B\"}\nfile_uri: gs://bucket/saipan.html\nmime_type: text/html\nparts: [{\"image\":\"https://example.com/c.png\",\"name\":\"harbour\"}]\nphotos: [{\"image_url\":\"https://example.com/d.png\"}]\ntitle: Saipan",
+          "body: text\nfile_uri: gs://b/r.pdf\nmime_type: application/pdf\ntitle: Report",
+          "content: text\nfile_id: f1\ntitle: Report\ntype: file",
+          "source: {\"type\":\"url\",\"url\":\"https://a.example/r.pdf\"}\ntitle: Report\ntype: document",
+          "data: holiday\ntitle: Clip\ntype: video",
+          "Washington, D.C.",
+          "",
+          "parts: [{\"title\":\"Intro\",\"type\":\"video\",\"url\":\"https://a.example/v\"}]\ntitle: Album",
+          "name: Q3 report\ntype: document\nurl: https://a.example/r",
+          "data: The quarterly report says profit rose.\nmime_type: application/pdf\nname: r.txt",
+          "Washington, D.C.",
+          "sections: [\"Profit rose.\",\"Costs fell.\"]\ntype: document\nurl: https://a.example/r",
+          "transcript: [{\"line\":\"Welcome to the talk\",\"start\":0}]\ntype: video\nurl: https://a.example/v",
+          "attachment: {\"file_id\":\"f1\",\"type\":\"file\"}\nbody: text\ntitle: Report",
+          "body: text\nsource: {\"file_uri\":\"gs://b/r.pdf\",\"mime_type\":\"application/pdf\"}\ntitle: Report"
+        ],
+        "model": "rerank-v5.0-pro",
+        "query": "What is the capital of the United States?"
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v2/rerank"
+    }
+  ]
+}

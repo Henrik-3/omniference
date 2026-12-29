@@ -1,0 +1,8 @@
+{
+	"model": "rerank-v5.0-pro",
+	"query": "What is the capital of the United States?",
+	"documents": [
+		"a"
+	],
+	"max_chunks_per_doc": 3
+}

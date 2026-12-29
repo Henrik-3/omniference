@@ -1,0 +1,27 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_rerank/bedrock_converse/return_documents
+input_file: tests/cases/openai_rerank/bedrock_converse/return_documents/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "api_version": 2,
+        "documents": [
+          "Carson City is the capital of Nevada.",
+          "Washington, D.C.",
+          "body: Saipan\ntitle: Capitals"
+        ],
+        "query": "What is the capital of the United States?"
+      },
+      "headers": {
+        "accept": "application/json",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/model/cohere.rerank-v3-5%3A0/invoke"
+    }
+  ]
+}

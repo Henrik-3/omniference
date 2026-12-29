@@ -1,0 +1,10 @@
+{
+	"model": "rerank-v5.0-pro",
+	"query": "fox",
+	"documents": [
+		{
+			"type": "image",
+			"b64_json": "iVBORw0KGgo="
+		}
+	]
+}

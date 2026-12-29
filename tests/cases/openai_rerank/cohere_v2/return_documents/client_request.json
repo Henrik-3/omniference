@@ -1,0 +1,16 @@
+{
+	"model": "rerank-v5.0-pro",
+	"query": "What is the capital of the United States?",
+	"documents": [
+		"Carson City is the capital of Nevada.",
+		{
+			"text": "Washington, D.C.",
+			"id": 7
+		},
+		{
+			"title": "Capitals",
+			"body": "Saipan"
+		}
+	],
+	"return_documents": true
+}

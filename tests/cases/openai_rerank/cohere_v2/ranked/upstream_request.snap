@@ -1,0 +1,28 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_rerank/cohere_v2/ranked
+input_file: tests/cases/openai_rerank/cohere_v2/ranked/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "documents": [
+          "Carson City is the capital of Nevada.",
+          "Washington, D.C. is the capital of the United States."
+        ],
+        "max_tokens_per_doc": 512,
+        "model": "rerank-v5.0-pro",
+        "query": "What is the capital of the United States?",
+        "top_n": 1
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v2/rerank"
+    }
+  ]
+}

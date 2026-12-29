@@ -1,0 +1,36 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_rerank/bedrock_converse/return_documents
+input_file: tests/cases/openai_rerank/bedrock_converse/return_documents/client_request.json
+---
+{
+  "body": {
+    "results": [
+      {
+        "document": {
+          "id": 7,
+          "text": "Washington, D.C."
+        },
+        "index": 1,
+        "relevance_score": 0.99
+      },
+      {
+        "document": {
+          "text": "Carson City is the capital of Nevada."
+        },
+        "index": 0,
+        "relevance_score": 0.2
+      },
+      {
+        "document": {
+          "body": "Saipan",
+          "title": "Capitals"
+        },
+        "index": 2,
+        "relevance_score": 0.1
+      }
+    ]
+  },
+  "content_type": "application/json",
+  "status": 200
+}

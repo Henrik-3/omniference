@@ -4,6 +4,7 @@ mod discovery;
 mod embeddings;
 mod images;
 mod request;
+mod rerank;
 mod stream;
 
 pub(crate) use images::generates_images;
@@ -35,6 +36,10 @@ impl ChatAdapter for BedrockAdapter {
 
 	async fn execute_image(&self, request: ImageRequestIR) -> Result<ImageResponse, AdapterError> {
 		images::execute(self, request).await
+	}
+
+	async fn execute_rerank(&self, request: RerankRequestIR) -> Result<RerankResponse, AdapterError> {
+		rerank::rerank(self, request).await
 	}
 
 	async fn execute_count_tokens(&self, ir: ChatRequestIR) -> Result<CountTokensResponse, AdapterError> {

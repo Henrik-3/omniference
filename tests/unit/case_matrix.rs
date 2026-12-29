@@ -125,7 +125,7 @@ pub(super) const INBOUNDS: [Inbound; 18] = [
 	Inbound {
 		name: "openai_rerank",
 		route: "/api/openai/v1/rerank",
-		providers: &["openai_compat", "openrouter"],
+		providers: &["openai_compat", "openrouter", "bedrock_converse", "cohere_v2"],
 		scenarios: &["ranked", "return_documents", "upstream_error"],
 	},
 	Inbound {
@@ -346,6 +346,8 @@ pub(super) fn provider_kind(provider: &str) -> ProviderKind {
 		"bedrock_converse" => ProviderKind::Bedrock,
 		// An openai_compat endpoint that lists the `systemone` protocol (`provider_config`).
 		"system_one" => ProviderKind::Custom("system_one".into()),
+		// An openai_compat endpoint that lists only Cohere's v2 rerank.
+		"cohere_v2" => ProviderKind::Custom("cohere_v2".into()),
 		other => panic!("unknown provider directory `{other}`"),
 	}
 }
@@ -358,7 +360,7 @@ fn adapter_for(kind: ProviderKind) -> Arc<dyn ChatAdapter> {
 		ProviderKind::Anthropic => Arc::new(AnthropicAdapter),
 		ProviderKind::Google => Arc::new(GeminiAdapter),
 		ProviderKind::Bedrock => Arc::new(BedrockAdapter),
-		ProviderKind::Custom(name) if name == "system_one" => Arc::new(OpenAIAdapter),
+		ProviderKind::Custom(name) if name == "system_one" || name == "cohere_v2" => Arc::new(OpenAIAdapter),
 		other => panic!("no adapter for {other:?}"),
 	}
 }
@@ -461,6 +463,7 @@ pub(super) async fn start_upstream(kind: ProviderKind, native: String, upstream:
 fn provider_config(kind: ProviderKind, base_url: String, vendor: Option<String>) -> ProviderConfig {
 	let (kind, protocols) = match kind {
 		ProviderKind::Custom(name) if name == "system_one" => (ProviderKind::OpenAICompat, vec![Protocol::SystemOne]),
+		ProviderKind::Custom(name) if name == "cohere_v2" => (ProviderKind::OpenAICompat, vec![Protocol::RerankV2]),
 		ProviderKind::OpenAICompat => (ProviderKind::OpenAICompat, Protocol::MEDIA.to_vec()),
 		kind => (kind, Vec::new()),
 	};

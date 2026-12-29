@@ -1,0 +1,17 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_rerank/cohere_v2/rank_fields_not_a_list
+input_file: tests/cases/openai_rerank/cohere_v2/rank_fields_not_a_list/client_request.json
+---
+{
+  "body": {
+    "error": {
+      "code": "invalid_request",
+      "message": "The inference request is invalid",
+      "param": null,
+      "type": "inference_error"
+    }
+  },
+  "content_type": "application/json",
+  "status": 400
+}

@@ -1,0 +1,14 @@
+{
+	"model": "rerank-v3.5",
+	"query": "fox",
+	"documents": [
+		{
+			"content": [
+				{
+					"type": "input_file",
+					"file_id": "file_1"
+				}
+			]
+		}
+	]
+}

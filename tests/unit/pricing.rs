@@ -722,6 +722,15 @@ fn missing_unit_rate_skips_cost_but_request_fee_is_optional() {
 		..UsageBreakdown::default()
 	};
 	assert_eq!(compute(Some(&base()), &request, noon(), None).unwrap().total, base().input);
+	let reranked = UsageBreakdown { searches: 1, ..request.clone() };
+	assert_eq!(compute(Some(&base()), &reranked, noon(), None).unwrap().total, base().input);
+	assert!(compute(Some(&ModelPricing { input: 0.0, ..base() }), &reranked, noon(), None).is_err(), "no token price either");
+	for unpriced in [UsageBreakdown { input_tokens: 0, ..reranked.clone() }, UsageBreakdown { requests: 0, ..reranked }] {
+		assert_eq!(
+			compute(Some(&base()), &unpriced, noon(), None).unwrap_err(),
+			omniference::catalog::CostSkip::MissingRate { class: "per_search" }
+		);
+	}
 }
 
 #[test]

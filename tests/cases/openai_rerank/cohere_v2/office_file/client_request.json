@@ -1,0 +1,7 @@
+{
+	"model": "rerank-v5.0-pro",
+	"query": "fox",
+	"documents": [
+		"data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,UEsDBA=="
+	]
+}

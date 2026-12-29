@@ -70,8 +70,15 @@ struct WireEmbedding {
 
 /// Posts to `{base}/v1/rerank`, which Jina, vLLM and Cohere v1 serve. Usage
 /// is `usage.total_tokens` (else vLLM/Cohere `meta.billed_units` or `meta.tokens`) and/or search units
-/// (`meta.billed_units.search_units` on Cohere).
+/// (`meta.billed_units.search_units` on Cohere). An endpoint that lists only Cohere's v2 gets `{base}/v2/rerank`.
 pub(crate) async fn rerank(request: RerankRequestIR) -> Result<RerankResponse, AdapterError> {
+	let route = request.model.provider.route(Protocol::Rerank);
+	if route.is_some_and(|route| route.outbound == Some(Protocol::RerankV2)) {
+		let mut body = rerank_v2_body(&request)?;
+		body.insert("model".into(), json!(request.model.model_id));
+		let (value, provider_cost) = send(&request.model, Protocol::RerankV2.path(), |call| call.json(&body)).await?;
+		return rerank_response(with_requested_documents(value, &request), provider_cost);
+	}
 	let mut body = request.raw_request.unwrap_or_default();
 	strip_other_models(&mut body);
 	body.insert("query".into(), json!(request.query));
@@ -80,7 +87,277 @@ pub(crate) async fn rerank(request: RerankRequestIR) -> Result<RerankResponse, A
 	set_if_some(&mut body, "return_documents", request.return_documents.map(Value::from));
 	body.insert("model".into(), json!(request.model.model_id));
 	let (value, provider_cost) = send(&request.model, "v1/rerank", |call| call.json(&body)).await?;
-	let value = bare_rerank_results(value);
+	rerank_response(bare_rerank_results(value), provider_cost)
+}
+
+/// The request in Cohere's v2 body, without `model`. v2 takes only text documents, has no `return_documents` or
+/// `rank_fields`, and limits documents in tokens instead of chunks.
+pub(crate) fn rerank_v2_body(request: &RerankRequestIR) -> Result<Map<String, Value>, AdapterError> {
+	let mut body = request.raw_request.clone().unwrap_or_default();
+	strip_other_models(&mut body);
+	body.retain(|_, value| !value.is_null());
+	body.remove("model");
+	body.remove("return_documents");
+	let rank_fields = body.remove("rank_fields").map(Option::<Vec<String>>::deserialize).transpose();
+	let rank_fields = rank_fields.map_err(|_| AdapterError::invalid("`rank_fields` must be a list of field names"))?.flatten().filter(|names| !names.is_empty());
+	if body.contains_key("max_chunks_per_doc") {
+		return Err(AdapterError::invalid("this rerank provider takes `max_tokens_per_doc` instead of `max_chunks_per_doc`"));
+	}
+	let documents = request
+		.documents
+		.iter()
+		.map(|document| document_text(document, rank_fields.as_deref()))
+		.collect::<Result<Vec<_>, _>>()?;
+	// The spans are offsets into the text that was sent, which the client has to know.
+	let spans = body.get("relevant_spans").is_some_and(|spans| spans["mode"] != "disabled");
+	if spans && request.documents.iter().zip(&documents).any(|(document, text)| !has_string(document, text)) {
+		return Err(AdapterError::invalid("`relevant_spans` needs documents that are ranked as one text, not as several fields"));
+	}
+	body.insert("query".into(), json!(request.query));
+	body.insert("documents".into(), json!(documents));
+	set_if_some(&mut body, "top_n", request.top_n.map(Value::from));
+	Ok(body)
+}
+
+/// A document as text: an object's `rank_fields`, else its `text` (what v1 ranks by default), else all fields; several
+/// fields become YAML lines, the form Cohere recommends for structured data. Fields that are `null` count as missing.
+fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<String, AdapterError> {
+	let only_text = || AdapterError::invalid("this rerank provider takes only text documents");
+	let fields = match document {
+		Value::String(text) if !holds_media(document) => return Ok(text.clone()),
+		Value::String(_) => return Err(only_text()),
+		Value::Object(fields) => fields,
+		_ => return Err(AdapterError::invalid("rerank documents must be strings or objects")),
+	};
+	let plain = |value: &Value| content_text(value).or_else(|| value.as_str().map(str::to_string)).unwrap_or_else(|| value.to_string());
+	// A record without a picture may hold an empty `image`.
+	let missing = |name: &str, value: &Value| value.is_null() || (matches!(name, "image" | "text") && is_blank(value));
+	// A blank `text` still counts when it is all there is to rank.
+	let blank = rank_fields.is_some() || fields.iter().all(|(name, value)| missing(name, value));
+	let missing = |name: &str, value: &Value| if name == "text" && blank { value.is_null() } else { missing(name, value) };
+	let field = |name: &str| fields.get_key_value(name).filter(|(name, value)| !missing(name, value));
+	let ranked: Vec<(&String, &Value)> = match rank_fields {
+		Some(names) => names.iter().filter_map(|name| field(name)).collect(),
+		None => field("text").map_or_else(|| fields.iter().filter(|(name, value)| !missing(name, value)).collect(), |text| vec![text]),
+	};
+	let whole = rank_fields.is_none() && field("text").is_none();
+	let record = whole && has_own_text(fields);
+	let media = |(name, value): &(&String, &Value)| {
+		let metadata = record && value.is_object() && !matches!(name.as_str(), "content" | "parts");
+		is_media_field(name, value) || if metadata { field_holds_media(name, &without_links(value)) } else { field_holds_media(name, value) }
+	};
+	if ranked.iter().any(media) || (whole && is_media_document(fields)) {
+		return Err(only_text());
+	}
+	match ranked.as_slice() {
+		[] => Err(AdapterError::invalid("a rerank document has none of the fields to rank by")),
+		[(_, value)] => Ok(plain(value)),
+		several => Ok(several.iter().map(|(name, value)| format!("{name}: {}", plain(value))).collect::<Vec<_>>().join("\n")),
+	}
+}
+
+/// Whether a whole document is a file. A record with text of its own names the file it came from as metadata, so it is
+/// judged without that link; the file's own bytes still count.
+fn is_media_document(fields: &Map<String, Value>) -> bool {
+	let mut fields = fields.clone();
+	if has_own_text(&fields) {
+		let word = |name: &str, value: &Value| INLINE_FIELDS.contains(&name) && value.as_str().is_some_and(|text| text.len() <= 100 || !is_base64(text));
+		fields.retain(|name, value| !is_file_link(name, value) && !word(name, value));
+		for (name, value) in &mut fields {
+			if value.is_object() && !matches!(name.as_str(), "content" | "parts") {
+				*value = without_links(value);
+			}
+		}
+	}
+	let document = Value::Object(fields);
+	is_part(&document) || holds_media(&document)
+}
+
+fn is_file_link(name: &str, value: &Value) -> bool {
+	matches!(name, "file_id" | "file_uri" | "fileUri") || is_link(value) || (name == "source" && matches!(value["type"].as_str(), Some("url" | "file")))
+}
+
+/// Whether an object says more than a message part does, whose fields and caption only describe its file.
+fn has_own_text(fields: &Map<String, Value>) -> bool {
+	const PART: [&str; 15] =
+		["b64_json", "type", "id", "text", "filename", "detail", "format", "mime_type", "mimeType", "media_type", "mediaType", "url", "base64", "bytes", "file_data"];
+	fields.iter().any(|(name, value)| match (name.as_str(), value.as_str().map(str::trim)) {
+		// A title, not a file name.
+		("name", Some(text)) => text.contains(char::is_whitespace) && std::path::Path::new(text).extension().is_none_or(|extension| extension.len() > 5),
+		("name", None) => false,
+		("data", Some(text)) => !is_base64(text) && !text.starts_with("data:"),
+		("data", None) => false,
+		(name, _) if PART.contains(&name) || is_file_link(name, value) => false,
+		(_, Some(text)) => !text.is_empty(),
+		(_, None) => holds_words(value),
+	})
+}
+
+/// Whether a list or an object says something in words, whatever its fields are called.
+fn holds_words(value: &Value) -> bool {
+	match value {
+		Value::String(text) => text.trim().contains(char::is_whitespace),
+		Value::Array(items) => items.iter().any(holds_words),
+		Value::Object(fields) => fields.values().any(holds_words),
+		_ => false,
+	}
+}
+
+/// A field of a record with text of its own, without the links to files it names as metadata.
+fn without_links(value: &Value) -> Value {
+	match value {
+		Value::Object(fields) => Value::Object(fields.iter().filter(|(name, value)| !is_file_link(name, value)).map(|(name, value)| (name.clone(), without_links(value))).collect()),
+		Value::Array(items) => Value::Array(items.iter().map(without_links).collect()),
+		_ => value.clone(),
+	}
+}
+
+fn has_string(value: &Value, text: &str) -> bool {
+	match value {
+		Value::String(string) => string == text,
+		Value::Array(items) => items.iter().any(|item| has_string(item, text)),
+		Value::Object(fields) => fields.values().any(|field| has_string(field, text)),
+		_ => false,
+	}
+}
+
+/// The text of a list of text parts, such as Cohere's `{"content": [{"type": "text", "text": …}]}`.
+fn content_text(value: &Value) -> Option<String> {
+	let parts = value.as_array().filter(|parts| !parts.is_empty())?;
+	let text = |part: &Value| part.get("text").filter(|_| part["type"] == "text")?.as_str().map(str::to_string);
+	Some(parts.iter().map(text).collect::<Option<Vec<_>>>()?.join("\n"))
+}
+
+const INLINE_FIELDS: [&str; 4] = ["data", "base64", "bytes", "b64_json"];
+
+const MEDIA_FIELDS: [&str; 7] = ["image", "image_url", "video", "video_url", "audio", "audio_url", "input_audio"];
+
+fn is_blank(value: &Value) -> bool {
+	match value {
+		Value::Null => true,
+		Value::String(text) => text.trim().is_empty(),
+		Value::Array(items) => items.iter().all(is_blank),
+		Value::Object(fields) => fields.values().all(is_blank),
+		_ => false,
+	}
+}
+
+fn is_binary(mime: &str) -> bool {
+	const TEXT: [&str; 7] = ["json", "xml", "yaml", "x-yaml", "javascript", "sql", "x-ndjson"];
+	let mime = mime.split(';').next().unwrap_or_default().trim();
+	let Some((kind, name)) = mime.split_once('/') else { return false };
+	kind != "text" && !TEXT.contains(&name.rsplit('+').next().unwrap_or(name))
+}
+
+/// A `data:` URL whose content is not readable text.
+fn is_data_url(text: &str) -> bool {
+	let header = text.strip_prefix("data:").and_then(|rest| rest.split_once(',')).map_or("", |(header, _)| header);
+	!header.contains(char::is_whitespace) && (header.ends_with(";base64") || is_binary(header))
+}
+
+fn has_text(value: &Value, names: &[&str]) -> bool {
+	names.iter().any(|name| value[*name].as_str().is_some_and(|text| !text.is_empty()))
+}
+
+/// A link of any scheme, such as `https://`, `gs://` or `s3://`.
+fn is_link(value: &Value) -> bool {
+	let scheme = value.as_str().and_then(|text| text.split_once("://")).map_or("", |(scheme, _)| scheme);
+	!scheme.is_empty() && scheme.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+.-".contains(&byte))
+}
+
+/// A file: `{"s3Location": …}`, `{"url": …}`, `{"data": …}`, `{"file_id": …}` or a `data:` URL.
+fn is_file(value: &Value) -> bool {
+	value["s3Location"].is_object() || has_text(value, &["url", "data", "file_id", "file_data", "file_uri", "fileUri", "bytes"]) || value.as_str().is_some_and(|text| text.starts_with("data:"))
+}
+
+/// Base64 on one line or on several.
+fn is_base64(text: &str) -> bool {
+	text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+/-_=\r\n".contains(&byte))
+}
+
+/// Whether a field named after a medium holds one and not a flag or a description: a link, a file or bare base64.
+fn is_media_field(name: &str, value: &Value) -> bool {
+	MEDIA_FIELDS.contains(&name)
+		&& match value {
+			Value::Object(fields) => is_file(value) || fields.iter().any(|(key, value)| (name == "image" || key == "source") && is_media_field(name, value)),
+			Value::Array(items) => items.iter().any(|item| is_media_field(name, item)),
+			_ => is_link(value) || is_file(value) || value.as_str().is_some_and(|text| text.len() > 100 && is_base64(text)),
+		}
+}
+
+/// Whether an object is a media or file part of a message. Its `type` alone does not tell, as a record about a video has
+/// one too: it also has to say where the file is.
+fn is_media_part(part: &Value) -> bool {
+	let name = part["type"].as_str().unwrap_or_default();
+	let kind = name.strip_prefix("input_").unwrap_or(name);
+	if !(MEDIA_FIELDS.contains(&kind) || matches!(kind, "file" | "file_url" | "document" | "document_url")) {
+		return false;
+	}
+	let source = &part["source"];
+	let sourced = has_text(source, &["file_id"]) || matches!(source["type"].as_str(), Some("base64" | "url" | "file"));
+	let named = |field: &str| is_link(&part[field]) || is_file(&part[field]);
+	let uploaded = (kind != "document" && has_text(part, &["file_id", "file_data"])) || (kind != "document" && named(&format!("{kind}_url")));
+	let inline = MEDIA_FIELDS.contains(&kind) && INLINE_FIELDS.iter().any(|field| part[*field].as_str().is_some_and(|text| text.len() > 100 && is_base64(text)));
+	sourced || named(name) || named(kind) || uploaded || inline
+}
+
+/// Whether an item that is a part of a message holds a file, or a list has such an item.
+fn is_part(value: &Value) -> bool {
+	const ABOUT: [&str; 8] = ["type", "text", "detail", "format", "mime_type", "mimeType", "media_type", "mediaType"];
+	match value {
+		Value::Object(fields) => {
+			let kind = fields.get("type").and_then(Value::as_str).unwrap_or_default();
+			let typed = MEDIA_FIELDS.contains(&kind) || matches!(kind, "file" | "document");
+			let bytes = INLINE_FIELDS.iter().filter_map(|name| value[*name].as_str()).filter(|text| is_base64(text)).map(str::len).max().unwrap_or(0);
+			let source = &value["document"]["source"];
+			let file = has_text(source, &["bytes"]) || source["s3Location"].is_object() || ["fileData", "file_data"].iter().any(|name| has_text(&value[*name], &["file_uri", "fileUri"]));
+			(typed && (bytes > 100 || (!has_own_text(fields) && (bytes > 0 || has_text(value, &["url"])))))
+				|| file
+				|| (fields.keys().all(|name| MEDIA_FIELDS.contains(&name.as_str()) || ABOUT.contains(&name.as_str())) && fields.iter().any(|(name, value)| is_media_field(name, value)))
+		}
+		Value::Array(items) => items.iter().any(is_part),
+		_ => false,
+	}
+}
+
+/// [`holds_media`] for a field; one that holds the parts of a message may also name media without a `type`, such as
+/// `{"image": …}`, or with a file next to it, such as `{"type": "image", "url": …}`. An item with other fields is a
+/// record, whose links are metadata.
+fn field_holds_media(name: &str, value: &Value) -> bool {
+	let inline = matches!(name, "inline_data" | "inlineData") && has_text(value, &["data"]);
+	inline || holds_media(value) || (matches!(name, "content" | "parts") && is_part(value))
+}
+
+/// Whether a value holds an image, video, sound or file, such as `{"type": "image_url", "image_url": …}`. A `type` or a
+/// link elsewhere is only data about a document.
+fn holds_media(value: &Value) -> bool {
+	match value {
+		Value::String(text) => is_data_url(text),
+		Value::Object(fields) => {
+			let mime = ["mime_type", "mimeType", "media_type", "mediaType"].into_iter().find_map(|name| fields.get(name)?.as_str());
+			let inline = mime.is_some_and(is_binary) && has_text(value, &["data", "file_uri", "fileUri"]);
+			inline || is_media_part(value) || fields.iter().any(|(name, value)| field_holds_media(name, value))
+		}
+		Value::Array(items) => items.iter().any(holds_media),
+		_ => false,
+	}
+}
+
+/// Adds the documents v2 does not return back to the results, as v1 sends them, when the client asked for them.
+pub(crate) fn with_requested_documents(mut value: Value, request: &RerankRequestIR) -> Value {
+	if request.return_documents != Some(true) {
+		return value;
+	}
+	for result in value.get_mut("results").and_then(Value::as_array_mut).into_iter().flatten() {
+		let index = result.get("index").and_then(Value::as_u64).and_then(|index| usize::try_from(index).ok());
+		if let Some(document) = index.and_then(|index| request.documents.get(index)) {
+			result["document"] = if document.is_string() { json!({"text": document}) } else { document.clone() };
+		}
+	}
+	value
+}
+
+pub(crate) fn rerank_response(value: Value, provider_cost: Option<f64>) -> Result<RerankResponse, AdapterError> {
 	let results = value.get("results").ok_or_else(|| AdapterError::http("rerank response did not contain results"))?;
 	let results = Vec::<RerankResult>::deserialize(results).map_err(|error| AdapterError::http(format!("invalid rerank response: {error}")))?;
 	let usage = value.get("usage");

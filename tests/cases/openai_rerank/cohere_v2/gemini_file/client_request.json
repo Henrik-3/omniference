@@ -1,0 +1,15 @@
+{
+	"model": "rerank-v5.0-pro",
+	"query": "fox",
+	"documents": [
+		{
+			"parts": [
+				{
+					"fileData": {
+						"fileUri": "gs://b/r.pdf"
+					}
+				}
+			]
+		}
+	]
+}

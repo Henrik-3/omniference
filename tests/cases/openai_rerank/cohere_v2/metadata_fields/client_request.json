@@ -1,0 +1,151 @@
+{
+	"top_n": null,
+	"max_tokens_per_doc": null,
+	"model": "rerank-v5.0-pro",
+	"query": "What is the capital of the United States?",
+	"documents": [
+		{
+			"text": "Carson City",
+			"image": "https://example.com/nevada.png"
+		},
+		{
+			"text": null,
+			"type": "document",
+			"title": "Washington, D.C.",
+			"media_type": "film",
+			"data": {
+				"year": 2021
+			},
+			"image": "ワシントンの国会議事堂を正面から撮影した夕暮れの写真、観光客が階段に座っている",
+			"source": {
+				"name": "Wikipedia",
+				"url": "https://en.wikipedia.org/wiki/Washington"
+			}
+		},
+		{
+			"text": null,
+			"title": "Saipan",
+			"image": {
+				"url": null,
+				"alt": ""
+			},
+			"mime_type": "text/html",
+			"data": "An island",
+			"file_uri": "gs://bucket/saipan.html",
+			"authors": [
+				{
+					"name": "A",
+					"image": "https://example.com/a.png"
+				}
+			],
+			"editor": {
+				"name": "B",
+				"image": {
+					"url": "https://example.com/b.png"
+				}
+			},
+			"parts": [
+				{
+					"name": "harbour",
+					"image": "https://example.com/c.png"
+				}
+			],
+			"photos": [
+				{
+					"image_url": "https://example.com/d.png"
+				}
+			]
+		},
+		{
+			"title": "Report",
+			"body": "text",
+			"mime_type": "application/pdf",
+			"file_uri": "gs://b/r.pdf"
+		},
+		{
+			"title": "Report",
+			"content": "text",
+			"type": "file",
+			"file_id": "f1"
+		},
+		{
+			"title": "Report",
+			"type": "document",
+			"source": {
+				"type": "url",
+				"url": "https://a.example/r.pdf"
+			}
+		},
+		{
+			"title": "Clip",
+			"type": "video",
+			"data": "holiday"
+		},
+		{
+			"text": "",
+			"title": "Washington, D.C."
+		},
+		{
+			"text": ""
+		},
+		{
+			"title": "Album",
+			"parts": [
+				{
+					"type": "video",
+					"title": "Intro",
+					"url": "https://a.example/v"
+				}
+			]
+		},
+		{
+			"type": "document",
+			"name": "Q3 report",
+			"url": "https://a.example/r"
+		},
+		{
+			"name": "r.txt",
+			"mime_type": "application/pdf",
+			"data": "The quarterly report says profit rose."
+		},
+		{
+			"text": " \n",
+			"title": "Washington, D.C."
+		},
+		{
+			"type": "document",
+			"sections": [
+				"Profit rose.",
+				"Costs fell."
+			],
+			"url": "https://a.example/r"
+		},
+		{
+			"type": "video",
+			"transcript": [
+				{
+					"start": 0,
+					"line": "Welcome to the talk"
+				}
+			],
+			"url": "https://a.example/v"
+		},
+		{
+			"title": "Report",
+			"body": "text",
+			"attachment": {
+				"type": "file",
+				"file_id": "f1"
+			}
+		},
+		{
+			"title": "Report",
+			"body": "text",
+			"source": {
+				"mime_type": "application/pdf",
+				"file_uri": "gs://b/r.pdf"
+			}
+		}
+	],
+	"rank_fields": []
+}

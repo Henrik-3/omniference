@@ -860,6 +860,19 @@ async fn moderation_models_are_free_and_do_not_chat() {
 }
 
 #[tokio::test]
+async fn catalog_marks_bedrock_rerank_models_with_a_search_rate() {
+	let catalog = Catalog::from_env().unwrap();
+	let mut bedrock = openai_provider();
+	bedrock.name = "bedrock".to_string();
+	bedrock.endpoint.kind = ProviderKind::Bedrock;
+	for (model, price) in [("cohere.rerank-v3-5:0", 0.002), ("amazon.rerank-v1:0", 0.001)] {
+		let entry = catalog.lookup(&bedrock, model, None).await.unwrap();
+		assert_eq!(entry.capabilities, vec![ModelCapabilities::Rerank], "{model}");
+		assert_eq!(entry.pricing.unwrap().optional.per_search, Some(price), "{model}");
+	}
+}
+
+#[tokio::test]
 async fn catalog_marks_mistral_ocr_models_with_a_page_rate() {
 	let catalog = Catalog::from_env().unwrap();
 	let mut mistral = openai_provider();
