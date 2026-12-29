@@ -43,7 +43,18 @@
 				"image": {
 					"url": "https://example.com/b.png"
 				}
-			}
+			},
+			"parts": [
+				{
+					"name": "harbour",
+					"image": "https://example.com/c.png"
+				}
+			],
+			"photos": [
+				{
+					"image_url": "https://example.com/d.png"
+				}
+			]
 		}
 	],
 	"rank_fields": []
