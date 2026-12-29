@@ -10,7 +10,8 @@ use crate::{
 };
 use serde_json::{Value, json};
 
-/// Documents AWS bills as one search.
+/// Documents AWS bills as one search. It splits long documents (about 500 tokens with the query) and bills each part, but
+/// reports no count, so the searches recorded here are a lower bound.
 const DOCUMENTS_PER_SEARCH: usize = 100;
 
 pub(super) async fn rerank(adapter: &BedrockAdapter, request: RerankRequestIR) -> Result<RerankResponse, AdapterError> {

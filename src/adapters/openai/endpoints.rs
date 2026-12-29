@@ -95,7 +95,8 @@ pub(crate) fn rerank_v2_body(request: &RerankRequestIR) -> Result<Map<String, Va
 	strip_other_models(&mut body);
 	body.remove("model");
 	body.remove("return_documents");
-	let rank_fields = body.remove("rank_fields").and_then(|fields| Vec::<String>::deserialize(fields).ok());
+	let rank_fields = body.remove("rank_fields").map(Option::<Vec<String>>::deserialize).transpose();
+	let rank_fields = rank_fields.map_err(|_| AdapterError::invalid("`rank_fields` must be a list of field names"))?.flatten();
 	if body.remove("max_chunks_per_doc").is_some_and(|value| !value.is_null()) {
 		return Err(AdapterError::invalid("this rerank provider takes `max_tokens_per_doc` instead of `max_chunks_per_doc`"));
 	}
@@ -111,21 +112,22 @@ pub(crate) fn rerank_v2_body(request: &RerankRequestIR) -> Result<Map<String, Va
 }
 
 /// A document as text: an object's `rank_fields`, else its `text` (what v1 ranks by default), else all fields; several
-/// fields become YAML lines, the form Cohere recommends for structured data.
+/// fields become YAML lines, the form Cohere recommends for structured data. Fields that are `null` count as missing.
 fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<String, AdapterError> {
 	let fields = match document {
 		Value::String(text) => return Ok(text.clone()),
 		Value::Object(fields) => fields,
 		_ => return Err(AdapterError::invalid("rerank documents must be strings or objects")),
 	};
-	if fields.contains_key("image") {
+	let plain = |value: &Value| value.as_str().map_or_else(|| value.to_string(), str::to_string);
+	let field = |name: &str| fields.get_key_value(name).filter(|(_, value)| !value.is_null());
+	let ranked: Vec<(&String, &Value)> = match rank_fields {
+		Some(names) => names.iter().filter_map(|name| field(name)).collect(),
+		None => field("text").map_or_else(|| fields.iter().filter(|(_, value)| !value.is_null()).collect(), |text| vec![text]),
+	};
+	if ranked.iter().any(|(name, _)| *name == "image") {
 		return Err(AdapterError::invalid("this rerank provider takes only text documents"));
 	}
-	let plain = |value: &Value| value.as_str().map_or_else(|| value.to_string(), str::to_string);
-	let ranked: Vec<(&String, &Value)> = match rank_fields {
-		Some(names) => names.iter().filter_map(|name| fields.get_key_value(name)).collect(),
-		None => fields.get_key_value("text").map_or_else(|| fields.iter().collect(), |text| vec![text]),
-	};
 	match ranked.as_slice() {
 		[] => Err(AdapterError::invalid("a rerank document has none of the fields to rank by")),
 		[(_, value)] => Ok(plain(value)),
