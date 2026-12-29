@@ -258,7 +258,7 @@ async fn a_videos_cost_is_what_the_provider_reports_else_unknown_without_a_lengt
 		assert!(service.record_video(&openrouter, "google/veo-3.1", (&asked, &made), SystemTime::now(), BTreeMap::new()).await);
 		assert_eq!(sink.recv().unwrap().usage.video.unwrap().resolution.as_deref(), Some(resolution), "{size}");
 	}
-	for (size, resolution) in [("1440x1440", "1080p"), ("960x960", "720p"), ("1088x832", "720p"), ("1088x1920", "1080p"), ("720x720", "720p")] {
+	for (size, resolution) in [("1440x1440", "1080p"), ("960x960", "720p"), ("1088x832", "720p"), ("1088x1920", "1080p"), ("720x720", "720p"), ("1024x1024", "720p"), ("1280x960", "720p"), ("1280x1280", "1080p"), ("1024x768", "768p")] {
 		let made = json!({"status": "completed", "duration": 3, "size": size});
 		assert!(service.record_video(&openrouter, "google/veo-3.1", (&job(&json!({"id": "gen-1"})), &made), SystemTime::now(), BTreeMap::new()).await);
 		assert_eq!(sink.recv().unwrap().usage.video.unwrap().resolution.as_deref(), Some(resolution), "{size}");

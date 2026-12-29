@@ -75,13 +75,27 @@ pub(crate) fn resolution(size: &str) -> Option<String> {
 	let (width, height) = dimensions(size)?;
 	let side = width.min(height);
 	let (long, short) = (f64::from(width.max(height)), f64::from(side));
-	let sold = [480, 720, 1080, 1440, 2160].into_iter().find(|side| {
-		let standard = f64::from(*side) * f64::from(*side) * 16.0 / 9.0;
-		(long * short / standard - 1.0).abs() < 0.1
-	});
-	let side = if (long / short - 16.0 / 9.0).abs() < 0.05 { side } else { sold.unwrap_or(side) };
+	let sold = SOLD_SIDES.into_iter().find(|side| (long * short / wide_pixels(*side) - 1.0).abs() < 0.1);
+	let wide = (long / short - 16.0 / 9.0).abs() < 0.05;
+	let side = if wide { side } else { sold.unwrap_or_else(|| nearest_sold(side, long * short)) };
 	let side = STANDARD_SIDES.into_iter().find(|standard| (standard - 16..standard + 16).contains(&side)).unwrap_or(side);
 	Some(normalized(&format!("{side}p")))
+}
+
+const SOLD_SIDES: [u32; 5] = [480, 720, 1080, 1440, 2160];
+
+fn wide_pixels(side: u32) -> f64 {
+	f64::from(side) * f64::from(side) * 16.0 / 9.0
+}
+
+/// The short side a size far from every sold number of pixels is priced under: its own when videos are sold by it, else
+/// the one with the nearest number of pixels.
+fn nearest_sold(side: u32, pixels: f64) -> u32 {
+	if STANDARD_SIDES.iter().chain(&[576, 768]).any(|standard| (standard - 16..standard + 16).contains(&side)) {
+		return side;
+	}
+	let distance = |side: &u32| (pixels / wide_pixels(*side)).ln().abs();
+	SOLD_SIDES.into_iter().min_by(|a, b| distance(a).total_cmp(&distance(b))).unwrap_or(side)
 }
 
 pub(crate) fn dimensions(size: &str) -> Option<(u32, u32)> {
