@@ -85,10 +85,19 @@ async fn read_form(request: Request) -> Result<(Map<String, Value>, Option<Image
 	let (mut fields, mut file) = (Map::new(), None);
 	while let Some(field) = form.next_field().await.map_err(|error| invalid_body(error.status(), error.body_text()))? {
 		let name = field.name().unwrap_or_default().to_string();
-		let upload = field.file_name().is_some().then(|| field.content_type().unwrap_or("image/png").to_string());
+		let upload = field.file_name().is_some().then(|| field.content_type().unwrap_or_default().to_string());
 		let bytes = field.bytes().await.map_err(|error| invalid_body(error.status(), error.body_text()))?;
 		match upload {
-			Some(media_type) if name == "input_reference" && file.is_none() => file = Some(ImageInput { bytes: bytes.into(), media_type }),
+			Some(media_type) if name == "input_reference" && file.is_none() => {
+				let declared = Some(media_type.as_str()).filter(|media_type| media_type.starts_with("image/"));
+				let media_type = declared.or_else(|| image_type(&bytes)).ok_or_else(|| {
+					invalid_body(StatusCode::BAD_REQUEST, "`input_reference` must be a PNG, JPEG or WebP image or name its `image/` type".to_string())
+				})?;
+				file = Some(ImageInput {
+					media_type: media_type.to_string(),
+					bytes: bytes.into(),
+				});
+			}
 			Some(_) => {
 				return Err(invalid_body(
 					StatusCode::BAD_REQUEST,
@@ -99,4 +108,14 @@ async fn read_form(request: Request) -> Result<(Map<String, Value>, Option<Image
 		}
 	}
 	Ok((fields, file))
+}
+
+/// The type of an upload whose client did not name it, from its first bytes.
+fn image_type(bytes: &[u8]) -> Option<&'static str> {
+	match bytes {
+		[0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+		[0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
+		[b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+		_ => None,
+	}
 }

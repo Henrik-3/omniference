@@ -864,9 +864,9 @@ pub(crate) async fn video(request: VideoRequestIR) -> Result<VideoJob, AdapterEr
 		if let Some(file) = file {
 			body = body.part("input_reference", file);
 		}
-		send(&model, path, |call| call.multipart(body)).await?
+		send(&model, path, |call| vendor_headers(call, &model.provider).multipart(body)).await?
 	} else {
-		send(&model, path, |call| call.json(&fields)).await?
+		send(&model, path, |call| vendor_headers(call, &model.provider).json(&fields)).await?
 	};
 	Ok(VideoJob {
 		requested,
@@ -914,7 +914,7 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 	let wait = if streaming { Wait::Idle } else { Wait::Total };
 	let (response, _) = open_call(provider, vendor_headers(builder, provider), body, wait).await?;
 	let content_type = content_type(&response);
-	if call.is_video_download() {
+	if call.is_video_download() && !content_type.starts_with("application/json") {
 		return Ok(ByteStreamResponse {
 			content_type,
 			provider_cost: None,

@@ -155,6 +155,38 @@ async fn forms_keep_references_and_repeated_fields_and_refuse_files_they_cannot_
 }
 
 #[tokio::test]
+async fn errors_in_successful_replies_are_errors_and_keep_no_secret() {
+	let upstream = FakeUpstream::always(Reply::json(json!({"error": {"code": 502, "message": "failed for sk-secret-key"}}))).await;
+	for kind in [ProviderKind::OpenAICompat, ProviderKind::OpenRouter] {
+		let mut config = provider(kind.clone(), upstream.base_url(), "wan-2");
+		config.endpoint.api_key = Some("sk-secret-key".into());
+		let (app, ..) = app(config).await;
+		let (_, _, body) = call(&app, "GET", "/v1/videos/video_1/content", None).await;
+		assert!(!String::from_utf8(body).unwrap().contains("sk-secret-key"));
+		if kind == ProviderKind::OpenRouter {
+			assert_eq!(call(&app, "GET", "/v1/videos/video_1", None).await.0, StatusCode::BAD_GATEWAY);
+		}
+	}
+}
+
+#[tokio::test]
+async fn an_upload_without_an_image_type_is_recognized_and_vendor_headers_go_along() {
+	let mut upstream = FakeUpstream::always(Reply::json(json!({"id": "video_1", "status": "queued"}))).await;
+	let upload = |bytes: &str| {
+		let head = "--B\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nup/wan-2\r\n--B\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\na\r\n--B\r\nContent-Disposition: form-data; name=\"input_reference\"; filename=\"a\"\r\nContent-Type: application/octet-stream\r\n\r\n";
+		Request::post("/v1/videos").header("content-type", "multipart/form-data; boundary=B").body(Body::from(format!("{head}{bytes}\r\n--B--\r\n"))).unwrap()
+	};
+	let mut config = provider(ProviderKind::OpenAICompat, upstream.base_url(), "wan-2");
+	config.profile = Some(serde_json::from_value(json!({"headers": {"x-route": "eu"}})).unwrap());
+	let (app, ..) = app(omniference::catalog::providers::resolve_provider(config).unwrap()).await;
+	assert_eq!(app.clone().oneshot(upload("RIFF0000WEBP")).await.unwrap().status(), StatusCode::OK);
+	let sent = upstream.requests_to("/v1/videos").pop().unwrap();
+	assert!(String::from_utf8_lossy(&sent.body).contains("image/webp"));
+	assert_eq!(sent.headers.get("x-route").map(|route| route.as_bytes()), Some(b"eu".as_slice()));
+	assert_eq!(app.oneshot(upload("hello")).await.unwrap().status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn openrouter_gets_typed_form_fields_both_frames_and_the_wanted_video() {
 	let mut upstream = FakeUpstream::start(|request| match request.uri.as_str() {
 		"/v1/videos/gen-1/content?index=1" => Reply::new(StatusCode::OK, "video/mp4", "SECOND"),
@@ -183,6 +215,14 @@ async fn openrouter_gets_typed_form_fields_both_frames_and_the_wanted_video() {
 		assert_eq!(status, StatusCode::BAD_REQUEST, "{name}");
 	}
 
+	let frames = [("frame_images", "{\"frame_type\":\"first_frame\"}"), ("frame_images", "{\"frame_type\":\"last_frame\"}")];
+	for sent in [&frames[..], &frames[..1]] {
+		let (status, _) = send_form(&app, &[&[("model", "up/google/veo-3.1"), ("prompt", "a")], sent].concat()).await;
+		assert_eq!(status, StatusCode::OK);
+		let received = upstream.requests_to("/v1/videos").pop().unwrap().json["frame_images"].clone();
+		assert_eq!((received.as_array().unwrap().len(), &received[0]["frame_type"]), (sent.len(), &json!("first_frame")));
+	}
+
 	assert_eq!(call(&app, "GET", "/v1/videos/gen-1/content?index=1&variant=video", None).await.2, b"SECOND");
 	assert_eq!(call(&app, "GET", "/v1/videos/gen-1/content?quality=low", None).await.0, StatusCode::BAD_REQUEST);
 }
@@ -205,7 +245,7 @@ async fn a_videos_cost_is_what_the_provider_reports_else_unknown_without_a_lengt
 	assert!(service.record_video(&openrouter, "google/veo-3.1", (&asked, &shorter), SystemTime::now(), BTreeMap::new()).await);
 	let made = VideoUsage { seconds: 3.0, resolution: Some("720p".into()), audio: None };
 	assert_eq!(sink.recv().unwrap().usage.video, Some(made), "what was made counts, not what was asked for");
-	for (size, resolution) in [("960x960", "1080p"), ("1440x1440", "1080p"), ("1920x1088", "1080p"), ("854x480", "480p"), ("3840x2160", "4k")] {
+	for (size, resolution) in [("960x960", "1080p"), ("1440x1440", "1080p"), ("1920x1088", "1080p"), ("854x480", "480p"), ("1280x704", "720p"), ("3840x2160", "4k")] {
 		let made = json!({"status": "completed", "duration": 3, "size": size});
 		assert!(service.record_video(&openrouter, "google/veo-3.1", (&asked, &made), SystemTime::now(), BTreeMap::new()).await);
 		assert_eq!(sink.recv().unwrap().usage.video.unwrap().resolution.as_deref(), Some(resolution), "{size}");

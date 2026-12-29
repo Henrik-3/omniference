@@ -16,6 +16,11 @@ pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterE
 	crate::adapters::common::extra_body::strip_other_models(&mut body);
 	if request.form {
 		parse_form_fields(&mut body, &["generate_audio", "seed", "duration", "provider", "frame_images", "input_references"]);
+		for list in ["frame_images", "input_references"] {
+			if let Some(item) = body.get_mut(list).filter(|item| item.is_object()) {
+				*item = json!([item.take()]);
+			}
+		}
 	}
 	body.remove("seconds");
 	take_reference(&mut body, request.input.as_ref())?;
@@ -72,6 +77,9 @@ pub(super) async fn call(provider: &ProviderConfig, call: StoredCall) -> Result<
 	}
 	let body = reply.into_bytes().await.map_err(|error| AdapterError::http(error.to_string()))?;
 	let job: Value = serde_json::from_slice(&body).map_err(|error| AdapterError::http(format!("Failed to parse video job: {error}")))?;
+	if !(job["id"].is_string() && job["status"].is_string()) {
+		return Err(AdapterError::http("OpenRouter did not return a video job"));
+	}
 	Ok(response("application/json", video(&job, Map::new()).to_string()))
 }
 

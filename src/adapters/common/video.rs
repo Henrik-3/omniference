@@ -61,15 +61,15 @@ const STANDARD_SIDES: [u32; 7] = [360, 480, 540, 720, 1080, 1440, 2160];
 fn is_standard(size: &str) -> bool {
 	let Some((width, height)) = dimensions(size) else { return false };
 	let (long, short) = (f64::from(width.max(height)), f64::from(width.min(height)));
-	(long / short - 16.0 / 9.0).abs() < 0.03 && resolution(size).is_some_and(|name| STANDARD_SIDES.iter().any(|side| normalized(&format!("{side}p")) == name))
+	(long / short - 16.0 / 9.0).abs() < 0.05 && resolution(size).is_some_and(|name| STANDARD_SIDES.iter().any(|side| normalized(&format!("{side}p")) == name))
 }
 
-/// `720p`, `1080p`, `2k` or `4k` for `WIDTHxHEIGHT`. A short side padded to the codec's grid of 16 pixels (1088) counts as
-/// the standard one below it.
+/// `720p`, `1080p`, `2k` or `4k` for `WIDTHxHEIGHT`. A short side moved to the codec's grid of 16 pixels (1088, 704) counts
+/// as the standard one next to it.
 pub(crate) fn resolution(size: &str) -> Option<String> {
 	let (width, height) = dimensions(size)?;
 	let side = width.min(height);
-	let side = STANDARD_SIDES.into_iter().find(|standard| (*standard..standard + 16).contains(&side)).unwrap_or(side);
+	let side = STANDARD_SIDES.into_iter().find(|standard| (standard - 16..standard + 16).contains(&side)).unwrap_or(side);
 	Some(normalized(&format!("{side}p")))
 }
 
@@ -115,6 +115,14 @@ pub(crate) fn take_reference(fields: &mut Map<String, Value>, input: Option<&Vid
 pub(crate) fn parse_form_fields(fields: &mut Map<String, Value>, names: &[&str]) {
 	for name in names {
 		if let Some(value) = fields.get_mut(*name) {
+			if let Value::Array(items) = value {
+				for item in items {
+					if let Some(parsed) = item.as_str().and_then(|text| serde_json::from_str(text).ok()) {
+						*item = parsed;
+					}
+				}
+				continue;
+			}
 			let Some(text) = value.as_str() else { continue };
 			let flag = match text.to_ascii_lowercase().as_str() {
 				"true" | "1" | "yes" | "on" => Some(true),
