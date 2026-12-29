@@ -784,7 +784,7 @@ async fn the_default_moderation_model_is_openais_when_several_providers_have_it(
 
 #[tokio::test]
 async fn the_default_moderation_model_is_found_under_an_alias_or_a_publisher() {
-	for (id, alias) in [("openai/omni-moderation-latest", None), ("omni-moderation-latest", Some("moderation"))] {
+	for (id, alias) in [("openai/omni-moderation-latest", None), ("omni-moderation-latest", Some("moderation")), ("omni-moderation-2024-09-26", Some("omni-moderation-latest"))] {
 		let mut upstream = FakeUpstream::start(|_| Reply::json(json!({"results": [{"flagged": false}]}))).await;
 		let mut gateway = provider(ProviderKind::OpenAICompat, upstream.base_url());
 		gateway.endpoint.options.models = Some(vec![serde_json::from_value(json!({"id": id, "alias": alias})).unwrap()]);
