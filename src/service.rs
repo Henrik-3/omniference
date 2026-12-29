@@ -390,7 +390,6 @@ impl OmniferenceService {
 	/// (OpenRouter repeats neither length nor size) is read from `created`, the job as it was started. The host calls this
 	/// once per job, since every later poll reports the same. Returns `false`, recording nothing, unless this job completed.
 	/// A video of unknown length is recorded without a cost, unless its model has a price per request alone.
-	/// Like [`Self::record_unit_usage`], it must not be called while a guard of the provider manager is held.
 	pub async fn record_video(
 		&self,
 		provider: &ProviderConfig,

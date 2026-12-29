@@ -150,6 +150,7 @@ fn routes_follow_the_listed_protocols() {
 	assert_eq!(plan(Protocol::Messages), Route { inbound: Protocol::Messages, outbound: Some(Protocol::Messages), native: true });
 
 	let gemini = Route::of(&ProviderKind::Google, None, &[], None, Protocol::Chat).expect("converted");
+	assert_eq!(Route::of(&ProviderKind::Google, None, &[], None, Protocol::Videos), None, "only Vertex serves Veo");
 	assert_eq!((gemini.outbound, gemini.native), (None, false));
 }
 

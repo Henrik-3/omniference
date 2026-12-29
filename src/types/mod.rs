@@ -108,12 +108,13 @@ impl ProviderKind {
 		}
 	}
 
-	/// The routes besides chat the kind's adapter serves through an API of its own instead of the OpenAI shape.
+	/// The routes besides chat the kind's adapter serves through an API of its own instead of the OpenAI shape. Videos of
+	/// a Google endpoint are missing because they depend on its paths: see [`ProviderConfig::route`].
 	#[must_use]
 	pub fn own_api(&self) -> &'static [Protocol] {
 		match self {
 			Self::OpenRouter => &[Protocol::Images, Protocol::ImageEdits, Protocol::Videos],
-			Self::Google => &[Protocol::Embeddings, Protocol::Images, Protocol::ImageEdits, Protocol::Videos],
+			Self::Google => &[Protocol::Embeddings, Protocol::Images, Protocol::ImageEdits],
 			Self::Bedrock => &[Protocol::Embeddings, Protocol::Images, Protocol::Rerank],
 			_ => &[],
 		}
@@ -352,9 +353,9 @@ impl ProviderConfig {
 	pub fn route(&self, inbound: Protocol) -> Option<crate::router::Route> {
 		let listed = self.listed_protocols();
 		// Only Vertex serves Veo, and an endpoint of it names the path of its models; the Gemini API has no videos.
-		let without_videos = self.endpoint.kind == ProviderKind::Google && self.endpoint.custom_path(Protocol::Videos.path()).is_none();
-		if inbound == Protocol::Videos && without_videos && !listed.contains(&inbound) {
-			return None;
+		let veo = self.endpoint.kind == ProviderKind::Google && self.endpoint.custom_path(Protocol::Videos.path()).is_some();
+		if inbound == Protocol::Videos && veo && !listed.contains(&inbound) {
+			return Some(crate::router::Route { inbound, outbound: None, native: false });
 		}
 		crate::router::Route::of(&self.endpoint.kind, self.vendor_slug(), &listed, self.endpoint.main_chat_protocol(), inbound)
 	}
