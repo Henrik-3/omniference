@@ -1,0 +1,7 @@
+{
+	"model": "rerank-v3.5",
+	"query": "fox",
+	"documents": [
+		"data:image/png;base64,iVBORw0KGgo="
+	]
+}
