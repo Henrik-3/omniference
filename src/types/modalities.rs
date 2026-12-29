@@ -372,7 +372,8 @@ pub struct CompletionRequestIR {
 	pub model: ModelRef,
 	pub operation: CompletionOperation,
 	/// Text or token IDs, one prompt or several, like an embeddings input.
-	/// `None` when the raw request names none, or another input such as vLLM's `prompt_embeds`.
+	/// `None` when the raw request names none, another input such as vLLM's `prompt_embeds`, or a prompt of another shape,
+	/// which stays there.
 	#[serde(default)]
 	pub prompt: Option<EmbeddingInput>,
 	/// The text after the completion, for models that fill in the middle.

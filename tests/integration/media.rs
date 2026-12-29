@@ -840,6 +840,27 @@ mod completions {
 	}
 
 	#[tokio::test]
+	async fn a_deployment_is_priced_by_its_source_model() {
+		let whole = json!({"choices": [{"index": 0, "text": "b", "finish_reason": "stop"}], "usage": {"prompt_tokens": 1_000_000, "completion_tokens": 1}});
+		let upstream = FakeUpstream::always(Reply::json(whole)).await;
+		let mut provider = provider(ProviderKind::OpenAICompat, upstream.base_url());
+		provider.catalog_provider_slug = Some("openai".into());
+		provider.endpoint.options.models = serde_json::from_value(json!([{"id": "deployment-1", "source_model": "gpt-5.4"}])).unwrap();
+		let (mut server, sink) = server_for(provider, ServerSecurityConfig::default()).await;
+		let (status, body) = send(&server.app(), post_json("/v1/completions", json!({"model": "up/deployment-1", "prompt": "a"}))).await;
+		assert_eq!(status, StatusCode::OK, "{body}");
+		assert!(sink.records.lock().unwrap()[0].cost.total > 0.0);
+	}
+
+	#[tokio::test]
+	async fn a_prompt_of_another_shape_is_passed_on() {
+		for (prompt, complete) in [(json!([12, 34, "def add(", 56]), true), (json!({"prompt_string": "a"}), true), (json!([{"prompt_string": "a"}, "b"]), false)] {
+			let (status, body, _) = complete_with(Reply::sse(LAST), json!({"prompt": prompt, "stream": true}), Value::Null).await;
+			assert_eq!((status, body.contains("\"error\"")), (StatusCode::OK, !complete), "{prompt}: {body}");
+		}
+	}
+
+	#[tokio::test]
 	async fn an_openrouter_profile_on_a_compatible_provider_reports_its_cost_and_refuses_a_suffix() {
 		let whole = json!({"choices": [{"index": 0, "text": "b", "finish_reason": "stop"}], "usage": {"prompt_tokens": 3, "completion_tokens": 1, "cost": 0.25}});
 		let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
