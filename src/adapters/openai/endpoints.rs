@@ -1300,7 +1300,12 @@ fn finished_as_the_object_says(
 		let mut rest = match open_call(&provider, shared_http_client().get(resume_url(last)), |call| call, Wait::Idle).await {
 			Ok((response, _)) => resumed_events(response, &provider.endpoint, true),
 			Err(error) => {
-				yield ByteStreamEvent::Error(error.into());
+				// A server may refuse to resume a response that has nothing more to send.
+				let error = InferenceError::from(error);
+				let refused = matches!(&error, InferenceError::Provider { http_status: Some(400 | 404 | 409 | 410 | 422), .. });
+				if !(whole && refused) {
+					yield ByteStreamEvent::Error(error);
+				}
 				return;
 			}
 		};
