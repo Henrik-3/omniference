@@ -500,9 +500,11 @@ impl OmniferenceService {
 
 	/// The upstream ID of `model`, which may be the public name of a configured one, as in a request.
 	fn upstream_id<'a>(provider: &'a ProviderConfig, model: &'a str) -> &'a str {
-		let names = [model, crate::adapters::strip_provider_prefix(model, &provider.name)];
-		let models = provider.endpoint.options.models.iter().flatten();
-		models.into_iter().find(|entry| names.contains(&entry.public_id())).map_or(model, |entry| entry.id.as_str())
+		let native = crate::adapters::strip_provider_prefix(model, &provider.name);
+		let Some(models) = &provider.endpoint.options.models else {
+			return native;
+		};
+		models.iter().find(|entry| [model, native].contains(&entry.public_id())).map_or(model, |entry| entry.id.as_str())
 	}
 
 	/// The source model discovery found for the native ID `model`, for callers that only have the ID.

@@ -10,7 +10,7 @@ input_file: tests/cases/openai_rerank/cohere_v2/content_text/client_request.json
         "documents": [
           "Carson City\nNevada",
           "Washington, D.C.",
-          "title: Saipan\ntype: video"
+          "channel: {\"image_url\":\"https://example.com/saipan.png\"}\nsource: YouTube\ntitle: Saipan\ntype: video"
         ],
         "model": "rerank-v5.0-pro",
         "query": "What is the capital of the United States?"

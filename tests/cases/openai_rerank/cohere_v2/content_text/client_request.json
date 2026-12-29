@@ -4,6 +4,6 @@
 	"documents": [
 		{"content": [{"type": "text", "text": "Carson City"}, {"type": "text", "text": "Nevada"}]},
 		{"content": [{"type": "text", "text": "Washington, D.C."}]},
-		{"type": "video", "title": "Saipan"}
+		{"type": "video", "title": "Saipan", "source": "YouTube", "channel": {"image_url": "https://example.com/saipan.png"}}
 	]
 }

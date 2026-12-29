@@ -155,6 +155,7 @@ async fn a_resumed_stream_ends_with_its_terminal_event_and_may_be_empty() {
 		"/v1/responses/partial" => Reply::sse("data: {\"type\":\"response.output_text.del"),
 		"/v1/responses/slow" => Reply::json(json!({})).then(Step::Stall),
 		"/v1/responses/cut" => Reply::sse("data: {\"type\":\"response.output_text.delta\",\"sequence_number\":3}\n\n"),
+		"/v1/responses/aborted" => Reply::sse("data: {\"type\":\"response.output_text.delta\",\"sequence_number\":3}\n\ndata: [DONE]\n\n"),
 		_ => Reply::json(json!({"status": "completed"})),
 	})
 	.await;
@@ -171,6 +172,7 @@ async fn a_resumed_stream_ends_with_its_terminal_event_and_may_be_empty() {
 	assert_eq!(call(&app, "GET", "/v1/responses/slow?stream=true", None, None).await.0, StatusCode::GATEWAY_TIMEOUT);
 	let (_, cut) = call(&app, "GET", "/v1/responses/cut?stream=true", None, None).await;
 	assert!(cut.contains("event: error") && cut.contains("\"sequence_number\":4"), "{cut}");
+	assert!(call(&app, "GET", "/v1/responses/aborted?stream=true", None, None).await.1.contains("event: error"));
 	assert_eq!(call(&app, "GET", "/v1/responses/json?stream=true", None, None).await.1, "{\"status\":\"completed\"}");
 }
 
@@ -231,11 +233,11 @@ async fn a_background_response_is_priced_by_its_reported_cost_and_without_a_sear
 	let started = std::time::SystemTime::now();
 	let mut azure = openai.clone();
 	azure.catalog_provider_slug = Some("azure".to_string());
-	assert!(service.record_response(&azure, "gpt-5.1-codex", &done, started, BTreeMap::new()).await);
+	assert!(service.record_response(&azure, "openai/gpt-5.1-codex", &done, started, BTreeMap::new()).await);
 	openai.endpoint.reported_cost = serde_json::from_value(json!({"source": {"type": "body", "path": "cost"}, "unit": {"type": "usd"}})).unwrap();
 	assert!(service.record_response(&openai, "gpt-5.4", &done, started, BTreeMap::new()).await);
 	let records: Vec<_> = sink.try_iter().collect();
-	assert_eq!(records[0].usage.searches, 1);
+	assert_eq!((records[0].usage.searches, records[0].model.as_str()), (1, "gpt-5.1-codex"));
 	assert!(records[0].cost.total > 0.0, "the tokens are priced");
 	assert_eq!(records[1].cost.total, 0.5);
 	assert!(matches!(records[1].finalization, CostFinalization::ProviderReported));
@@ -318,9 +320,11 @@ async fn a_hosts_own_adapter_is_asked_when_no_other_provider_stores_objects() {
 	let mut registry = omniference::router::AdapterRegistry::default();
 	registry.register_for_provider("mine", Arc::new(Own));
 	let service = OmniferenceService::with_router(omniference::router::Router::new(registry));
-	service.provider_manager().write().await.register_provider(provider("mine", ProviderKind::Custom("own".into()), "http://localhost:1".into()));
-	let app = OmniferenceServer::with_service(service).app();
+	service.provider_manager().write().await.register_provider(provider("mine", ProviderKind::OpenAI, "http://localhost:1".into()));
+	let app = OmniferenceServer::with_service(service.clone()).app();
 	assert_eq!(call(&app, "GET", "/v1/responses/resp_1", None, None).await, (StatusCode::OK, "{}".to_string()));
+	service.provider_manager().write().await.register_provider(provider("openai", ProviderKind::OpenAI, "http://localhost:1".into()));
+	assert_ne!(call(&app, "GET", "/v1/responses/resp_1", None, None).await.0, StatusCode::OK, "openai is asked, not `mine`");
 }
 
 #[tokio::test]

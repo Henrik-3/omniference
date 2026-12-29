@@ -188,9 +188,10 @@ impl SkinContext {
 			let providers = manager.list_providers().into_iter().filter(|provider| provider.enabled && serves(provider));
 			providers.map(|provider| provider.name.clone()).collect()
 		};
-		let served = names(&|provider| provider.route(protocol).is_some());
+		let own = |provider: &crate::types::ProviderConfig| self.registry().for_provider(&provider.name).is_some();
+		let served = names(&|provider| provider.route(protocol).is_some() && !own(provider));
 		if served.is_empty() {
-			return names(&|provider| self.registry().for_provider(&provider.name).is_some());
+			return names(&own);
 		}
 		served
 	}
