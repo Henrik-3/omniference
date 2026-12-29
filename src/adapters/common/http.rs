@@ -35,9 +35,7 @@ pub(crate) async fn send_with_timeout(
 			.await
 			.map_err(|_| AdapterError::http("Google access token refresh timed out; check the credential source and endpoint timeout"))??;
 		let mut response = send(request, timeout, streaming).await?;
-		if !response.status().is_success() || streaming {
-			response.extensions_mut().insert(bearer);
-		}
+		response.extensions_mut().insert(bearer);
 		return Ok(response);
 	}
 	send(request, timeout, streaming).await

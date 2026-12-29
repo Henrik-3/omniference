@@ -810,7 +810,12 @@ pub(crate) async fn moderation(request: ModerationRequestIR) -> Result<Moderatio
 /// How many completions a request asks for: `n` for each prompt.
 fn completion_choices(prompt: Option<&EmbeddingInput>, body: &Map<String, Value>) -> u64 {
 	let prompts = match prompt {
-		None => 0,
+		None => match body.get("prompt") {
+			None | Some(Value::Null) => 0,
+			// Token IDs mixed with text are one prompt.
+			Some(Value::Array(prompts)) if !prompts.iter().any(Value::is_number) => prompts.len(),
+			Some(_) => 1,
+		},
 		Some(EmbeddingInput::Text(_) | EmbeddingInput::Tokens(_)) => 1,
 		Some(EmbeddingInput::Texts(texts)) => texts.len(),
 		Some(EmbeddingInput::TokenBatches(batches)) => batches.len(),
