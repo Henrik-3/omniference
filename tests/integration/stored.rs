@@ -62,13 +62,18 @@ async fn upstream() -> FakeUpstream {
 	.await
 }
 
+fn stored_app(service: OmniferenceService) -> axum::Router {
+	let security = ServerSecurityConfig { serve_stored_objects: true, ..ServerSecurityConfig::default() };
+	OmniferenceServer::with_service(service).with_security_config(security).app()
+}
+
 async fn app(providers: Vec<ProviderConfig>) -> (axum::Router, OmniferenceService, mpsc::Receiver<CostRecord>) {
 	let (sink, records) = mpsc::channel();
 	let service = OmniferenceService::with_cost_sink(Arc::new(RecordingSink(sink)));
 	for provider in providers {
 		service.provider_manager().write().await.register_provider(provider);
 	}
-	(OmniferenceServer::with_service(service.clone()).app(), service, records)
+	(stored_app(service.clone()), service, records)
 }
 
 async fn call(app: &axum::Router, method: &str, uri: &str, provider: Option<&str>, body: Option<Value>) -> (StatusCode, String) {
@@ -354,7 +359,7 @@ async fn a_hosts_own_adapter_is_asked_when_no_other_provider_stores_objects() {
 	registry.register_for_provider("mine", Arc::new(Own));
 	let service = OmniferenceService::with_router(omniference::router::Router::new(registry));
 	service.provider_manager().write().await.register_provider(provider("mine", ProviderKind::OpenAI, "http://localhost:1".into()));
-	let app = OmniferenceServer::with_service(service.clone()).app();
+	let app = stored_app(service.clone());
 	assert_eq!(call(&app, "GET", "/v1/responses/resp_1", None, None).await, (StatusCode::OK, "{}".to_string()));
 	service.provider_manager().write().await.register_provider(provider("openai", ProviderKind::OpenAI, "http://localhost:1".into()));
 	assert_ne!(call(&app, "GET", "/v1/responses/resp_1", None, None).await.0, StatusCode::OK, "openai is asked, not `mine`");
@@ -362,7 +367,7 @@ async fn a_hosts_own_adapter_is_asked_when_no_other_provider_stores_objects() {
 
 #[tokio::test]
 async fn an_oversized_body_is_an_openai_error() {
-	let security = ServerSecurityConfig { max_body_bytes: 64, ..ServerSecurityConfig::default() };
+	let security = ServerSecurityConfig { max_body_bytes: 64, serve_stored_objects: true, ..ServerSecurityConfig::default() };
 	let app = OmniferenceServer::with_service(OmniferenceService::new()).with_security_config(security).app();
 	let (status, answer) = call(&app, "POST", "/v1/conversations", None, Some(json!({"metadata": {"text": "a".repeat(100)}}))).await;
 	assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
@@ -383,4 +388,15 @@ async fn a_native_model_id_may_begin_with_the_providers_name() {
 	sink.recv().unwrap();
 	assert!(service.record_response(&openai, "openai/openai/gpt-5.4", &done, std::time::SystemTime::now(), BTreeMap::new()).await);
 	assert_eq!(sink.recv().unwrap().cost.total, 7.0);
+}
+
+#[tokio::test]
+async fn stored_objects_are_served_only_when_the_host_says_so() {
+	let mut upstream = FakeUpstream::always(Reply::json(json!({"id": "resp_1"}))).await;
+	let (_, service, _) = app(vec![provider("openai", ProviderKind::OpenAI, upstream.base_url())]).await;
+	let closed = OmniferenceServer::with_service(service).app();
+	for (method, uri) in [("GET", "/v1/responses/resp_1"), ("DELETE", "/v1/responses/resp_1"), ("POST", "/v1/responses/resp_1/cancel"), ("POST", "/v1/conversations"), ("GET", "/api/openai/v1/conversations/conv_1/items")] {
+		assert_eq!(call(&closed, method, uri, None, None).await.0, StatusCode::NOT_FOUND, "{method} {uri}");
+	}
+	assert!(upstream.requests_to("/v1/responses/resp_1").is_empty());
 }

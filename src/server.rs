@@ -56,6 +56,9 @@ pub struct ServerSecurityConfig {
 	/// Body limit for `/api/anthropic/v1/messages`; Claude Code sessions with long histories or images exceed `max_body_bytes`.
 	pub max_messages_body_bytes: usize,
 	pub permissive_cors: bool,
+	/// Serves `/responses/{id}` and `/conversations`. Off by default: clients share the provider's key, so one that knows
+	/// an ID can read and delete what another client stored.
+	pub serve_stored_objects: bool,
 	pub allow_unauthenticated_public: bool,
 }
 
@@ -70,6 +73,7 @@ impl Default for ServerSecurityConfig {
 			max_audio_body_bytes: 25 * 1024 * 1024,
 			max_messages_body_bytes: 32 * 1024 * 1024,
 			permissive_cors: false,
+			serve_stored_objects: false,
 			allow_unauthenticated_public: false,
 		}
 	}
@@ -415,18 +419,7 @@ fn openai_routes(security: &ServerSecurityConfig) -> Router<crate::skins::common
 		.route("/responses/input_tokens", post(crate::skins::openai::OpenAIResponsesSkin::handle_input_tokens))
 		.route("/moderations", post(crate::skins::OpenAIModerationsSkin::handle_moderations).layer(image_limit))
 		.route("/chat/moderations", post(crate::skins::OpenAIModerationsSkin::handle_chat_moderations))
-		// Not served, but `/responses/{id}` would take it for an ID.
-		.route("/responses/compact", axum::routing::any(skin_aware_error_handler))
-		.route("/responses/{id}", get(OpenAIStoredSkin::handle).delete(OpenAIStoredSkin::handle))
-		.route("/responses/{id}/cancel", post(OpenAIStoredSkin::handle))
-		.route("/responses/{id}/input_items", get(OpenAIStoredSkin::handle))
-		.route("/conversations", post(OpenAIStoredSkin::handle))
-		.route(
-			"/conversations/{id}",
-			get(OpenAIStoredSkin::handle).post(OpenAIStoredSkin::handle).delete(OpenAIStoredSkin::handle),
-		)
-		.route("/conversations/{id}/items", get(OpenAIStoredSkin::handle).post(OpenAIStoredSkin::handle))
-		.route("/conversations/{id}/items/{item}", get(OpenAIStoredSkin::handle).delete(OpenAIStoredSkin::handle))
+		.merge(if security.serve_stored_objects { stored_routes() } else { Router::new() })
 		.route("/videos", post(crate::skins::OpenAIVideosSkin::handle_create).layer(image_limit))
 		.route("/videos/{id}", get(OpenAIStoredSkin::handle).delete(OpenAIStoredSkin::handle))
 		.route("/videos/{id}/content", get(OpenAIStoredSkin::handle))
@@ -446,6 +439,23 @@ fn openai_routes(security: &ServerSecurityConfig) -> Router<crate::skins::common
 			post(crate::skins::OpenAIAudioSkin::handle_translations).layer(audio_limit),
 		)
 		.route("/audio/speech", post(crate::skins::OpenAIAudioSkin::handle_speech))
+}
+
+fn stored_routes() -> Router<crate::skins::common::context::SkinContext> {
+	use crate::skins::OpenAIStoredSkin;
+	Router::new()
+		// Not served, but `/responses/{id}` would take it for an ID.
+		.route("/responses/compact", axum::routing::any(skin_aware_error_handler))
+		.route("/responses/{id}", get(OpenAIStoredSkin::handle).delete(OpenAIStoredSkin::handle))
+		.route("/responses/{id}/cancel", post(OpenAIStoredSkin::handle))
+		.route("/responses/{id}/input_items", get(OpenAIStoredSkin::handle))
+		.route("/conversations", post(OpenAIStoredSkin::handle))
+		.route(
+			"/conversations/{id}",
+			get(OpenAIStoredSkin::handle).post(OpenAIStoredSkin::handle).delete(OpenAIStoredSkin::handle),
+		)
+		.route("/conversations/{id}/items", get(OpenAIStoredSkin::handle).post(OpenAIStoredSkin::handle))
+		.route("/conversations/{id}/items/{item}", get(OpenAIStoredSkin::handle).delete(OpenAIStoredSkin::handle))
 }
 
 /// Composable Anthropic `/v1` skin router for embedding under any prefix (e.g., `/api/anthropic/v1`).
