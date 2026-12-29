@@ -17,7 +17,8 @@ pub struct OpenAIVideosSkin;
 
 #[derive(Deserialize)]
 struct VideoFields {
-	prompt: String,
+	#[serde(default)]
+	prompt: Option<String>,
 	#[serde(default, deserialize_with = "number_or_string")]
 	seconds: Option<u32>,
 	#[serde(default)]
@@ -34,7 +35,7 @@ impl OpenAIVideosSkin {
 		let is_form = form.is_some();
 		Ok(VideoRequestIR {
 			model,
-			prompt: fields.prompt,
+			prompt: fields.prompt.unwrap_or_default(),
 			seconds: fields.seconds,
 			size: fields.size,
 			input: form.flatten().map(VideoInput::File).or(url),

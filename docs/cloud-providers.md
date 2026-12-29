@@ -265,7 +265,7 @@ let endpoint = omniference::vertex::veo(
 )?;
 ```
 
-`seconds`, `size` or `resolution` with `aspect_ratio`, `generate_audio` (on by default), `negative_prompt`, `seed` and a first frame as `input_reference` (an upload, a `data:` URL or a `gs://` URI) are supported. Omniference does not keep the video: Vertex returns it whole with every read of a finished job, so poll until it is done and then download it once. Set `catalog_provider_slug = "google-vertex"` for prices per second.
+`seconds`, `size` or `resolution` with `aspect_ratio`, `generate_audio` (on by default), `negative_prompt`, `seed` and a first frame as `input_reference` (an upload, a `data:` URL or a `gs://` URI) are supported. Vertex reads a `gs://` image with your project's access, not the client's: check `input_reference` yourself before untrusted clients can send one, if the project can read private buckets. Omniference does not keep the video: Vertex returns it whole with every read of a finished job, so poll until it is done and then download it once. Set `catalog_provider_slug = "google-vertex"` for prices per second.
 
 ## Dedicated Vertex AI deployments
 

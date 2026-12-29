@@ -1020,7 +1020,9 @@ pub(crate) async fn video(request: VideoRequestIR) -> Result<VideoJob, AdapterEr
 	} = request;
 	let mut fields = raw_request.unwrap_or_default();
 	strip_other_models(&mut fields);
-	fields.insert("prompt".into(), json!(prompt));
+	if !prompt.is_empty() {
+		fields.insert("prompt".into(), json!(prompt));
+	}
 	fields.insert("model".into(), json!(model.model_id));
 	set_if_some(&mut fields, "size", size.map(Value::from));
 	if let Some(seconds) = seconds {

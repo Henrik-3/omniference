@@ -217,6 +217,11 @@ async fn openrouter_gets_typed_form_fields_both_frames_and_the_wanted_video() {
 	let frames = upstream.requests_to("/v1/videos").pop().unwrap().json["frame_images"].clone();
 	assert_eq!((&frames[0]["frame_type"], &frames[1]["frame_type"]), (&json!("last_frame"), &json!("first_frame")));
 	assert_eq!(call(&app, "POST", "/v1/videos", Some(body("first_frame"))).await.0, StatusCode::BAD_REQUEST);
+	let continued = json!({"model": "up/google/veo-3.1", "prompt": "a", "previous_job_id": "gen-vid-1"});
+	assert_eq!(call(&app, "POST", "/v1/videos", Some(continued)).await.0, StatusCode::BAD_REQUEST);
+	let image_only = json!({"model": "up/google/veo-3.1", "input_reference": "https://example.com/a.png"});
+	json_of(&call(&app, "POST", "/v1/videos", Some(image_only)).await);
+	assert!(upstream.requests_to("/v1/videos").pop().unwrap().json.get("prompt").is_none());
 
 	let (status, _) = send_form(&app, &[("model", "up/google/veo-3.1"), ("prompt", "a"), ("input_reference[image_url]", "https://example.com/a.png")]).await;
 	assert_eq!(status, StatusCode::OK);

@@ -22,13 +22,19 @@ pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterE
 			}
 		}
 	}
+	// Under the shared key a client could continue any other client's video, past a host's check of the IDs in paths.
+	if body.get("previous_job_id").is_some_and(|job| !job.is_null()) {
+		return Err(AdapterError::invalid("`previous_job_id` is not supported"));
+	}
 	body.remove("seconds");
 	take_reference(&mut body, request.input.as_ref())?;
 	if let Some(nested) = body.keys().find(|name| request.form && name.contains('[')) {
 		return Err(AdapterError::invalid(format!("send `{nested}` in a JSON request, or its parent as a form field with JSON text")));
 	}
 	body.insert("model".into(), json!(request.model.model_id));
-	body.insert("prompt".into(), json!(request.prompt));
+	if !request.prompt.is_empty() {
+		body.insert("prompt".into(), json!(request.prompt));
+	}
 	if let Some(seconds) = request.seconds {
 		body.insert("duration".into(), json!(seconds));
 	}

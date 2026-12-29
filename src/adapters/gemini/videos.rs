@@ -121,7 +121,13 @@ pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterE
 	if let Some(unknown) = fields.keys().next() {
 		return Err(AdapterError::invalid(format!("Veo does not support `{unknown}`")));
 	}
-	let mut instance = json!({"prompt": request.prompt});
+	if request.prompt.is_empty() && request.input.is_none() {
+		return Err(AdapterError::invalid("a video needs a `prompt` or an `input_reference`"));
+	}
+	let mut instance = json!({});
+	if !request.prompt.is_empty() {
+		instance["prompt"] = json!(request.prompt);
+	}
 	if let Some(input) = request.input {
 		let url = input_url(input);
 		instance["image"] = match url.strip_prefix("data:").and_then(|data| data.split_once(";base64,")) {

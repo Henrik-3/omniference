@@ -443,6 +443,8 @@ pub enum VideoInput {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VideoRequestIR {
 	pub model: ModelRef,
+	/// Empty for a model that makes a video from an image alone.
+	#[serde(default)]
 	pub prompt: String,
 	#[serde(default)]
 	pub seconds: Option<u32>,
