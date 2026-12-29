@@ -894,7 +894,9 @@ mod completions {
 		let choice = json!({"index": 0, "text": "", "finish_reason": "error", "error": {"code": 429, "message": "Slow down"}});
 		let (status, body, _) = complete(Reply::json(json!({"choices": [choice]})), false, Value::Null).await;
 		assert!(status == StatusCode::TOO_MANY_REQUESTS && body.contains("Slow down"), "{status} {body}");
-		assert_eq!(complete(Reply::json(json!({"message": "model is loading"})), false, Value::Null).await.0, StatusCode::BAD_GATEWAY);
+		for empty in [json!({"message": "model is loading"}), json!({"choices": []})] {
+			assert_eq!(complete(Reply::json(empty), false, Value::Null).await.0, StatusCode::BAD_GATEWAY);
+		}
 		let flat = json!({"object": "error", "type": "BadRequestError", "code": 400, "message": "prompt is too long"});
 		assert_eq!(complete(Reply::json(flat), false, Value::Null).await.0, StatusCode::BAD_REQUEST);
 		let record = sink.records.lock().unwrap().pop().unwrap();
@@ -1023,17 +1025,22 @@ mod completions {
 	async fn an_aborted_stream_that_goes_quiet_reports_the_failure() {
 		let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
 			"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "base-7b"}]})),
+			_ if request.json["prompt"] == "busy" => (0..60).fold(Reply::sse(LAST.replace("stop", "abort")), |reply, _| {
+				reply.then(Step::Delay(std::time::Duration::from_millis(100))).then(Step::Bytes(TEXT.into()))
+			}),
 			_ => Reply::sse(LAST.replace("stop", "abort")).then(Step::Stall),
 		})
 		.await;
 		let mut provider = provider(ProviderKind::OpenAICompat, upstream.base_url());
 		provider.endpoint.timeout = None;
 		let (mut server, _) = server_for(provider, ServerSecurityConfig::default()).await;
-		let request = post_json("/v1/completions", json!({"model": "up/base-7b", "prompt": "a", "stream": true}));
-		let response = server.app().oneshot(request).await.unwrap();
-		let read = axum::body::to_bytes(response.into_body(), usize::MAX);
-		let body = tokio::time::timeout(std::time::Duration::from_secs(10), read).await.expect("the reply ends").unwrap();
-		assert!(String::from_utf8_lossy(&body).contains("\"error\""));
+		for prompt in ["quiet", "busy"] {
+			let request = post_json("/v1/completions", json!({"model": "up/base-7b", "prompt": prompt, "stream": true}));
+			let response = server.app().oneshot(request).await.unwrap();
+			let read = axum::body::to_bytes(response.into_body(), usize::MAX);
+			let body = tokio::time::timeout(std::time::Duration::from_secs(4), read).await.expect("the reply ends").unwrap();
+			assert!(String::from_utf8_lossy(&body).contains("\"error\""));
+		}
 	}
 
 	#[tokio::test]
