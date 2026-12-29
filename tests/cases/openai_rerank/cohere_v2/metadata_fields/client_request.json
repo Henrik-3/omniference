@@ -29,8 +29,21 @@
 				"url": null,
 				"alt": ""
 			},
-			"mime_type": "text/plain",
-			"data": "An island"
+			"mime_type": "text/html",
+			"data": "An island",
+			"file_uri": "gs://bucket/saipan.html",
+			"authors": [
+				{
+					"name": "A",
+					"image": "https://example.com/a.png"
+				}
+			],
+			"editor": {
+				"name": "B",
+				"image": {
+					"url": "https://example.com/b.png"
+				}
+			}
 		}
 	],
 	"rank_fields": []

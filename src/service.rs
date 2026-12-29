@@ -446,7 +446,6 @@ impl OmniferenceService {
 	/// response ends. Reading it again reports the same usage again, so the host calls this once per response. Returns
 	/// `false`, recording nothing, while the response runs or has no usage or reported cost. Web searches of a model without a search price are
 	/// counted but not charged, so that the tokens still are.
-	/// Like [`Self::record_unit_usage`], it must not be called while a guard of the provider manager is held.
 	pub async fn record_response(
 		&self,
 		provider: &ProviderConfig,
@@ -480,9 +479,11 @@ impl OmniferenceService {
 
 	/// Completes text or fills in the middle; the body is relayed as sent and usage recorded like [`Self::speech`].
 	pub async fn completion(&self, request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
-		let recorder = self
+		let mut recorder = self
 			.unit_usage_recorder(&request.model.provider, &request.model.model_id, request.model.source_model.as_deref(), request.metadata.clone())
 			.await;
+		let requested_tier = request.raw_request.as_ref().and_then(|raw| raw.get("service_tier")?.as_str());
+		recorder.service_tier = requested_tier.map(str::to_string);
 		let response = self
 			.router
 			.route_completion(request)
@@ -492,8 +493,7 @@ impl OmniferenceService {
 	}
 
 	/// Records usage and cost for a non-streaming, non-chat request: provider-reported cost is
-	/// authoritative, otherwise catalog pricing applies. Mirrors `CostMiddleware` finalization. Reads
-	/// [`Self::provider_manager`], so clone the provider out of it and drop its guard first.
+	/// authoritative, otherwise catalog pricing applies. Mirrors `CostMiddleware` finalization.
 	pub async fn record_unit_usage(
 		&self,
 		provider: &ProviderConfig,
@@ -522,7 +522,8 @@ impl OmniferenceService {
 
 	/// The source model discovery found for the native ID `model`, for callers that only have the ID.
 	async fn discovered_source(&self, provider: &ProviderConfig, model: &str) -> Option<String> {
-		let manager = self.provider_manager.read().await;
+		// The host may hold a guard of the manager, behind which this read would wait forever.
+		let manager = tokio::time::timeout(std::time::Duration::from_secs(1), self.provider_manager.read()).await.ok()?;
 		let discovered = manager.get_model(&format!("{}/{model}", provider.name))?;
 		discovered.source_model.clone().filter(|_| discovered.provider_name.eq_ignore_ascii_case(&provider.name))
 	}
@@ -1057,6 +1058,20 @@ impl ByteStreamAccounting {
 		self.known = true;
 	}
 
+	fn note(&mut self, event: &crate::types::ByteStreamEvent) {
+		use crate::types::ByteStreamEvent;
+		match event {
+			ByteStreamEvent::Usage(reported) => self.observe(reported),
+			ByteStreamEvent::Cost(cost) => self.provider_cost = Some(*cost),
+			ByteStreamEvent::ServiceTier(tier) => {
+				if let Some(recorder) = &mut self.recorder {
+					recorder.service_tier = Some(tier.clone());
+				}
+			}
+			ByteStreamEvent::Data(_) | ByteStreamEvent::Error(_) => {}
+		}
+	}
+
 	fn finish(&mut self, terminal: crate::middleware::cost::CostFinalization) {
 		if let Some(recorder) = self.recorder.take().filter(|_| self.known || self.provider_cost.is_some()) {
 			recorder.record(std::mem::take(&mut self.usage), self.provider_cost, terminal);
@@ -1092,22 +1107,23 @@ fn account_byte_stream(
 	};
 	let mut body = response.body.fuse();
 	// A reply already read as a whole has its usage at hand, which counts even if the caller never reads the body.
-	let first = body.next().now_or_never().flatten();
-	match &first {
-		Some(ByteStreamEvent::Usage(reported)) => accounting.observe(reported),
-		Some(ByteStreamEvent::Cost(cost)) => accounting.provider_cost = Some(*cost),
-		_ => {}
+	let mut start = Vec::new();
+	while let Some(Some(event)) = body.next().now_or_never() {
+		accounting.note(&event);
+		let reports = !matches!(event, ByteStreamEvent::Data(_) | ByteStreamEvent::Error(_));
+		start.push(event);
+		if !reports {
+			break;
+		}
 	}
-	let mut body = futures_util::stream::iter(first).chain(body);
+	let mut body = futures_util::stream::iter(start).chain(body);
 	let body = async_stream::stream! {
 		while let Some(event) = body.next().await {
-			match &event {
-				ByteStreamEvent::Usage(reported) => accounting.observe(reported),
-				ByteStreamEvent::Cost(cost) => accounting.provider_cost = Some(*cost),
-				ByteStreamEvent::Error(_) => accounting.finish(CostFinalization::Error),
-				ByteStreamEvent::Data(_) => {}
-			}
+			accounting.note(&event);
 			let failed = matches!(event, ByteStreamEvent::Error(_));
+			if failed {
+				accounting.finish(CostFinalization::Error);
+			}
 			yield event;
 			if failed {
 				return;

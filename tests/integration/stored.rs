@@ -50,7 +50,7 @@ fn provider(name: &str, kind: ProviderKind, base_url: String) -> ProviderConfig 
 
 async fn upstream() -> FakeUpstream {
 	FakeUpstream::start(|request| match request.uri.as_str() {
-		"/v1/responses/kept" => Reply::json(json!({"error": {"message": "Method Not Allowed", "type": "invalid_request_error", "code": null}})).status(StatusCode::METHOD_NOT_ALLOWED),
+		"/v1/responses/kept" => Reply::json(json!({"error": {"message": "Method Not Allowed", "type": "invalid_request_error", "code": null, "param": "id"}})).status(StatusCode::METHOD_NOT_ALLOWED).header("x-should-retry", "false"),
 		"/v1/responses/absent" => Reply::json(json!({"error": {"message": "No response found with id 'absent'.", "type": "invalid_request_error", "code": null}})).status(StatusCode::NOT_FOUND),
 		"/v1/responses/limited?stream=true&starting_after=7" => Reply::sse(concat!(
 			"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":8}\n\n",
@@ -119,7 +119,9 @@ async fn every_stored_route_is_forwarded_unchanged() {
 	let cancel = &upstream.requests_to("/v1/responses/resp_1/cancel")[0];
 	assert_eq!(cancel.headers.get("content-length").map(|length| length.as_bytes()), Some(b"0".as_slice()));
 	let (status, kept) = call(&app, "DELETE", "/v1/responses/kept", None, None).await;
-	assert!(status == StatusCode::METHOD_NOT_ALLOWED && kept.contains("Method Not Allowed"), "{status} {kept}");
+	assert!(status == StatusCode::METHOD_NOT_ALLOWED && kept.contains("Method Not Allowed") && kept.contains("\"param\":\"id\""), "{status} {kept}");
+	let refused = app.clone().oneshot(Request::delete("/v1/responses/kept").body(Body::empty()).unwrap()).await.unwrap();
+	assert_eq!(refused.headers().get("x-should-retry").map(|retry| retry.as_bytes()), Some(b"false".as_slice()));
 	let (status, compact) = call(&app, "POST", "/v1/responses/compact", None, Some(json!({}))).await;
 	assert!(status == StatusCode::NOT_FOUND && compact.contains("\"error\""), "{status} {compact}");
 	let (status, refused) = call(&app, "PUT", "/v1/responses/resp_1", None, None).await;
@@ -366,6 +368,11 @@ async fn a_native_model_id_may_begin_with_the_providers_name() {
 	let pricing = serde_json::from_value(json!({"input": 7.0, "output": 0.0})).unwrap();
 	service.catalog().set_pricing_override("openai", "openai/gpt-5.4", pricing).await;
 	let done = json!({"id": "resp_1", "status": "completed", "usage": {"input_tokens": 1_000_000, "output_tokens": 0}});
+	let guard = service.provider_manager().write().await;
+	let held = service.record_response(&openai, "openai/openai/gpt-5.4", &done, std::time::SystemTime::now(), BTreeMap::new());
+	assert!(tokio::time::timeout(std::time::Duration::from_secs(5), held).await.expect("a held guard does not hang it"));
+	drop(guard);
+	sink.recv().unwrap();
 	assert!(service.record_response(&openai, "openai/openai/gpt-5.4", &done, std::time::SystemTime::now(), BTreeMap::new()).await);
 	assert_eq!(sink.recv().unwrap().cost.total, 7.0);
 }
