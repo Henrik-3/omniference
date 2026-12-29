@@ -4,7 +4,7 @@ use crate::adapters::{
 		extra_body::strip_other_models,
 		http::{
 			MAX_RESPONSE_BODY_BYTES, endpoint_timeout, next_chunk, provider_headers, provider_request, read_body_limited, read_body_within, read_json_limited,
-			send_with_timeout, shared_http_client,
+			send_with_timeout, shared_http_client, vendor_headers,
 		},
 		upstream::{EndpointRedactor, is_error_value},
 	},
@@ -484,7 +484,7 @@ async fn open(
 	wait: Wait,
 ) -> Result<(reqwest::Response, Option<f64>), AdapterError> {
 	let endpoint = &model.provider.endpoint;
-	let builder = shared_http_client().post(endpoint.url(path));
+	let builder = vendor_headers(shared_http_client().post(endpoint.url(path)), &model.provider);
 	let mut call = match wait {
 		Wait::Total => provider_request(builder, endpoint)?,
 		Wait::Configured | Wait::Idle => provider_headers(builder, endpoint)?,
@@ -861,6 +861,8 @@ fn relay(
 		let mut parser = crate::adapters::common::sse::SseParser::new();
 		let mut finished = false;
 		let mut body_ended = false;
+		// The failure of a completion, held back because its usage may come in a later event.
+		let mut failed: Option<AdapterError> = None;
 		while !body_ended {
 			let chunk = match next_chunk(&mut response, timeout).await {
 				Ok(Some(chunk)) => chunk,
@@ -870,7 +872,7 @@ fn relay(
 				}
 				Ok(None) => return,
 				Err(error) => {
-					yield ByteStreamEvent::Error(error.into());
+					yield ByteStreamEvent::Error(failed.unwrap_or(error).into());
 					return;
 				}
 			};
@@ -881,12 +883,16 @@ fn relay(
 			let events = match parser.try_feed(&chunk) {
 				Ok(events) => events,
 				Err(error) => {
-					yield ByteStreamEvent::Error(AdapterError::http(error.to_string()).into());
+					yield ByteStreamEvent::Error(failed.unwrap_or_else(|| AdapterError::http(error.to_string())).into());
 					return;
 				}
 			};
 			for event in events {
 				if event.data == "[DONE]" {
+					if let Some(error) = failed {
+						yield ByteStreamEvent::Error(error.into());
+						return;
+					}
 					yield ByteStreamEvent::Data(sse_frame(&event));
 					return;
 				}
@@ -897,6 +903,7 @@ fn relay(
 				}
 				let reading = data.as_ref().map(&mut read).unwrap_or_default();
 				finished |= reading.finished;
+				let counted = reading.usage.is_some();
 				if let Some(usage) = reading.usage {
 					yield ByteStreamEvent::Usage(usage);
 				}
@@ -907,14 +914,23 @@ fn relay(
 					yield ByteStreamEvent::Error(reported_error(error, &redactor));
 					return;
 				}
-				if let Some(error) = reading.failed {
-					yield ByteStreamEvent::Error(error.into());
-					return;
+				failed = failed.or(reading.failed);
+				if let Some(error) = failed.take() {
+					if counted {
+						yield ByteStreamEvent::Error(error.into());
+						return;
+					}
+					failed = Some(error);
+					continue;
 				}
 				if !reading.hidden {
 					yield ByteStreamEvent::Data(sse_frame(&event));
 				}
 			}
+		}
+		if let Some(error) = failed {
+			yield ByteStreamEvent::Error(error.into());
+			return;
 		}
 		if end == StreamEnd::Marked && !finished {
 			yield ByteStreamEvent::Error(AdapterError::http("upstream stream ended before a finish_reason or [DONE]").into());
