@@ -72,6 +72,9 @@ pub struct VideoRate {
 	pub resolution: Option<String>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub audio: Option<bool>,
+	/// The length of the video, to the nearest second.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub seconds: Option<f64>,
 	pub per_second: f64,
 }
 
@@ -89,7 +92,8 @@ impl OptionalRates {
 				(Some(sound), None) if !sound || rate.resolution.is_none() => Some(false),
 				_ => None,
 			};
-			let conditions = [resolution, audio];
+			let seconds = rate.seconds.map(|wanted| video.seconds.round() == wanted.round());
+			let conditions = [resolution, audio, seconds];
 			let rank = (conditions.iter().flatten().count(), rate.audio.is_none() || video.audio.is_some());
 			(!conditions.contains(&Some(false))).then_some((rank, rate.per_second))
 		});
@@ -111,7 +115,8 @@ impl OptionalRates {
 		target.per_search = self.per_search.or(target.per_search);
 		target.per_page = self.per_page.or(target.per_page);
 		target.per_video_second = self.per_video_second.or(target.per_video_second);
-		if !self.video_rates.is_empty() {
+		// A new base rate alone stands for every video, whatever the rates it replaces told apart.
+		if !self.video_rates.is_empty() || self.per_video_second.is_some() {
 			target.video_rates.clone_from(&self.video_rates);
 		}
 	}

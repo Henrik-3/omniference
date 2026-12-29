@@ -205,7 +205,7 @@ async fn a_videos_cost_is_what_the_provider_reports_else_unknown_without_a_lengt
 	assert!(service.record_video(&openrouter, "google/veo-3.1", (&asked, &shorter), SystemTime::now(), BTreeMap::new()).await);
 	let made = VideoUsage { seconds: 3.0, resolution: Some("720p".into()), audio: None };
 	assert_eq!(sink.recv().unwrap().usage.video, Some(made), "what was made counts, not what was asked for");
-	for (size, resolution) in [("960x960", "1080p"), ("1440x1440", "1080p"), ("1920x1088", "1080p"), ("3840x2160", "4k")] {
+	for (size, resolution) in [("960x960", "1080p"), ("1440x1440", "1080p"), ("1920x1088", "1080p"), ("854x480", "480p"), ("3840x2160", "4k")] {
 		let made = json!({"status": "completed", "duration": 3, "size": size});
 		assert!(service.record_video(&openrouter, "google/veo-3.1", (&asked, &made), SystemTime::now(), BTreeMap::new()).await);
 		assert_eq!(sink.recv().unwrap().usage.video.unwrap().resolution.as_deref(), Some(resolution), "{size}");
@@ -312,6 +312,8 @@ async fn veo_operations_become_video_jobs() {
 	assert_eq!(json_of(&call(&app, "GET", &uri, None).await)["error"]["code"], "content_filter");
 	done.send_replace(json!({"name": operation, "done": true, "error": {"code": 3, "message": "bad prompt"}}));
 	assert_eq!(json_of(&call(&app, "GET", &uri, None).await)["error"]["message"], "bad prompt");
+	done.send_replace(json!({"name": operation, "done": true, "error": {"code": 13}}));
+	assert_eq!(json_of(&call(&app, "GET", &uri, None).await)["error"]["code"], "provider_error");
 
 	assert_eq!(call(&app, "GET", "/v1/videos/video_bm90IGpzb24", None).await.0, StatusCode::BAD_REQUEST);
 	assert_eq!(call(&app, "GET", &format!("{uri}/content?index=1"), None).await.0, StatusCode::BAD_REQUEST);
@@ -322,11 +324,17 @@ async fn veo_operations_become_video_jobs() {
 		json!({"size": "1280x720", "aspect_ratio": "9:16"}),
 		json!({"size": "1280x720", "resolution": "4k"}),
 		json!({"generate_audio": 0}),
+		json!({"resolution": 1080}),
+		json!({"input_reference": "gs://bucket/frame"}),
 	] {
 		let mut body = json!({"model": "up/veo-3.1-generate-001", "prompt": "a cat"});
 		body.as_object_mut().unwrap().extend(refused.as_object().unwrap().clone());
 		assert_eq!(call(&app, "POST", "/v1/videos", Some(body)).await.0, StatusCode::BAD_REQUEST, "{refused}");
 	}
+	let stored = json!({"model": "up/veo-3.1-generate-001", "prompt": "a cat", "input_reference": "gs://bucket/frame.PNG"});
+	json_of(&call(&app, "POST", "/v1/videos", Some(stored)).await);
+	let sent = upstream.requests_to(&format!("{VEO_MODELS}/veo-3.1-generate-001:predictLongRunning")).pop().unwrap();
+	assert_eq!(sent.json["instances"][0]["image"], json!({"gcsUri": "gs://bucket/frame.PNG", "mimeType": "image/png"}));
 	let padded = json!({"model": "up/veo-3.1-generate-001", "prompt": "a cat", "size": "1920x1088"});
 	assert_eq!(json_of(&call(&app, "POST", "/v1/videos", Some(padded)).await)["resolution"], "1080p");
 }
@@ -384,6 +392,13 @@ async fn the_catalog_prices_videos_by_resolution_and_sound() {
 	assert_eq!(second(Some("1080P"), Some(false)), 0.1);
 	let named: omniference::catalog::OptionalRates = serde_json::from_value(json!({"video_rates": [{"resolution": "1440p", "per_second": 0.3}]})).unwrap();
 	assert_eq!(named.video_second(&VideoUsage { seconds: 1.0, resolution: Some("2k".into()), audio: None }), Some(0.3));
+	let mut tier = named;
+	serde_json::from_value::<omniference::catalog::OptionalRates>(json!({"per_video_second": 0.05})).unwrap().apply_onto(&mut tier);
+	assert_eq!(tier.video_second(&VideoUsage { seconds: 1.0, resolution: Some("2k".into()), audio: None }), Some(0.05));
+	let by_length: omniference::catalog::OptionalRates =
+		serde_json::from_value(json!({"per_video_second": 0.047, "video_rates": [{"resolution": "1080p", "seconds": 6, "per_second": 0.082}]})).unwrap();
+	let hailuo = |seconds: f64| by_length.video_second(&VideoUsage { seconds, resolution: Some("1080p".into()), audio: None });
+	assert_eq!((hailuo(6.04), hailuo(10.0)), (Some(0.082), Some(0.047)));
 
 	let usage = UsageBreakdown { video: Some(VideoUsage { seconds: 1.0, ..VideoUsage::default() }), ..UsageBreakdown::default() };
 	let mut unpriced = pricing.clone();

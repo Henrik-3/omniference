@@ -55,7 +55,7 @@ fn normalized(resolution: &str) -> String {
 	}
 }
 
-const STANDARD_SIDES: [u32; 6] = [360, 540, 720, 1080, 1440, 2160];
+const STANDARD_SIDES: [u32; 7] = [360, 480, 540, 720, 1080, 1440, 2160];
 
 /// Whether a size alone names its resolution: 16:9 or 9:16, give or take the padding, with a standard short side.
 fn is_standard(size: &str) -> bool {

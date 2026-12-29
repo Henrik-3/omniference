@@ -91,7 +91,7 @@ pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterE
 		take(known);
 	}
 	let resolution = match (take("resolution"), &request.size) {
-		(Some(value), _) => value.as_str().unwrap_or_default().to_ascii_lowercase(),
+		(Some(value), _) => value.as_str().ok_or_else(|| AdapterError::invalid("`resolution` must be a string"))?.to_ascii_lowercase(),
 		(None, Some(size)) => resolution_of(size).ok_or_else(|| AdapterError::invalid("`size` must be WIDTHxHEIGHT"))?,
 		(None, None) => "720p".to_string(),
 	};
@@ -122,7 +122,7 @@ pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterE
 		let url = input_url(input);
 		instance["image"] = match url.strip_prefix("data:").and_then(|data| data.split_once(";base64,")) {
 			Some((media_type, data)) => json!({"mimeType": media_type, "bytesBase64Encoded": data}),
-			None if url.starts_with("gs://") => json!({"gcsUri": url, "mimeType": if url.ends_with(".png") { "image/png" } else { "image/jpeg" }}),
+			None if url.starts_with("gs://") => json!({"gcsUri": url, "mimeType": gcs_media_type(&url)?}),
 			None => return Err(AdapterError::invalid("Veo takes images as uploads, `data:` URLs or `gs://` URIs")),
 		};
 	}
@@ -159,7 +159,8 @@ pub(super) async fn call(provider: &ProviderConfig, call: StoredCall) -> Result<
 	if call.is_video_download() {
 		return download(video);
 	}
-	let failure = operation.pointer("/error/message").and_then(Value::as_str);
+	let failure = operation.get("error").filter(|error| !error.is_null());
+	let failure = failure.map(|error| error["message"].as_str().unwrap_or("the provider failed without a reason"));
 	let (status, error) = match (operation["done"] == true, failure, video) {
 		(false, ..) => ("in_progress", None),
 		(true, Some(message), _) => ("failed", Some(("provider_error", message))),
@@ -167,6 +168,17 @@ pub(super) async fn call(provider: &ProviderConfig, call: StoredCall) -> Result<
 		(true, None, None) => ("failed", Some(("content_filter", "the video was filtered by the provider"))),
 	};
 	Ok(response("application/json", object(id, status, error, job.describe()).to_string()))
+}
+
+/// Vertex does not look at the file, so its name has to tell the type.
+fn gcs_media_type(uri: &str) -> Result<&'static str, AdapterError> {
+	let extension = uri.rsplit_once('.').map(|(_, extension)| extension.to_ascii_lowercase());
+	match extension.as_deref() {
+		Some("png") => Ok("image/png"),
+		Some("jpg" | "jpeg") => Ok("image/jpeg"),
+		Some("webp") => Ok("image/webp"),
+		_ => Err(AdapterError::invalid("a `gs://` image must end in .png, .jpg, .jpeg or .webp")),
+	}
 }
 
 fn download(video: Option<&Value>) -> Result<ByteStreamResponse, AdapterError> {

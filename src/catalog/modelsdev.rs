@@ -176,8 +176,8 @@ fn v2_cost(cost: &Value) -> RawCost {
 	raw
 }
 
-/// Overrides of the price per generated second whose conditions are only resolution and sound.
-// shortcut: overrides by `mode`, `duration` or with an input video are skipped, so such requests are priced at the base rate;
+/// Overrides of the price per generated second whose conditions are only resolution, sound and length.
+// shortcut: overrides by `mode`, `quality` or with an input video are skipped, so such requests are priced at the base rate;
 // read them when requests of those models carry the same fields.
 fn video_rates(cost: &Value) -> Vec<super::schema::VideoRate> {
 	let overrides = cost
@@ -189,7 +189,7 @@ fn video_rates(cost: &Value) -> Vec<super::schema::VideoRate> {
 		.flatten()
 		.filter_map(|over| {
 			let per_second = over.get("price")?.as_f64()?;
-			let (mut resolutions, mut audio) = (vec![None], None);
+			let (mut resolutions, mut audio, mut seconds) = (vec![None], None, None);
 			// The conditions are fields of `when`, or of the items of its `all`.
 			let when = over.get("when")?;
 			let groups = when.get("all").and_then(Value::as_array).map_or(std::slice::from_ref(when), Vec::as_slice);
@@ -202,10 +202,11 @@ fn video_rates(cost: &Value) -> Vec<super::schema::VideoRate> {
 					// `/v1/videos` has no field for an input video.
 					"input_video" if condition.get("equals") == Some(&Value::Bool(false)) => {}
 					"generate_audio" => audio = Some(condition.get("equals")?.as_bool()?),
+					"duration" => seconds = Some(condition.get("equals")?.as_f64()?),
 					_ => return None,
 				}
 			}
-			Some(resolutions.into_iter().map(move |resolution| super::schema::VideoRate { resolution, audio, per_second }))
+			Some(resolutions.into_iter().map(move |resolution| super::schema::VideoRate { resolution, audio, seconds, per_second }))
 		})
 		.flatten()
 		.collect()
