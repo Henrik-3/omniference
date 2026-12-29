@@ -782,6 +782,19 @@ async fn the_default_moderation_model_is_openais_when_several_providers_have_it(
 }
 
 #[tokio::test]
+async fn the_default_moderation_model_is_found_under_an_alias_or_a_publisher() {
+	for (id, alias) in [("openai/omni-moderation-latest", None), ("omni-moderation-latest", Some("moderation"))] {
+		let mut upstream = FakeUpstream::start(|_| Reply::json(json!({"results": [{"flagged": false}]}))).await;
+		let mut gateway = provider(ProviderKind::OpenAICompat, upstream.base_url());
+		gateway.endpoint.options.models = Some(vec![serde_json::from_value(json!({"id": id, "alias": alias})).unwrap()]);
+		let (mut server, _) = server_for(gateway, ServerSecurityConfig::default()).await;
+		let (status, body) = send(&server.app(), post_json("/v1/moderations", json!({"input": "hello"}))).await;
+		assert_eq!(status, StatusCode::OK, "{body}");
+		assert_eq!(upstream.requests_to("/v1/moderations")[0].json["model"], json!(id));
+	}
+}
+
+#[tokio::test]
 async fn completions_hide_the_usage_chunk_the_client_did_not_ask_for_and_record_its_tokens() {
 	let chunk = |choices: Value, usage: Value| format!("data: {}\n\n", json!({"id": "c", "object": "text_completion", "choices": choices, "usage": usage}));
 	let body = [

@@ -381,8 +381,9 @@ pub struct ModerationRequestIR {
 /// The verdict on one input. Category names are the provider's own.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ModerationResult {
-	/// Whether any category applies; providers that do not say so (Mistral) are read from `categories`.
-	pub flagged: bool,
+	/// Whether any category applies; providers that do not say so (Mistral) are read from `categories`. `None` when the
+	/// reply holds no verdict at all, which is not the same as a harmless input.
+	pub flagged: Option<bool>,
 	pub categories: BTreeMap<String, bool>,
 	pub category_scores: BTreeMap<String, f64>,
 }

@@ -230,14 +230,29 @@ impl SkinContext {
 		}
 	}
 
-	/// The qualified ID of `native_id` at a provider that serves `protocol`: OpenAI itself, else the first by name.
+	/// The qualified ID of `native_id` at a provider that serves `protocol`: OpenAI itself, else a server of the OpenAI
+	/// kind, else any other, each by name. A provider with a host's own adapter comes last, since only a call shows
+	/// whether that adapter serves the protocol.
 	pub(crate) async fn model_serving(&self, native_id: &str, protocol: crate::types::Protocol) -> Option<String> {
+		let registry = match &self.operations {
+			Operations::Service(service) => &service.router().registry,
+			Operations::Router(router) => &router.registry,
+		};
 		let manager = self.provider_manager.read().await;
 		let served = manager.list_models().into_iter().filter_map(|model| {
-			let provider = manager.get_provider(&model.provider_name)?;
-			let same = model.id.split_once('/').is_some_and(|(_, native)| native == native_id);
-			let openai = provider.endpoint.kind == crate::types::ProviderKind::OpenAI && matches!(provider.vendor_slug(), None | Some("openai"));
-			(same && provider.enabled && provider.route(protocol).is_some()).then(|| (!openai, model.id.clone()))
+			let (_, resolved) = manager.resolve_model(&model.id)?;
+			let provider = &resolved.provider;
+			let same = resolved.model_id == native_id || resolved.model_id.rsplit_once('/').is_some_and(|(_, name)| name == native_id);
+			if !same || !provider.enabled {
+				return None;
+			}
+			let rank = match provider.vendor_slug() {
+				_ if provider.route(protocol).is_none() => registry.for_provider(&provider.name).map(|_| 3)?,
+				Some("openai") => 0,
+				None if provider.endpoint.kind == crate::types::ProviderKind::OpenAI => 1,
+				_ => 2,
+			};
+			Some((rank, model.id.clone()))
 		});
 		served.min().map(|(_, id)| id)
 	}

@@ -705,9 +705,11 @@ pub(crate) async fn moderation(request: ModerationRequestIR) -> Result<Moderatio
 		.map_err(|error| AdapterError::http(format!("invalid moderation response: {error}")))?
 		.into_iter()
 		.map(|result| {
-			let categories: std::collections::BTreeMap<_, _> = result.categories.into_iter().flatten().map(|(name, applies)| (name, applies.unwrap_or(false))).collect();
+			let categories = result.categories.unwrap_or_default();
+			let judged = categories.values().any(Option::is_some);
+			let categories: std::collections::BTreeMap<_, _> = categories.into_iter().map(|(name, applies)| (name, applies.unwrap_or(false))).collect();
 			ModerationResult {
-				flagged: result.flagged.unwrap_or_else(|| categories.values().any(|applies| *applies)),
+				flagged: result.flagged.or_else(|| judged.then(|| categories.values().any(|applies| *applies))),
 				categories,
 				category_scores: result.category_scores.into_iter().flatten().filter_map(|(name, score)| Some((name, score?))).collect(),
 			}
