@@ -9,7 +9,7 @@ input_file: tests/cases/openai_rerank/cohere_v2/metadata_fields/client_request.j
       "body": {
         "documents": [
           "Carson City",
-          "data: {\"year\":2021}\nimage: photo of the capitol\nmedia_type: film\ntitle: Washington, D.C.",
+          "data: {\"year\":2021}\nimage: ワシントンの国会議事堂を正面から撮影した夕暮れの写真、観光客が階段に座っている\nmedia_type: film\nsource: {\"name\":\"Wikipedia\",\"url\":\"https://en.wikipedia.org/wiki/Washington\"}\ntitle: Washington, D.C.\ntype: document",
           "data: An island\nmime_type: text/plain\ntitle: Saipan"
         ],
         "model": "rerank-v5.0-pro",
