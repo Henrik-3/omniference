@@ -237,7 +237,8 @@ impl ProviderEndpoint {
 		let path = self.custom_path(&route).map_or(path, |custom| custom.trim_start_matches('/'));
 		let base = self.base_url.trim_end_matches('/');
 		// A vendor's path starts at its host, but the base URL may already hold its prefix (DeepSeek's `/beta`).
-		let prefix = path.split_once('/').filter(|(prefix, _)| !self.paths.contains_key(&route) && self.options.vendor_paths.contains_key(&route) && base.ends_with(&format!("/{prefix}")));
+		let base_path = base.split_once("://").map_or(base, |(_, rest)| rest);
+		let prefix = path.split_once('/').filter(|(prefix, _)| !self.paths.contains_key(&route) && self.options.vendor_paths.contains_key(&route) && base_path.ends_with(&format!("/{prefix}")));
 		format!("{base}/{}", prefix.map_or(path, |(_, rest)| rest))
 	}
 

@@ -53,6 +53,8 @@ fn a_vendors_paths_apply_unless_the_endpoint_sets_its_own() {
 	assert_eq!(url(deepseek.clone()), "https://api.deepseek.com/beta/completions");
 	assert_eq!(url(provider("http://localhost:8000", Some("deepseek"), None)), "http://localhost:8000/v1/completions");
 	assert_eq!(url(provider("https://api.deepseek.com/beta", None, None)), "https://api.deepseek.com/beta/completions");
+	let moved = profile("[paths]\n\"/v1/completions\" = \"/api/v1/completions\"");
+	assert_eq!(url(provider("http://api", None, Some(moved))), "http://api/api/v1/completions");
 	let mut custom = deepseek;
 	custom.endpoint.paths.insert("/v1/completions".into(), "/v2/completions".into());
 	assert_eq!(url(custom), "https://api.deepseek.com/v2/completions");
