@@ -1,0 +1,23 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_images/openrouter/svg_output
+input_file: tests/cases/openai_images/openrouter/svg_output/client_request.json
+---
+{
+  "body": {
+    "created": "[timestamp]",
+    "data": [
+      {
+        "b64_json": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4="
+      }
+    ],
+    "output_format": "svg",
+    "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "total_tokens": 0
+    }
+  },
+  "content_type": "application/json",
+  "status": 200
+}

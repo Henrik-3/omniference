@@ -28,7 +28,7 @@ src/
 │   │   └── endpoints.rs   # OpenAI REST endpoints beyond chat, shared by both
 │   ├── anthropic/   # Anthropic Messages (also Claude on Bedrock Runtime through InvokeModel)
 │   ├── bedrock/     # Amazon Bedrock Runtime Converse; discovery.rs = `ListFoundationModels` + `ListInferenceProfiles`, embeddings.rs and images.rs = InvokeModel
-│   ├── gemini/      # Gemini Interactions; embeddings.rs = `batchEmbedContents` (Interactions has no embeddings), count_tokens.rs = `countTokens`
+│   ├── gemini/      # Gemini Interactions; images.rs = image generation, editing, SVG layering and upscaling, embeddings.rs = `batchEmbedContents` (Interactions has no embeddings), count_tokens.rs = `countTokens`
 │   ├── openrouter.rs # OpenRouter (Responses with its dialect, plus images, embeddings and rerank)
 │   └── system_one.rs # System One decisions
 ├── router.rs        # AdapterRegistry + Router + Route (native, converted or unserved routes per protocol)

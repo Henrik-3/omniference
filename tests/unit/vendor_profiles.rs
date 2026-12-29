@@ -55,6 +55,9 @@ fn a_vendors_paths_apply_unless_the_endpoint_sets_its_own() {
 	custom.endpoint.paths.insert("/v1/completions".into(), "/v2/completions".into());
 	assert_eq!(url(custom), "https://api.deepseek.com/v2/completions");
 	assert_eq!(url(provider("http://localhost:8000", None, None)), "http://localhost:8000/v1/completions");
+	let mut moved = resolve_provider(provider("https://api.deepseek.com", None, None)).expect("resolves");
+	moved.endpoint.base_url = "http://localhost:8000".into();
+	assert_eq!(url(moved), "http://localhost:8000/v1/completions");
 }
 
 #[test]

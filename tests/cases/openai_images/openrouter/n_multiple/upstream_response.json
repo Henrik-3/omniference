@@ -2,7 +2,12 @@
 	"created": 1767225600,
 	"data": [
 		{
-			"b64_json": "iVBORw0KGgo="
+			"b64_json": "iVBORw0KGgo=",
+			"media_type": "image/png"
+		},
+		{
+			"b64_json": "iVBORw0KGgo=",
+			"media_type": "image/png"
 		}
 	],
 	"usage": {

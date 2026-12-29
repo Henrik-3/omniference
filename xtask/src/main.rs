@@ -3,6 +3,7 @@ use serde_json::{Map, Value, json};
 
 const MODELS_DEV_API_URL: &str = "https://models.dev/api.json";
 const MODELS_DEV_V2_API_URL: &str = "https://models.dev/experimental/v2.0/api.json";
+const OPENROUTER_IMAGES_URL: &str = "https://openrouter.ai/api/v1/images/models";
 
 fn main() -> anyhow::Result<()> {
 	let mut args = std::env::args().skip(1);
@@ -18,6 +19,8 @@ fn main() -> anyhow::Result<()> {
 fn refresh_catalog() -> anyhow::Result<()> {
 	let v2: Map<String, Value> = serde_json::from_str(&fetch(MODELS_DEV_V2_API_URL)?).context("parse models.dev v2 feed")?;
 	let v1: Map<String, Value> = serde_json::from_str(&fetch(MODELS_DEV_API_URL)?).context("parse models.dev v1 feed")?;
+	let images: Map<String, Value> = serde_json::from_str(&fetch(OPENROUTER_IMAGES_URL)?).context("parse OpenRouter image model list")?;
+	write_snapshot("catalog/.snapshot/openrouter_images.json", &pretty(&image_read_fields(&images))?)?;
 	write_snapshot("catalog/.snapshot/api.json", &pretty(&v1_fallback(v1, &v2))?)?;
 	write_snapshot("catalog/.snapshot/api_v2.json", &pretty(&v2_read_fields(v2))?)
 }
@@ -47,6 +50,25 @@ fn v1_fallback(v1: Map<String, Value>, v2: &Map<String, Value>) -> Map<String, V
 		.collect()
 }
 
+/// The image model list cut down to the fields `catalog::images` reads, sorted so that a refresh shows only changes.
+fn image_read_fields(list: &Map<String, Value>) -> Map<String, Value> {
+	let mut models: Vec<Value> = list
+		.get("data")
+		.and_then(Value::as_array)
+		.into_iter()
+		.flatten()
+		.map(|model| {
+			json!({
+				"id": model["id"],
+				"architecture": {"input_modalities": model["architecture"]["input_modalities"]},
+				"supported_parameters": model["supported_parameters"],
+			})
+		})
+		.collect();
+	models.sort_by_key(|model| model["id"].as_str().map(str::to_string));
+	Map::from_iter([("data".to_string(), Value::Array(models))])
+}
+
 /// The v2 feed cut down to the fields `catalog::modelsdev::parse_v2_json` reads.
 fn v2_read_fields(v2: Map<String, Value>) -> Map<String, Value> {
 	v2.into_iter()
@@ -66,6 +88,9 @@ fn v2_read_fields(v2: Map<String, Value>) -> Map<String, Value> {
 						.filter_map(|key| Some((key.to_string(), model.pointer(&format!("/capabilities/{key}"))?.clone())))
 						.collect();
 					kept.insert("capabilities".to_string(), Value::Object(capabilities));
+					if let Some(canonical) = model.get("canonical_id").filter(|_| model["type"] == "image") {
+						kept.insert("canonical_id".to_string(), canonical.clone());
+					}
 					(model_id.clone(), Value::Object(kept))
 				})
 				.collect();

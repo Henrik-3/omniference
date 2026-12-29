@@ -14,16 +14,24 @@ pub fn openai_stream_error_event(error: &crate::adapters::InferenceError, respon
 /// A Responses `error` stream event: the documented flat `type`/`code`/`message`/`param`/`sequence_number`
 /// fields, plus the nested `error` object of [`openai_stream_error_event`] for clients that read that.
 pub(crate) fn responses_stream_error_event(error: &crate::adapters::InferenceError, sequence_number: i64) -> axum::response::sse::Event {
+	axum::response::sse::Event::default().event("error").data(responses_error_data(error, sequence_number).to_string())
+}
+
+/// The same event as [`responses_stream_error_event`], framed as raw SSE bytes for relayed byte streams.
+pub(crate) fn responses_stream_error_frame(error: &crate::adapters::InferenceError, sequence_number: i64) -> bytes::Bytes {
+	bytes::Bytes::from(format!("event: error\ndata: {}\n\n", responses_error_data(error, sequence_number)))
+}
+
+fn responses_error_data(error: &crate::adapters::InferenceError, sequence_number: i64) -> serde_json::Value {
 	let error = openai_inference_error_body(error).error;
-	let data = serde_json::json!({
+	serde_json::json!({
 		"type": "error",
 		"sequence_number": sequence_number,
 		"code": error.code,
 		"message": error.message,
 		"param": error.param,
 		"error": error,
-	});
-	axum::response::sse::Event::default().event("error").data(data.to_string())
+	})
 }
 
 /// The same error as [`openai_stream_error_event`], framed as raw SSE bytes for relayed byte streams.

@@ -1,0 +1,22 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_image_edits/openrouter/empty_prompt
+input_file: tests/cases/openai_image_edits/openrouter/empty_prompt/client_request.json
+---
+{
+  "images": [
+    {
+      "base64": "iVBORw0KGgo=",
+      "media_type": "image/png"
+    }
+  ],
+  "raw_relayed": false,
+  "usage": {
+    "input_images": 1,
+    "input_tokens": 0,
+    "output_images": 1,
+    "output_text_tokens": 0,
+    "output_tokens": 0,
+    "provider_cost": 0.01
+  }
+}

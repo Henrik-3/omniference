@@ -18,6 +18,7 @@ pub mod competitor_parity;
 pub mod cost;
 pub mod date_suffixed_models;
 pub mod gateway_protocol;
+pub mod image_options;
 pub mod library;
 pub mod messages_renderer;
 pub mod middleware;

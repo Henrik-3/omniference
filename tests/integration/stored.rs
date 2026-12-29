@@ -52,6 +52,10 @@ fn provider(name: &str, kind: ProviderKind, base_url: String) -> ProviderConfig 
 async fn upstream() -> FakeUpstream {
 	FakeUpstream::start(|request| match request.uri.as_str() {
 		"/v1/responses/absent" => Reply::json(json!({"error": {"message": "No response found with id 'absent'.", "type": "invalid_request_error", "code": null}})).status(StatusCode::NOT_FOUND),
+		"/v1/responses/limited?stream=true&starting_after=7" => Reply::sse(concat!(
+			"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":8}\n\n",
+			"event: error\ndata: {\"type\":\"error\",\"code\":\"rate_limit_exceeded\",\"message\":\"slow down\",\"sequence_number\":9}\n\n",
+		)),
 		uri if uri.contains("stream=true") => Reply::sse("event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":9}\n\n"),
 		uri => Reply::json(json!({"method": request.method.as_str(), "uri": uri, "body": request.json})),
 	})
@@ -80,7 +84,7 @@ async fn call(app: &axum::Router, method: &str, uri: &str, provider: Option<&str
 
 #[tokio::test]
 async fn every_stored_route_is_forwarded_unchanged() {
-	let upstream = upstream().await;
+	let mut upstream = upstream().await;
 	let (app, ..) = app(vec![provider("openai", ProviderKind::OpenAI, upstream.base_url()), provider("router", ProviderKind::OpenRouter, upstream.base_url())]).await;
 	let metadata = json!({"metadata": {"topic": "demo"}});
 	for prefix in ["/v1", "/api/openai/v1"] {
@@ -108,6 +112,12 @@ async fn every_stored_route_is_forwarded_unchanged() {
 	let (status, stream) = call(&app, "GET", "/v1/responses/resp_1?stream=true&starting_after=8", None, None).await;
 	assert_eq!(status, StatusCode::OK);
 	assert!(stream.starts_with("event: response.completed\ndata: "), "{stream}");
+	let (_, limited) = call(&app, "GET", "/v1/responses/limited?stream=true&starting_after=7", None, None).await;
+	let error = limited.rsplit("event: error\ndata: ").next().unwrap();
+	let error: Value = serde_json::from_str(error.trim()).unwrap();
+	assert_eq!((&error["type"], &error["sequence_number"], &error["code"], &error["message"]), (&json!("error"), &json!(9), &json!("rate_limit_exceeded"), &json!("slow down")));
+	let cancel = &upstream.requests_to("/v1/responses/resp_1/cancel")[0];
+	assert_eq!(cancel.headers.get("content-length").map(|length| length.as_bytes()), Some(b"0".as_slice()));
 	let (status, missing) = call(&app, "GET", "/v1/responses/absent", None, None).await;
 	assert_eq!(status, StatusCode::NOT_FOUND);
 	assert!(missing.contains("No response found"), "{missing}");
@@ -128,9 +138,59 @@ async fn the_provider_must_be_clear_and_the_id_cannot_leave_the_route() {
 	assert_eq!(call(&app, "GET", "/v1/responses/resp_1", Some("second"), None).await.0, StatusCode::OK);
 	assert_eq!(call(&app, "GET", "/v1/responses/resp_1", Some("router"), None).await.0, StatusCode::BAD_REQUEST);
 	assert_eq!(call(&app, "GET", "/v1/responses/resp_1", Some("absent"), None).await.0, StatusCode::BAD_REQUEST);
+	assert_eq!(call(&app, "GET", "/v1/responses/resp_1", Some("münchen"), None).await.0, StatusCode::BAD_REQUEST);
 	assert_eq!(call(&app, "DELETE", "/v1/responses/%2e%2e", Some("first"), None).await.0, StatusCode::BAD_REQUEST);
 	let (_, escaped) = call(&app, "GET", "/v1/responses/a%2Fb%3Fc", Some("first"), None).await;
 	assert_eq!(serde_json::from_str::<Value>(&escaped).unwrap()["uri"], "/v1/responses/a%2Fb%3Fc");
+}
+
+#[tokio::test]
+async fn a_disabled_provider_is_refused() {
+	let mut upstream = upstream().await;
+	let mut disabled = provider("old", ProviderKind::OpenAI, upstream.base_url());
+	disabled.enabled = false;
+	let (app, ..) = app(vec![disabled, provider("openai", ProviderKind::OpenAI, upstream.base_url())]).await;
+	assert_eq!(call(&app, "DELETE", "/v1/conversations/conv_1", Some("old"), None).await.0, StatusCode::BAD_REQUEST);
+	assert!(upstream.requests_to("/v1/conversations/conv_1").is_empty());
+}
+
+#[tokio::test]
+async fn stored_calls_keep_a_custom_paths_query_and_send_the_vendors_headers() {
+	let mut upstream = upstream().await;
+	let mut azure = provider("azure", ProviderKind::OpenAI, upstream.base_url());
+	azure.catalog_provider_slug = Some("azure".to_string());
+	azure.endpoint.paths.insert("/v1/responses".into(), "/openai/responses?api-version=preview".into());
+	azure.profile = Some(serde_json::from_value(json!({"headers": {"x-route": "eu"}})).unwrap());
+	let azure = omniference::catalog::providers::resolve_provider(azure).unwrap();
+	let (app, ..) = app(vec![azure]).await;
+	let (status, answer) = call(&app, "GET", "/v1/responses/resp_1/input_items?limit=5", None, None).await;
+	assert_eq!(status, StatusCode::OK, "{answer}");
+	let sent = &upstream.requests_to("/openai/responses/resp_1/input_items")[0];
+	assert_eq!(sent.uri, "/openai/responses/resp_1/input_items?api-version=preview&limit=5");
+	assert_eq!(sent.headers.get("x-route").map(|route| route.as_bytes()), Some(b"eu".as_slice()));
+}
+
+#[tokio::test]
+async fn a_background_response_is_priced_by_its_reported_cost_and_without_a_search_price() {
+	let upstream = upstream().await;
+	let mut openai = provider("openai", ProviderKind::OpenAI, upstream.base_url());
+	let (_, service, sink) = app(vec![openai.clone()]).await;
+	let search = |action: &str| json!({"type": "web_search_call", "status": "completed", "action": {"type": action}});
+	let done = json!({
+		"id": "resp_1", "status": "completed", "cost": 0.5, "output": [search("search"), search("open_page"), search("find_in_page")],
+		"usage": {"input_tokens": 1_000_000, "output_tokens": 0, "total_tokens": 1_000_000}
+	});
+	let started = std::time::SystemTime::now();
+	let mut azure = openai.clone();
+	azure.catalog_provider_slug = Some("azure".to_string());
+	assert!(service.record_response(&azure, "gpt-5.1-codex", &done, started, BTreeMap::new()).await);
+	openai.endpoint.reported_cost = serde_json::from_value(json!({"source": {"type": "body", "path": "cost"}, "unit": {"type": "usd"}})).unwrap();
+	assert!(service.record_response(&openai, "gpt-5.4", &done, started, BTreeMap::new()).await);
+	let records = sink.0.lock().unwrap();
+	assert_eq!(records[0].usage.searches, 1);
+	assert!(records[0].cost.total > 0.0, "the tokens are priced");
+	assert_eq!(records[1].cost.total, 0.5);
+	assert!(matches!(records[1].finalization, CostFinalization::ProviderReported));
 }
 
 #[tokio::test]

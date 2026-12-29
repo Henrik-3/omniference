@@ -178,8 +178,8 @@ pub(crate) fn provider_headers(mut call: reqwest::RequestBuilder, endpoint: &cra
 	Ok(call)
 }
 
-/// Vendor profile `[headers]`, then endpoint `extra_headers`, which win over them.
-pub(crate) fn vendor_and_endpoint_headers(mut request: reqwest::RequestBuilder, provider: &crate::types::ProviderConfig) -> reqwest::RequestBuilder {
+/// Vendor profile `[headers]` that the endpoint `extra_headers` do not set themselves.
+pub(crate) fn vendor_headers(mut request: reqwest::RequestBuilder, provider: &crate::types::ProviderConfig) -> reqwest::RequestBuilder {
 	let extra_headers = &provider.endpoint.extra_headers;
 	if let Some(vendor) = &provider.resolved_profile {
 		for (key, value) in &vendor.profile.headers {
@@ -188,7 +188,13 @@ pub(crate) fn vendor_and_endpoint_headers(mut request: reqwest::RequestBuilder, 
 			}
 		}
 	}
-	for (key, value) in extra_headers {
+	request
+}
+
+/// Vendor profile `[headers]`, then endpoint `extra_headers`, which win over them.
+pub(crate) fn vendor_and_endpoint_headers(request: reqwest::RequestBuilder, provider: &crate::types::ProviderConfig) -> reqwest::RequestBuilder {
+	let mut request = vendor_headers(request, provider);
+	for (key, value) in &provider.endpoint.extra_headers {
 		request = request.header(key, value);
 	}
 	request

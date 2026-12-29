@@ -374,6 +374,7 @@ fn usage_events(
 				accepted_prediction_tokens: 0,
 				audio_tokens: 0,
 				rejected_prediction_tokens: 0,
+				image_tokens: None,
 			}),
 		});
 	}
@@ -384,9 +385,12 @@ fn usage_events(
 pub(crate) fn response_usage(response: &serde_json::Value) -> Option<crate::catalog::UsageBreakdown> {
 	let usage = response.get("usage").filter(|usage| usage.is_object())?;
 	let count = |pointer: &str| usage.pointer(pointer).and_then(serde_json::Value::as_u64).map_or(0, |count| u32::try_from(count).unwrap_or(u32::MAX));
-	let searches = response["output"]
-		.as_array()
-		.map_or(0, |items| items.iter().filter(|item| item["type"] == "web_search_call" && item["status"] == "completed").count());
+	// Opening a page and searching in it are `web_search_call` items too, but not billed.
+	let is_search = |item: &serde_json::Value| {
+		let action = item.pointer("/action/type").and_then(serde_json::Value::as_str).unwrap_or("search");
+		item["type"] == "web_search_call" && item["status"] == "completed" && action == "search"
+	};
+	let searches = response["output"].as_array().map_or(0, |items| items.iter().filter(|item| is_search(item)).count());
 	Some(crate::catalog::UsageBreakdown {
 		input_tokens: count("/input_tokens"),
 		output_tokens: count("/output_tokens"),
@@ -396,6 +400,13 @@ pub(crate) fn response_usage(response: &serde_json::Value) -> Option<crate::cata
 		searches: u32::try_from(searches).unwrap_or(u32::MAX),
 		..Default::default()
 	})
+}
+
+/// The cost a provider reports in a Responses object, where its endpoint or vendor says to read it.
+pub(crate) fn response_cost(provider: &ProviderConfig, response: &serde_json::Value) -> Option<f64> {
+	let configured = provider.endpoint.reported_cost.as_ref().and_then(|config| config.read_body(response));
+	let vendor = || provider.resolved_profile.as_ref()?.responses_dialect().usage_cost(response.get("usage")?);
+	configured.or_else(vendor).map(|cost| cost.total)
 }
 
 /// `usage.input_tokens_details.cache_write_tokens` of a response object (OpenAI and OpenRouter report prompt

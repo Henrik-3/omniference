@@ -1,0 +1,23 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_images/openrouter/svg_output
+input_file: tests/cases/openai_images/openrouter/svg_output/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "model": "recraft/recraft-v4.1-vector",
+        "output_format": "svg",
+        "prompt": "A red circle on a white background"
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/images"
+    }
+  ]
+}

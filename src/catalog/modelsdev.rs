@@ -1,5 +1,5 @@
 use super::convert::raw_to_entry;
-use super::raw::{RawCatalogEntry, RawCost, RawCostTier, RawModalities, RawProvider, RawReasoningOption, RawTierSelector};
+use super::raw::{RawCatalogEntry, RawCost, RawCostTier, RawModalities, RawProvider, RawReasoningOption, RawTierFactor, RawTierSelector};
 use super::schema::{CatalogEntry, ContextTier, PricingRates, RegionMultiplier, ServiceTierPricing, TimeWindow, Weekday};
 use crate::types::{Modality, ProviderKind};
 use serde_json::Value;
@@ -71,8 +71,11 @@ fn v2_to_raw(model_id: &str, model: &Value) -> RawCatalogEntry {
 		});
 	}
 	let modalities = |key: &str| coarse_modalities(model.pointer(&format!("/modalities/{key}")));
+	let is_image = model.get("type").and_then(Value::as_str) == Some("image");
 	RawCatalogEntry {
 		id: Some(model_id.to_string()),
+		canonical_id: text(model, "canonical_id").filter(|_| is_image),
+		image_formats: if is_image { image_formats(model.pointer("/modalities/output")) } else { Vec::new() },
 		name: text(model, "name"),
 		model_type: text(model, "type").filter(|kind| kind != "chat"),
 		reasoning: reasoning.and_then(|reasoning| reasoning.get("supported")).and_then(Value::as_bool),
@@ -86,6 +89,17 @@ fn v2_to_raw(model_id: &str, model: &Value) -> RawCatalogEntry {
 		}),
 		..RawCatalogEntry::default()
 	}
+}
+
+/// The format names (`png`, `svg`) of the image media types a model returns.
+fn image_formats(values: Option<&Value>) -> Vec<String> {
+	values
+		.and_then(Value::as_array)
+		.into_iter()
+		.flatten()
+		.filter_map(|value| value.as_str()?.strip_prefix("image/"))
+		.map(|format| format.trim_end_matches("+xml").to_string())
+		.collect()
 }
 
 /// v2 lists media types (`image/png`, `application/pdf`); the catalog keeps their kind.
@@ -107,8 +121,9 @@ fn coarse_modalities(values: Option<&Value>) -> Vec<String> {
 // shortcut: per-image prices and batch multipliers are not read: the pricing
 // model has no such rates; map them when it does (batch: HEN-145).
 fn v2_cost(cost: &Value) -> RawCost {
-	let side = |pointer: &str| cost.pointer(pointer).filter(|side| side.get("unit").is_none());
+	let side = |pointer: &str| token_priced(cost, pointer);
 	let price = |side: Option<&Value>| side.and_then(|side| side.get("price")).and_then(Value::as_f64);
+	let image_output = image_token_price(cost);
 	let unit_price = |pointer: &str, unit: &str| {
 		cost.pointer(pointer)
 			.filter(|side| side.get("unit").and_then(Value::as_str) == Some(unit))
@@ -121,12 +136,14 @@ fn v2_cost(cost: &Value) -> RawCost {
 		rates: PricingRates {
 			input: price(text_input),
 			// Only image models price image output by the token, and their output tokens are image tokens.
-			output: price(side("/image/output")).or(price(text_output)),
+			output: image_output.or(price(text_output)),
 			optional: super::schema::OptionalRates {
 				cache_read: text_input.and_then(cache_read),
 				cache_write: text_input.and_then(cache_write),
 				cache_write_1h: text_input.and_then(cache_write_1h),
 				reasoning: text_output.and_then(|output| output.get("reasoning")).and_then(Value::as_f64),
+				// Without a text price text costs the image price; `output_text` still marks `output` as the image rate.
+				output_text: image_output.map(|image| price(text_output).unwrap_or(image)),
 				input_audio: price(side("/audio/input")),
 				output_audio: price(side("/audio/output")),
 				per_audio_second: unit_price("/audio/input", "second").or_else(|| unit_price("/audio/input", "minute").map(|per_minute| per_minute / 60.0)),
@@ -189,6 +206,15 @@ fn video_rates(cost: &Value) -> Vec<super::schema::VideoRate> {
 		.collect()
 }
 
+/// The prices at `pointer` when they are per token.
+fn token_priced<'a>(cost: &'a Value, pointer: &str) -> Option<&'a Value> {
+	cost.pointer(pointer).filter(|side| side.get("unit").is_none())
+}
+
+fn image_token_price(cost: &Value) -> Option<f64> {
+	token_priced(cost, "/image/output")?.get("price")?.as_f64()
+}
+
 /// Implicit cache prices, else explicit ones (providers that cache only on request list those alone).
 fn cache_price<'a>(prices: &'a Value, kind: &str) -> Option<&'a Value> {
 	prices
@@ -212,7 +238,8 @@ fn cache_write_1h(prices: &Value) -> Option<f64> {
 	cache_price(prices, "write")?.get("1h")?.as_f64()
 }
 
-fn apply_override_price(pointer: &str, over: &Value, rates: &mut PricingRates) {
+/// `image_priced` models have their image token rate in `output`, so a text override leaves it alone.
+fn apply_override_price(pointer: &str, over: &Value, image_priced: bool, rates: &mut PricingRates) {
 	let price = over.get("price").and_then(Value::as_f64);
 	match pointer {
 		"/text/input" => {
@@ -222,7 +249,11 @@ fn apply_override_price(pointer: &str, over: &Value, rates: &mut PricingRates) {
 			rates.optional.cache_write_1h = cache_write_1h(over);
 		}
 		"/text/output" => {
-			rates.output = price;
+			if image_priced {
+				rates.optional.output_text = price;
+			} else {
+				rates.output = price;
+			}
 			rates.optional.reasoning = over.get("reasoning").and_then(Value::as_f64);
 		}
 		"/audio/input" => rates.optional.input_audio = price,
@@ -231,12 +262,13 @@ fn apply_override_price(pointer: &str, over: &Value, rates: &mut PricingRates) {
 }
 
 fn for_each_price_override(cost: &Value, mut on_override: impl FnMut(&Value, &dyn Fn(&mut PricingRates))) {
+	let image_priced = image_token_price(cost).is_some();
 	for pointer in ["/text/input", "/text/output", "/audio/input", "/audio/output"] {
-		let Some(side) = cost.pointer(pointer).filter(|side| side.get("unit").is_none()) else {
+		let Some(side) = token_priced(cost, pointer) else {
 			continue;
 		};
 		for over in side.get("overrides").and_then(Value::as_array).into_iter().flatten() {
-			on_override(over, &|rates| apply_override_price(pointer, over, rates));
+			on_override(over, &|rates| apply_override_price(pointer, over, image_priced, rates));
 		}
 	}
 }
@@ -292,7 +324,7 @@ fn service_tier_of(when: &Value) -> Option<(&str, Option<u32>)> {
 }
 
 /// Service tier multipliers with a single factor and no other condition.
-fn service_tier_factors(cost: &Value) -> BTreeMap<String, f64> {
+fn service_tier_factors(cost: &Value) -> BTreeMap<String, RawTierFactor> {
 	cost.get("multipliers")
 		.and_then(Value::as_array)
 		.into_iter()
@@ -301,7 +333,8 @@ fn service_tier_factors(cost: &Value) -> BTreeMap<String, f64> {
 			let (tier, None) = service_tier_of(multiplier.get("when")?)? else {
 				return None;
 			};
-			Some((tier.to_string(), multiplier.get("factor").and_then(modality_factor)?.0))
+			let (factor, modalities) = multiplier.get("factor").and_then(modality_factor)?;
+			Some((tier.to_string(), RawTierFactor { factor, modalities }))
 		})
 		.collect()
 }

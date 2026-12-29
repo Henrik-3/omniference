@@ -1,0 +1,19 @@
+{
+	"model": "rerank-v5.0-pro",
+	"query": "What is the capital of the United States?",
+	"documents": [
+		{
+			"text": "Carson City",
+			"image": "https://example.com/nevada.png"
+		},
+		{
+			"text": null,
+			"title": "Washington, D.C."
+		},
+		{
+			"text": null,
+			"title": "Saipan",
+			"image": null
+		}
+	]
+}
