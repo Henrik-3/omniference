@@ -399,7 +399,6 @@ impl OmniferenceService {
 	/// response ends. Reading it again reports the same usage again, so the host calls this once per response. Returns
 	/// `false`, recording nothing, while the response runs or has no usage or reported cost. Web searches of a model without a search price are
 	/// counted but not charged, so that the tokens still are.
-	/// Like [`Self::record_unit_usage`], it must not be called while a guard of the provider manager is held.
 	pub async fn record_response(
 		&self,
 		provider: &ProviderConfig,
@@ -447,8 +446,7 @@ impl OmniferenceService {
 	}
 
 	/// Records usage and cost for a non-streaming, non-chat request: provider-reported cost is
-	/// authoritative, otherwise catalog pricing applies. Mirrors `CostMiddleware` finalization. Reads
-	/// [`Self::provider_manager`], so clone the provider out of it and drop its guard first.
+	/// authoritative, otherwise catalog pricing applies. Mirrors `CostMiddleware` finalization.
 	pub async fn record_unit_usage(
 		&self,
 		provider: &ProviderConfig,
@@ -477,7 +475,8 @@ impl OmniferenceService {
 
 	/// The source model discovery found for the native ID `model`, for callers that only have the ID.
 	async fn discovered_source(&self, provider: &ProviderConfig, model: &str) -> Option<String> {
-		let manager = self.provider_manager.read().await;
+		// The host may hold a guard of the manager, behind which this read would wait forever.
+		let manager = tokio::time::timeout(std::time::Duration::from_secs(1), self.provider_manager.read()).await.ok()?;
 		let discovered = manager.get_model(&format!("{}/{model}", provider.name))?;
 		discovered.source_model.clone().filter(|_| discovered.provider_name.eq_ignore_ascii_case(&provider.name))
 	}

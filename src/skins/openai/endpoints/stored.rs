@@ -1,6 +1,7 @@
 use super::audio::{relay, relay_with};
 use crate::adapters::InferenceError;
 use crate::skins::common::context::SkinContext;
+use crate::skins::common::errors::with_upstream_hints;
 use crate::skins::SkinErrorHandler;
 use crate::skins::openai::errors::{OpenAIErrorHandler, invalid_body, openai_error_response, responses_stream_error_frame};
 use crate::types::{Protocol, StoredCall};
@@ -50,10 +51,7 @@ impl OpenAIStoredSkin {
 			}),
 			Ok(response) => relay(response),
 			// Final answers about the object, such as a server without delete, which a client would retry as a 502.
-			Err(InferenceError::Provider { http_status: Some(status @ (405 | 409)), code, message, .. }) => {
-				let status = StatusCode::from_u16(status).unwrap_or(StatusCode::CONFLICT);
-				(status, axum::Json(openai_error_response(message, "invalid_request_error", code))).into_response()
-			}
+			Err(error @ InferenceError::Provider { http_status: Some(405 | 409), .. }) => final_answer(&error),
 			Err(error) => ctx.handle_inference_error(&error),
 		}
 	}
@@ -80,6 +78,16 @@ impl OpenAIStoredSkin {
 			several => invalid(format!("several providers store such objects; name one in `{PROVIDER_HEADER}`: {}", several.join(", "))),
 		}
 	}
+}
+
+fn final_answer(error: &InferenceError) -> Response {
+	let InferenceError::Provider { http_status, code, message, error_type, param, .. } = error else {
+		return OpenAIErrorHandler.handle_inference_error(error);
+	};
+	let status = http_status.and_then(|status| StatusCode::from_u16(status).ok()).unwrap_or(StatusCode::CONFLICT);
+	let mut body = openai_error_response(message, error_type.as_deref().unwrap_or("invalid_request_error"), code);
+	body.error.param = param.clone();
+	with_upstream_hints((status, axum::Json(body)).into_response(), error, "x-request-id")
 }
 
 /// The `sequence_number` of a relayed SSE event.
