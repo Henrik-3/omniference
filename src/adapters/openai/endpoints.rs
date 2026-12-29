@@ -907,7 +907,12 @@ fn relay(
 fn reported_error(data: &Value, redactor: &EndpointRedactor) -> InferenceError {
 	let error = data.get("error").filter(|error| is_error_value(error)).unwrap_or(data);
 	let code = error.get("code").and_then(crate::types::providers::openai::error_code_text);
+	// OpenAI calls a refused key or an empty account an `invalid_request_error` too, which is not the client's to know.
+	let not_the_clients = |code: &String| {
+		code.parse::<u16>().is_ok() || matches!(code.as_str(), "invalid_api_key" | "insufficient_quota" | "billing_hard_limit_reached" | "account_deactivated" | "server_error" | "internal_error")
+	};
 	let kind = error.get("type").and_then(Value::as_str).map(str::to_string);
+	let kind = kind.filter(|_| !code.as_ref().is_some_and(not_the_clients));
 	let message = redactor.redact(error.get("message").or(Some(error)).and_then(Value::as_str).unwrap_or("upstream stream error"));
 	[code, kind]
 		.into_iter()
@@ -929,7 +934,8 @@ fn reported_error(data: &Value, redactor: &EndpointRedactor) -> InferenceError {
 }
 
 fn is_error_event(data: &Value) -> bool {
-	data.get("error").is_some_and(is_error_value) || data.get("type").and_then(Value::as_str) == Some("error")
+	// Older vLLM versions send `{"object": "error", "message": …}`.
+	data.get("error").is_some_and(is_error_value) || data["type"] == "error" || data["object"] == "error"
 }
 
 fn sse_frame(event: &crate::adapters::common::sse::SseEvent) -> bytes::Bytes {

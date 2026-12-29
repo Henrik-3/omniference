@@ -828,6 +828,13 @@ mod completions {
 			let (status, body, _) = complete(reply, false, Value::Null).await;
 			assert!(status == StatusCode::BAD_REQUEST && body.contains("prompt is too long"), "{status} {body}");
 		}
+		for code in [json!("invalid_api_key"), json!(500)] {
+			let ours = json!({"error": {"type": "invalid_request_error", "code": code, "message": "Incorrect API key"}});
+			let (status, body, _) = complete(Reply::json(ours), false, Value::Null).await;
+			assert!(status == StatusCode::BAD_GATEWAY && !body.contains("Incorrect"), "{status} {body}");
+		}
+		let flat = json!({"object": "error", "type": "BadRequestError", "code": 400, "message": "prompt is too long"});
+		assert_eq!(complete(Reply::json(flat), false, Value::Null).await.0, StatusCode::BAD_REQUEST);
 		let record = sink.records.lock().unwrap().pop().unwrap();
 		assert!(record.usage.input_tokens == 3 && matches!(record.finalization, CostFinalization::Error));
 		let (_, text, sink) = complete(Reply::sse(format!("{TEXT}data: {failed}\n\n")), true, Value::Null).await;
