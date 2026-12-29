@@ -562,6 +562,19 @@ pub fn resolve_with(config: &ProviderConfig, builtin: &[VendorProfile], runtime:
 	}))
 }
 
+/// The paths of the resolved profile. Those of a vendor with known hosts apply only there, since a slug also names the
+/// vendor of the models another server runs; an inline profile's own always apply.
+fn vendor_paths(config: &ProviderConfig) -> BTreeMap<String, String> {
+	let Some(vendor) = &config.resolved_profile else {
+		return BTreeMap::new();
+	};
+	let host = base_url_host(&config.endpoint.base_url).unwrap_or_default();
+	if vendor.profile.hosts.is_none() || vendor.profile.host_match(&host).is_some() {
+		return vendor.profile.paths.clone();
+	}
+	config.profile.as_ref().map(|inline| inline.paths.clone()).unwrap_or_default()
+}
+
 /// Returns `config` with [`ProviderConfig::resolved_profile`] and the vendor's paths set from the checked-in profiles and
 /// those under `OMNIFERENCE_CATALOG_OVERRIDE_DIR/providers/`. Provider registration calls this; library
 /// users who build a `ModelRef` by hand call it to get the same behaviour.
@@ -571,7 +584,7 @@ pub fn resolve_provider(mut config: ProviderConfig) -> Result<ProviderConfig, St
 		Err(_) => Vec::new(),
 	};
 	config.resolved_profile = resolve_with(&config, builtin_profiles()?, &runtime)?.map(Arc::new);
-	config.endpoint.options.vendor_paths = config.resolved_profile.as_ref().map(|vendor| vendor.profile.paths.clone()).unwrap_or_default();
+	config.endpoint.options.vendor_paths = vendor_paths(&config);
 	Ok(config)
 }
 

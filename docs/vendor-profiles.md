@@ -139,7 +139,7 @@ max_input_images = 1             # optional, when an edit carries fewer pictures
 may_return_links = true          # optional, when replies may hold links; generations then ask for the bytes
 excluded_publishers = ["acme"]   # optional, publishers whose models only another API of the vendor serves
 
-[paths]                          # optional, routes the vendor serves elsewhere; the endpoint's own `paths` win
+[paths]                          # optional, routes the vendor serves elsewhere, used only on its `hosts` when it has any; the endpoint's own `paths` win
 "/v1/completions" = "/beta/completions"
 
 [request.chat]
