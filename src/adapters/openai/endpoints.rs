@@ -139,7 +139,7 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 		None => field("text").map_or_else(|| fields.iter().filter(|(name, value)| !missing(name, value)).collect(), |text| vec![text]),
 	};
 	let whole = rank_fields.is_none() && field("text").is_none();
-	let media = |(name, value): &(&String, &Value)| is_media_field(name, value) || holds_media(value);
+	let media = |(name, value): &(&String, &Value)| is_media_field(name, value) || field_holds_media(name, value);
 	if ranked.iter().any(media) || (whole && holds_media(document)) {
 		return Err(only_text());
 	}
@@ -179,7 +179,16 @@ fn is_blank(value: &Value) -> bool {
 }
 
 fn is_binary(mime: &str) -> bool {
-	["image/", "video/", "audio/", "application/pdf", "application/octet-stream"].iter().any(|kind| mime.starts_with(kind))
+	const TEXT: [&str; 7] = ["json", "xml", "yaml", "x-yaml", "javascript", "sql", "x-ndjson"];
+	let mime = mime.split(';').next().unwrap_or_default().trim();
+	let Some((kind, name)) = mime.split_once('/') else { return false };
+	kind != "text" && !TEXT.contains(&name.rsplit('+').next().unwrap_or(name))
+}
+
+/// A `data:` URL whose content is not readable text.
+fn is_data_url(text: &str) -> bool {
+	let header = text.strip_prefix("data:").and_then(|rest| rest.split_once(',')).map_or("", |(header, _)| header);
+	!header.contains(char::is_whitespace) && (header.ends_with(";base64") || is_binary(header))
 }
 
 fn has_text(value: &Value, names: &[&str]) -> bool {
@@ -221,19 +230,32 @@ fn is_media_part(part: &Value) -> bool {
 	sourced || named(name) || named(kind) || uploaded
 }
 
-/// Whether a value holds an image, video, sound or file, such as `{"type": "image_url", "image_url": …}` or, in a list,
-/// `{"image": …}`. A `type` or a link elsewhere is only data about a document.
+/// [`holds_media`] for a field; one that holds the parts of a message may also name media without a `type`, such as
+/// `{"image": …}`.
+fn field_holds_media(name: &str, value: &Value) -> bool {
+	fn untyped(value: &Value) -> bool {
+		match value {
+			Value::Object(fields) => fields.iter().any(|(name, value)| is_media_field(name, value)),
+			Value::Array(items) => items.iter().any(untyped),
+			_ => false,
+		}
+	}
+	holds_media(value) || (matches!(name, "content" | "parts") && untyped(value))
+}
+
+/// Whether a value holds an image, video, sound or file, such as `{"type": "image_url", "image_url": …}`. A `type` or a
+/// link elsewhere is only data about a document.
 fn holds_media(value: &Value) -> bool {
 	match value {
-		Value::String(text) => text.strip_prefix("data:").is_some_and(is_binary),
+		Value::String(text) => is_data_url(text),
 		Value::Object(fields) => {
 			let mime = ["mime_type", "mimeType", "media_type"].into_iter().find_map(|name| fields.get(name)?.as_str());
-			let inline = mime.is_some_and(|mime| (is_binary(mime) && has_text(value, &["data"])) || has_text(value, &["file_uri", "fileUri"]));
-			inline || is_media_part(value) || fields.iter().any(|(name, value)| (MEDIA_FIELDS.contains(&name.as_str()) && is_file(value)) || holds_media(value))
+			let inline = mime.is_some_and(is_binary) && has_text(value, &["data", "file_uri", "fileUri"]);
+			inline || is_media_part(value) || fields.iter().any(|(name, value)| field_holds_media(name, value))
 		}
 		Value::Array(items) => items.iter().any(|item| {
-			let untyped = |fields: &Map<String, Value>| fields.iter().any(|(name, value)| is_media_field(name, value));
-			item.as_object().is_some_and(untyped) || holds_media(item)
+			let only_media = |fields: &Map<String, Value>| !fields.is_empty() && fields.iter().all(|(name, value)| is_media_field(name, value));
+			item.as_object().is_some_and(only_media) || holds_media(item)
 		}),
 		_ => false,
 	}
@@ -829,6 +851,7 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 		// Whatever its label, this body is one JSON document.
 		let content_type = "application/json".to_string();
 		let (usage, provider_cost) = (completion_usage(&value), header_cost.or_else(|| cost(&value)));
+		let tier = service_tier(&value).map(ByteStreamEvent::ServiceTier);
 		let error = if is_error_event(&value) {
 			Some(reported_error(&value, &redactor))
 		} else if value["choices"].as_array().is_some_and(|choices| !choices.is_empty()) {
@@ -837,14 +860,16 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 			Some(AdapterError::http("completion response did not contain choices").into())
 		};
 		if let Some(error) = error {
-			let events = usage.map(ByteStreamEvent::Usage).into_iter().chain([ByteStreamEvent::Error(error)]);
+			let events = tier.into_iter().chain(usage.map(ByteStreamEvent::Usage)).chain([ByteStreamEvent::Error(error)]);
 			return Ok(ByteStreamResponse {
 				content_type,
 				provider_cost,
 				body: Box::pin(futures_util::stream::iter(events)),
 			});
 		}
-		return Ok(whole_body(bytes, content_type, usage, provider_cost));
+		let mut reply = whole_body(bytes, content_type, usage, provider_cost);
+		reply.body = Box::pin(futures_util::StreamExt::chain(futures_util::stream::iter(tier), reply.body));
+		return Ok(reply);
 	}
 	let mut finished_choices = BTreeSet::new();
 	Ok(ByteStreamResponse {
@@ -864,6 +889,7 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 				hidden: hide_usage && data["usage"].is_object() && !choices.is_some_and(|choices| !choices.is_empty()),
 				finished: finished_choices.len() as u64 >= expected_choices,
 				failed: failed_choice(data, &redactor),
+				tier: service_tier(data),
 				usage,
 			}
 		}),
@@ -1057,6 +1083,10 @@ fn failed_choice(value: &Value, redactor: &EndpointRedactor) -> Option<Inference
 	Some(AdapterError::http(format!("provider ended the response with finish_reason `{reason}`")).into())
 }
 
+fn service_tier(value: &Value) -> Option<String> {
+	value.get("service_tier").and_then(Value::as_str).map(str::to_string)
+}
+
 /// Text completion usage; DeepSeek names cached tokens `prompt_cache_hit_tokens`.
 fn completion_usage(value: &Value) -> Option<UsageBreakdown> {
 	let usage = value.get("usage").filter(|usage| usage.is_object())?;
@@ -1119,6 +1149,7 @@ fn content_type(response: &reqwest::Response) -> String {
 struct SseReading {
 	usage: Option<UsageBreakdown>,
 	cost: Option<f64>,
+	tier: Option<String>,
 	/// Keeps the event from the client.
 	hidden: bool,
 	/// The reply is complete, even if the body ends without `[DONE]`.
@@ -1226,6 +1257,9 @@ fn relay(
 				let counted = reading.usage.is_some();
 				if let Some(usage) = reading.usage {
 					yield ByteStreamEvent::Usage(usage);
+				}
+				if let Some(tier) = reading.tier {
+					yield ByteStreamEvent::ServiceTier(tier);
 				}
 				if let Some(cost) = reading.cost {
 					yield ByteStreamEvent::Cost(cost);

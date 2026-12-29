@@ -207,7 +207,7 @@ pub(super) fn relay_with(
 				last = bytes.clone();
 				Some(Ok(bytes))
 			}
-			ByteStreamEvent::Usage(_) | ByteStreamEvent::Cost(_) => None,
+			ByteStreamEvent::Usage(_) | ByteStreamEvent::Cost(_) | ByteStreamEvent::ServiceTier(_) => None,
 			ByteStreamEvent::Error(error) if sse => Some(Ok(error_frame(&error, &last))),
 			ByteStreamEvent::Error(error) => Some(Err(std::io::Error::other(error.to_string()))),
 		})
