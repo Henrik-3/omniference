@@ -58,7 +58,9 @@ macro_rules! openai_chat_adapter {
 			}
 
 			async fn execute_completion(&self, request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::AdapterError> {
-				crate::adapters::openai::endpoints::completion(request, |_| None).await
+				let vendor = request.model.provider.resolved_profile.as_deref();
+				let dialect = vendor.map_or(&crate::adapters::dialects::BaseDialect as _, |vendor| vendor.chat_dialect());
+				crate::adapters::openai::endpoints::completion(request, dialect).await
 			}
 
 			$($body)*

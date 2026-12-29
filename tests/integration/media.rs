@@ -817,6 +817,44 @@ mod completions {
 	}
 
 	#[tokio::test]
+	async fn an_error_reply_keeps_its_usage_and_its_type_stands_in_for_a_missing_code() {
+		let failed = json!({"error": {"type": "rate_limit_exceeded", "code": null, "message": "Slow down"}, "usage": {"prompt_tokens": 3, "completion_tokens": 1}});
+		let (status, body, sink) = complete(Reply::json(failed.clone()), false, Value::Null).await;
+		assert!(status == StatusCode::TOO_MANY_REQUESTS && body.contains("Slow down"), "{status} {body}");
+		let record = sink.records.lock().unwrap().pop().unwrap();
+		assert!(record.usage.input_tokens == 3 && matches!(record.finalization, CostFinalization::Error));
+		let (_, text, sink) = complete(Reply::sse(format!("{TEXT}data: {failed}\n\n")), true, Value::Null).await;
+		assert!(text.contains("Slow down"), "{text}");
+		let record = sink.records.lock().unwrap().pop().unwrap();
+		assert!(record.usage.input_tokens == 3 && matches!(record.finalization, CostFinalization::Error));
+	}
+
+	#[tokio::test]
+	async fn a_request_without_a_prompt_is_passed_on() {
+		let (status, body, _) = complete_with(Reply::sse(LAST), json!({"prompt": null, "prompt_embeds": "AAAA", "stream": true}), Value::Null).await;
+		assert!(status == StatusCode::OK && !body.contains("\"error\""), "{status} {body}");
+	}
+
+	#[tokio::test]
+	async fn an_openrouter_profile_on_a_compatible_provider_reports_its_cost_and_refuses_a_suffix() {
+		let whole = json!({"choices": [{"index": 0, "text": "b", "finish_reason": "stop"}], "usage": {"prompt_tokens": 3, "completion_tokens": 1, "cost": 0.25}});
+		let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
+			"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "base-7b"}]})),
+			_ => Reply::json(whole.clone()),
+		})
+		.await;
+		let mut provider = provider(ProviderKind::OpenAICompat, upstream.base_url());
+		provider.catalog_provider_slug = Some("openrouter".into());
+		let provider = omniference::catalog::providers::resolve_provider(provider).unwrap();
+		let (mut server, sink) = server_for(provider, ServerSecurityConfig::default()).await;
+		let app = server.app();
+		let request = |suffix: &str| post_json("/v1/completions", json!({"model": "up/base-7b", "prompt": "a", "suffix": suffix}));
+		assert_eq!(app.clone().oneshot(request("b")).await.unwrap().status(), StatusCode::BAD_REQUEST);
+		assert_eq!(app.oneshot(request("")).await.unwrap().status(), StatusCode::OK);
+		assert_eq!(sink.records.lock().unwrap()[0].cost.total, 0.25);
+	}
+
+	#[tokio::test]
 	async fn a_stream_ends_at_done_and_is_cut_off_without_an_end() {
 		let (_, text, sink) = complete(Reply::sse(format!("{TEXT}{USAGE}data: [DONE]\n\n")).then(Step::Stall), true, Value::Null).await;
 		assert!(text.ends_with("data: [DONE]\n\n"), "{text}");
