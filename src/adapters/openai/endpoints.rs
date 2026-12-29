@@ -910,7 +910,7 @@ fn finished_if_empty(
 	Box::pin(async_stream::stream! {
 		let mut empty = true;
 		while let Some(event) = events.next().await {
-			if empty && matches!(&event, ByteStreamEvent::Data(data) if data.as_ref() == b"data: [DONE]\n\n") {
+			if empty && matches!(&event, ByteStreamEvent::Data(data) if data.ends_with(b"data: [DONE]\n\n")) {
 				continue;
 			}
 			empty = false;

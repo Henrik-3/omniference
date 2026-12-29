@@ -143,6 +143,7 @@ impl OmniferenceServer {
 		let app = routes
 			.with_state(ctx)
 			.fallback(axum::routing::any(skin_aware_error_handler))
+			.method_not_allowed_fallback(skin_aware_method_not_allowed)
 			.layer(DefaultBodyLimit::max(self.security.max_body_bytes))
 			.layer(axum::middleware::from_fn_with_state(security_state, enforce_security))
 			.layer(ServiceBuilder::new().layer(TraceLayer::new_for_http()));
@@ -393,6 +394,10 @@ async fn skin_aware_error_handler(req: axum::extract::Request) -> impl axum::res
 	error_handler.handle_not_found()
 }
 
+async fn skin_aware_method_not_allowed(req: axum::extract::Request) -> Response {
+	error_handler_for_path(req.uri().path()).handle_method_not_allowed()
+}
+
 /// Composable OpenAI `/v1` skin router for embedding under any prefix (e.g., `/v1` or `/api/openai/v1`).
 pub fn openai_v1_router(security: &ServerSecurityConfig) -> Router<crate::skins::common::context::SkinContext> {
 	openai_routes(security).route("/models", get(crate::skins::openai::OpenAIChatSkin::handle_models))
@@ -410,6 +415,8 @@ fn openai_routes(security: &ServerSecurityConfig) -> Router<crate::skins::common
 		.route("/responses/input_tokens", post(crate::skins::openai::OpenAIResponsesSkin::handle_input_tokens))
 		.route("/moderations", post(crate::skins::OpenAIModerationsSkin::handle_moderations).layer(image_limit))
 		.route("/chat/moderations", post(crate::skins::OpenAIModerationsSkin::handle_chat_moderations))
+		// Not served, but `/responses/{id}` would take it for an ID.
+		.route("/responses/compact", axum::routing::any(skin_aware_error_handler))
 		.route("/responses/{id}", get(OpenAIStoredSkin::handle).delete(OpenAIStoredSkin::handle))
 		.route("/responses/{id}/cancel", post(OpenAIStoredSkin::handle))
 		.route("/responses/{id}/input_items", get(OpenAIStoredSkin::handle))
