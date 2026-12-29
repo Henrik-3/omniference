@@ -162,7 +162,7 @@ async fn openrouter_gets_typed_form_fields_both_frames_and_the_wanted_video() {
 	})
 	.await;
 	let (app, ..) = app(provider(ProviderKind::OpenRouter, upstream.base_url(), "google/veo-3.1")).await;
-	let (status, _) = send_form(&app, &[("model", "up/google/veo-3.1"), ("prompt", "7"), ("generate_audio", "false"), ("seed", "7")]).await;
+	let (status, _) = send_form(&app, &[("model", "up/google/veo-3.1"), ("prompt", "7"), ("generate_audio", "False"), ("seed", "7")]).await;
 	assert_eq!(status, StatusCode::OK);
 	assert_eq!(upstream.requests_to("/v1/videos")[0].json, json!({"model": "google/veo-3.1", "prompt": "7", "generate_audio": false, "seed": 7}));
 
@@ -205,6 +205,11 @@ async fn a_videos_cost_is_what_the_provider_reports_else_unknown_without_a_lengt
 	assert!(service.record_video(&openrouter, "google/veo-3.1", (&asked, &shorter), SystemTime::now(), BTreeMap::new()).await);
 	let made = VideoUsage { seconds: 3.0, resolution: Some("720p".into()), audio: None };
 	assert_eq!(sink.recv().unwrap().usage.video, Some(made), "what was made counts, not what was asked for");
+	for (size, resolution) in [("960x960", "1080p"), ("1440x1440", "1080p"), ("1920x1088", "1080p"), ("3840x2160", "4k")] {
+		let made = json!({"status": "completed", "duration": 3, "size": size});
+		assert!(service.record_video(&openrouter, "google/veo-3.1", (&asked, &made), SystemTime::now(), BTreeMap::new()).await);
+		assert_eq!(sink.recv().unwrap().usage.video.unwrap().resolution.as_deref(), Some(resolution), "{size}");
+	}
 	assert!((records[0].cost.total - 3.36).abs() < 1e-9);
 	assert_eq!((records.len(), records[1].cost.total), (2, 0.7), "a video of unknown length has no cost");
 }
@@ -377,6 +382,8 @@ async fn the_catalog_prices_videos_by_resolution_and_sound() {
 	assert_eq!(second(Some("1080p"), Some(true)), 0.12);
 	assert_eq!(second(Some("720p"), Some(false)), 0.08);
 	assert_eq!(second(Some("1080P"), Some(false)), 0.1);
+	let named: omniference::catalog::OptionalRates = serde_json::from_value(json!({"video_rates": [{"resolution": "1440p", "per_second": 0.3}]})).unwrap();
+	assert_eq!(named.video_second(&VideoUsage { seconds: 1.0, resolution: Some("2k".into()), audio: None }), Some(0.3));
 
 	let usage = UsageBreakdown { video: Some(VideoUsage { seconds: 1.0, ..VideoUsage::default() }), ..UsageBreakdown::default() };
 	let mut unpriced = pricing.clone();

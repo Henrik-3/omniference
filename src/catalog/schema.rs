@@ -67,7 +67,7 @@ pub struct OptionalRates {
 /// USD per generated second of the videos that match every condition it sets.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct VideoRate {
-	/// The short side (`720p`, `1080p`) or `4k`.
+	/// The short side (`720p`, `1080p`, `1440p` or `2k`, `2160p` or `4k`).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub resolution: Option<String>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -80,8 +80,10 @@ impl OptionalRates {
 	/// When nobody said whether it has sound, a resolution's own rate counts, else its rate with sound.
 	#[must_use]
 	pub fn video_second(&self, video: &super::cost::VideoUsage) -> Option<f64> {
+		let name = crate::adapters::common::video::resolution_name;
+		let given = video.resolution.as_deref().map(name);
 		let matching = self.video_rates.iter().filter_map(|rate| {
-			let resolution = rate.resolution.as_ref().map(|wanted| video.resolution.as_ref().is_some_and(|given| given.eq_ignore_ascii_case(wanted)));
+			let resolution = rate.resolution.as_ref().map(|wanted| given.as_ref().is_some_and(|given| *given == name(wanted)));
 			let audio = match (rate.audio, video.audio) {
 				(Some(wanted), Some(given)) => Some(wanted == given),
 				(Some(sound), None) if !sound || rate.resolution.is_none() => Some(false),

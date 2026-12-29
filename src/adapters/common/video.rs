@@ -30,12 +30,14 @@ pub(crate) fn usage(created: &VideoJob, finished: &Value) -> Option<VideoUsage> 
 		(seconds.is_finite() && seconds > 0.0).then_some(seconds)
 	};
 	let seconds = |job: &Value| ["/usage/duration_seconds", "/seconds", "/duration"].into_iter().find_map(|pointer| number(job.pointer(pointer)?));
-	let resolution = |job: &Value| {
+	let sized = |job: &Value| resolution(job.get("size")?.as_str()?);
+	let named = |job: &Value| {
 		let named = job.get("resolution").and_then(Value::as_str).map(resolution_name);
-		named.or_else(|| resolution(job.get("size")?.as_str()?))
+		named.or_else(|| job.get("size")?.as_str().filter(|size| is_standard(size)).and_then(resolution))
 	};
 	let seconds = sources.into_iter().find_map(seconds)?;
-	let resolution = sources.into_iter().find_map(resolution);
+	// A square 720p is 960x960, so a named resolution says more than the size of any other shape than 16:9.
+	let resolution = sources.into_iter().find_map(named).or_else(|| sources.into_iter().find_map(sized));
 	let audio = sources.into_iter().find_map(|job| job.get("generate_audio")?.as_bool());
 	Some(VideoUsage { seconds, resolution, audio })
 }
@@ -54,6 +56,13 @@ fn normalized(resolution: &str) -> String {
 }
 
 const STANDARD_SIDES: [u32; 6] = [360, 540, 720, 1080, 1440, 2160];
+
+/// Whether a size alone names its resolution: 16:9 or 9:16, give or take the padding, with a standard short side.
+fn is_standard(size: &str) -> bool {
+	let Some((width, height)) = dimensions(size) else { return false };
+	let (long, short) = (f64::from(width.max(height)), f64::from(width.min(height)));
+	(long / short - 16.0 / 9.0).abs() < 0.03 && resolution(size).is_some_and(|name| STANDARD_SIDES.iter().any(|side| normalized(&format!("{side}p")) == name))
+}
 
 /// `720p`, `1080p`, `2k` or `4k` for `WIDTHxHEIGHT`. A short side padded to the codec's grid of 16 pixels (1088) counts as
 /// the standard one below it.
@@ -101,11 +110,20 @@ pub(crate) fn take_reference(fields: &mut Map<String, Value>, input: Option<&Vid
 	Ok(())
 }
 
-/// Turns the text a form carries for `names` back into JSON, for providers that take only that.
+/// Turns the text a form carries for `names` back into JSON, for providers that take only that. `generate_audio` may be
+/// spelled the ways Python clients and servers spell a boolean.
 pub(crate) fn parse_form_fields(fields: &mut Map<String, Value>, names: &[&str]) {
 	for name in names {
 		if let Some(value) = fields.get_mut(*name) {
-			if let Some(parsed) = value.as_str().and_then(|text| serde_json::from_str(text).ok()) {
+			let Some(text) = value.as_str() else { continue };
+			let flag = match text.to_ascii_lowercase().as_str() {
+				"true" | "1" | "yes" | "on" => Some(true),
+				"false" | "0" | "no" | "off" => Some(false),
+				_ => None,
+			};
+			if let Some(flag) = flag.filter(|_| *name == "generate_audio") {
+				*value = Value::Bool(flag);
+			} else if let Ok(parsed) = serde_json::from_str(text) {
 				*value = parsed;
 			}
 		}
