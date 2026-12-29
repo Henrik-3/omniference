@@ -9,7 +9,7 @@ input_file: tests/cases/openai_rerank/cohere_v2/metadata_fields/client_request.j
       "body": {
         "documents": [
           "Carson City",
-          "data: {\"year\":2021}\nmedia_type: film\ntitle: Washington, D.C.",
+          "data: {\"year\":2021}\nimage: photo of the capitol\nmedia_type: film\ntitle: Washington, D.C.",
           "data: An island\nmime_type: text/plain\ntitle: Saipan"
         ],
         "model": "rerank-v5.0-pro",

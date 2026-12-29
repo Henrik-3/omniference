@@ -119,8 +119,10 @@ pub(crate) fn rerank_v2_body(request: &RerankRequestIR) -> Result<Map<String, Va
 /// A document as text: an object's `rank_fields`, else its `text` (what v1 ranks by default), else all fields; several
 /// fields become YAML lines, the form Cohere recommends for structured data. Fields that are `null` count as missing.
 fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<String, AdapterError> {
+	let only_text = || AdapterError::invalid("this rerank provider takes only text documents");
 	let fields = match document {
-		Value::String(text) => return Ok(text.clone()),
+		Value::String(text) if !text.strip_prefix("data:").is_some_and(is_binary) => return Ok(text.clone()),
+		Value::String(_) => return Err(only_text()),
 		Value::Object(fields) => fields,
 		_ => return Err(AdapterError::invalid("rerank documents must be strings or objects")),
 	};
@@ -133,9 +135,9 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 		None => field("text").map_or_else(|| fields.iter().filter(|(name, value)| !missing(name, value)).collect(), |text| vec![text]),
 	};
 	let whole = rank_fields.is_none() && field("text").is_none();
-	let media = |(name, value): &(&String, &Value)| name.as_str() == "image" || is_media_field(name, value) || holds_media(value);
+	let media = |(name, value): &(&String, &Value)| (name.as_str() == "image" && is_picture(value)) || is_media_field(name, value) || holds_media(value);
 	if ranked.iter().any(media) || (whole && holds_media(document)) {
-		return Err(AdapterError::invalid("this rerank provider takes only text documents"));
+		return Err(only_text());
 	}
 	match ranked.as_slice() {
 		[] => Err(AdapterError::invalid("a rerank document has none of the fields to rank by")),
@@ -153,6 +155,20 @@ fn content_text(value: &Value) -> Option<String> {
 
 const MEDIA_FIELDS: [&str; 7] = ["image", "image_url", "video", "video_url", "audio", "audio_url", "input_audio"];
 
+fn is_binary(mime: &str) -> bool {
+	["image/", "video/", "audio/", "application/pdf", "application/octet-stream"].iter().any(|kind| mime.starts_with(kind))
+}
+
+/// Whether an `image` field holds a picture and not a flag or a description: an object, a link, or bare base64.
+fn is_picture(value: &Value) -> bool {
+	match value {
+		Value::Object(fields) => !fields.is_empty(),
+		Value::Array(items) => items.iter().any(is_picture),
+		Value::String(text) => is_media_field("image", value) || (text.len() > 100 && !text.contains(char::is_whitespace)),
+		_ => false,
+	}
+}
+
 /// A file: `{"url": …}`, `{"data": …}` or a `data:` URL.
 fn is_file(value: &Value) -> bool {
 	["url", "data"].iter().any(|key| value.get(key).is_some_and(Value::is_string)) || value.as_str().is_some_and(|text| text.starts_with("data:"))
@@ -163,7 +179,7 @@ fn is_media_field(name: &str, value: &Value) -> bool {
 	MEDIA_FIELDS.contains(&name) && (link || is_file(value))
 }
 
-/// Whether a value holds an image, video or sound part, such as `{"type": "image_url", "image_url": …}` or, in a list,
+/// Whether a value holds an image, video, sound or file part, such as `{"type": "image_url", "image_url": …}` or, in a list,
 /// `{"image": …}`. A `type` or a link elsewhere is only data about a document.
 fn holds_media(value: &Value) -> bool {
 	match value {
@@ -171,11 +187,17 @@ fn holds_media(value: &Value) -> bool {
 			let has = |name: &str| fields.get(name).is_some_and(|value| !value.is_null());
 			let kind = fields.get("type").and_then(Value::as_str).filter(|kind| MEDIA_FIELDS.contains(kind));
 			let mime = ["mime_type", "mimeType", "media_type"].into_iter().find_map(|name| fields.get(name)?.as_str());
-			let binary = |mime: &str| ["image/", "video/", "audio/", "application/pdf", "application/octet-stream"].iter().any(|kind| mime.starts_with(kind));
-			let inline = mime.is_some_and(|mime| binary(mime) && fields.get("data").is_some_and(Value::is_string) || has("file_uri") || has("fileUri"));
-			let by_id = has("file_id") && fields.get("type").and_then(Value::as_str).is_some_and(|kind| MEDIA_FIELDS.contains(&kind.strip_prefix("input_").unwrap_or(kind)));
+			let inline = mime.is_some_and(|mime| is_binary(mime) && fields.get("data").is_some_and(Value::is_string) || has("file_uri") || has("fileUri"));
+			let part = match fields.get("type").and_then(Value::as_str).unwrap_or_default() {
+				"file" => has("file_id") || has("file_data") || fields.get("file").is_some_and(Value::is_object),
+				"document" => fields.get("source").is_some_and(|source| is_file(source) || source["file_id"].is_string()),
+				name => match name.strip_prefix("input_") {
+					Some(kind) => kind == "file" || MEDIA_FIELDS.contains(&kind),
+					None => has("file_id") && MEDIA_FIELDS.contains(&name),
+				},
+			};
 			let typed = kind.is_some_and(|kind| has(kind) || fields.get("source").is_some_and(Value::is_object));
-			inline || typed || by_id || fields.iter().any(|(name, value)| (MEDIA_FIELDS.contains(&name.as_str()) && is_file(value)) || holds_media(value))
+			inline || typed || part || fields.iter().any(|(name, value)| (MEDIA_FIELDS.contains(&name.as_str()) && is_file(value)) || holds_media(value))
 		}
 		Value::Array(items) => items.iter().any(|item| {
 			let untyped = |fields: &Map<String, Value>| fields.iter().any(|(name, value)| is_media_field(name, value));
@@ -781,14 +803,20 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 		}
 		body_cost(&model, value).or_else(|| dialect.usage_cost(value.get("usage")?).map(|cost| cost.total))
 	};
+	let redactor = EndpointRedactor::from_endpoint(&endpoint, &response);
 	if !stream || content_type.starts_with("application/json") {
-		let redactor = EndpointRedactor::from_endpoint(&endpoint, &response);
 		let bytes = read_body_within(response, MAX_RESPONSE_BODY_BYTES, endpoint_timeout(&endpoint)).await?;
 		let value: Value = serde_json::from_slice(&bytes).map_err(|error| AdapterError::http(format!("invalid completion response: {error}")))?;
 		// Whatever its label, this body is one JSON document.
 		let content_type = "application/json".to_string();
 		let (usage, provider_cost) = (completion_usage(&value), header_cost.or_else(|| cost(&value)));
-		let error = if is_error_event(&value) { Some(reported_error(&value, &redactor)) } else { failed_choice(&value).map(Into::into) };
+		let error = if is_error_event(&value) {
+			Some(reported_error(&value, &redactor))
+		} else if value["choices"].is_array() {
+			failed_choice(&value, &redactor)
+		} else {
+			Some(AdapterError::http("completion response did not contain choices").into())
+		};
 		if let Some(error) = error {
 			let events = usage.map(ByteStreamEvent::Usage).into_iter().chain([ByteStreamEvent::Error(error)]);
 			return Ok(ByteStreamResponse {
@@ -814,9 +842,9 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 			}
 			SseReading {
 				cost: cost(data),
-				hidden: hide_usage && usage.is_some() && !choices.is_some_and(|choices| !choices.is_empty()),
+				hidden: hide_usage && data["usage"].is_object() && !choices.is_some_and(|choices| !choices.is_empty()),
 				finished: finished_choices.len() as u64 >= expected_choices,
-				failed: failed_choice(data),
+				failed: failed_choice(data, &redactor),
 				usage,
 			}
 		}),
@@ -981,7 +1009,7 @@ fn finished_if_empty(
 	Box::pin(async_stream::stream! {
 		let mut empty = true;
 		while let Some(event) = events.next().await {
-			if empty && matches!(&event, ByteStreamEvent::Data(data) if data.as_ref() == b"data: [DONE]\n\n") {
+			if empty && matches!(&event, ByteStreamEvent::Data(data) if data.ends_with(b"data: [DONE]\n\n")) {
 				continue;
 			}
 			empty = false;
@@ -1081,13 +1109,17 @@ fn completion_choices(prompt: Option<&EmbeddingInput>, body: &Map<String, Value>
 }
 
 /// The error of a completion the server aborted or failed, which chat reports the same way.
-fn failed_choice(value: &Value) -> Option<AdapterError> {
+fn failed_choice(value: &Value, redactor: &EndpointRedactor) -> Option<InferenceError> {
 	let choices = value.get("choices").and_then(Value::as_array)?;
+	// OpenRouter says in the choice what went wrong.
+	if let Some(choice) = choices.iter().find(|choice| choice.get("error").is_some_and(is_error_value)) {
+		return Some(reported_error(choice, redactor));
+	}
 	let reason = choices
 		.iter()
 		.filter_map(|choice| choice.get("finish_reason").and_then(Value::as_str))
 		.find(|reason| matches!(*reason, "error" | "abort"))?;
-	Some(AdapterError::http(format!("provider ended the response with finish_reason `{reason}`")))
+	Some(AdapterError::http(format!("provider ended the response with finish_reason `{reason}`")).into())
 }
 
 /// Text completion usage; DeepSeek names cached tokens `prompt_cache_hit_tokens`.
@@ -1157,7 +1189,7 @@ struct SseReading {
 	/// The reply is complete, even if the body ends without `[DONE]`.
 	finished: bool,
 	/// The event reports a failed generation, which ends the stream in its place.
-	failed: Option<AdapterError>,
+	failed: Option<InferenceError>,
 }
 
 impl SseReading {
@@ -1202,7 +1234,7 @@ fn relay(
 		let mut finished = end == StreamEnd::Resumed { may_be_empty: true };
 		let mut body_ended = false;
 		// The failure of a completion, held back because its usage may come in a later event.
-		let mut failed: Option<AdapterError> = None;
+		let mut failed: Option<InferenceError> = None;
 		let mut late_usage_until = None;
 		while !body_ended {
 			let late_usage = late_usage_until.map(|until: tokio::time::Instant| until.saturating_duration_since(tokio::time::Instant::now()));
@@ -1214,7 +1246,7 @@ fn relay(
 				}
 				Ok(None) => return,
 				Err(error) => {
-					yield ByteStreamEvent::Error(failed.unwrap_or(error).into());
+					yield ByteStreamEvent::Error(failed.unwrap_or_else(|| error.into()));
 					return;
 				}
 			};
@@ -1225,14 +1257,14 @@ fn relay(
 			let events = match parser.try_feed(&chunk) {
 				Ok(events) => events,
 				Err(error) => {
-					yield ByteStreamEvent::Error(failed.unwrap_or_else(|| AdapterError::http(error.to_string())).into());
+					yield ByteStreamEvent::Error(failed.unwrap_or_else(|| AdapterError::http(error.to_string()).into()));
 					return;
 				}
 			};
 			for mut event in events {
 				if event.data == "[DONE]" {
 					if let Some(error) = failed {
-						yield ByteStreamEvent::Error(error.into());
+						yield ByteStreamEvent::Error(error);
 						return;
 					}
 					if resumed && !finished {
@@ -1267,7 +1299,7 @@ fn relay(
 				failed = failed.or(reading.failed);
 				if let Some(error) = failed.take() {
 					if counted {
-						yield ByteStreamEvent::Error(error.into());
+						yield ByteStreamEvent::Error(error);
 						return;
 					}
 					failed = Some(error);
@@ -1283,7 +1315,7 @@ fn relay(
 			}
 		}
 		if let Some(error) = failed {
-			yield ByteStreamEvent::Error(error.into());
+			yield ByteStreamEvent::Error(error);
 			return;
 		}
 		if end != StreamEnd::Body && !finished {
@@ -1297,12 +1329,10 @@ fn relay(
 fn reported_error(data: &Value, redactor: &EndpointRedactor) -> InferenceError {
 	let error = data.get("error").filter(|error| is_error_value(error)).unwrap_or(data);
 	let code = error.get("code").and_then(crate::types::providers::openai::error_code_text);
-	// OpenAI calls a refused key or an empty account an `invalid_request_error` too, which is not the client's to know.
-	let not_the_clients = |code: &String| {
-		code.parse::<u16>().is_ok() || matches!(code.as_str(), "invalid_api_key" | "insufficient_quota" | "billing_hard_limit_reached" | "account_deactivated" | "server_error" | "internal_error")
-	};
+	// OpenAI calls a refused key or an unknown organization an `invalid_request_error` too, which is not the client's to
+	// know, so that type counts only without a code. A status as the code has the last word.
 	let kind = error.get("type").and_then(Value::as_str).map(str::to_string);
-	let kind = kind.filter(|_| !code.as_ref().is_some_and(not_the_clients));
+	let kind = kind.filter(|kind| code.as_ref().is_none_or(|code| kind != "invalid_request_error" && code.parse::<u16>().is_err()));
 	let message = redactor.redact(error.get("message").or(Some(error)).and_then(Value::as_str).unwrap_or("upstream stream error"));
 	[code, kind]
 		.into_iter()

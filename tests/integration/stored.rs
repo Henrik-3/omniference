@@ -117,6 +117,10 @@ async fn every_stored_route_is_forwarded_unchanged() {
 	assert_eq!((&error["type"], &error["sequence_number"], &error["code"], &error["message"]), (&json!("error"), &json!(9), &json!("rate_limit_exceeded"), &json!("slow down")));
 	let cancel = &upstream.requests_to("/v1/responses/resp_1/cancel")[0];
 	assert_eq!(cancel.headers.get("content-length").map(|length| length.as_bytes()), Some(b"0".as_slice()));
+	let (status, compact) = call(&app, "POST", "/v1/responses/compact", None, Some(json!({}))).await;
+	assert!(status == StatusCode::NOT_FOUND && compact.contains("\"error\""), "{status} {compact}");
+	let (status, refused) = call(&app, "PUT", "/v1/responses/resp_1", None, None).await;
+	assert!(status == StatusCode::METHOD_NOT_ALLOWED && refused.contains("method_not_allowed"), "{status} {refused}");
 	let (status, missing) = call(&app, "GET", "/v1/responses/absent", None, None).await;
 	assert_eq!(status, StatusCode::NOT_FOUND);
 	assert!(missing.contains("No response found"), "{missing}");
@@ -154,7 +158,7 @@ async fn a_resumed_stream_ends_with_its_terminal_event_and_may_be_empty() {
 		"/v1/responses/dropped" if request.uri.contains("stream=") => Reply::sse(if resumed.swap(true, std::sync::atomic::Ordering::SeqCst) { completed } else { "" }),
 		"/v1/responses/open" => Reply::sse(completed).then(Step::Stall),
 		"/v1/responses/read" | "/v1/responses/running" if request.uri.contains("stream=") => Reply::sse(""),
-		"/v1/responses/marked" if request.uri.contains("stream=") => Reply::sse("data: [DONE]\n\n"),
+		"/v1/responses/marked" if request.uri.contains("stream=") => Reply::sse("event: done\ndata: [DONE]\n\n"),
 		"/v1/responses/versioned" if !request.uri.contains("?api-version=preview") => Reply::json(json!({})).status(StatusCode::NOT_FOUND),
 		"/v1/responses/versioned" if request.uri.contains("stream=") => Reply::sse("data: [DONE]\n\n"),
 		"/v1/responses/running" | "/v1/responses/marked" => Reply::json(json!({"status": "in_progress"})),
