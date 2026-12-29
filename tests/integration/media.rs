@@ -1029,16 +1029,33 @@ mod completions {
 	}
 
 	#[tokio::test]
+	async fn a_stream_cut_off_in_a_choice_the_request_did_not_announce_fails() {
+		let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
+			"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "base-7b"}]})),
+			_ => Reply::sse(LAST).then(Step::Bytes(TEXT.replace("\"index\":0", "\"index\":1").into())),
+		})
+		.await;
+		let (mut server, _) = server_for(provider(ProviderKind::OpenAICompat, upstream.base_url()), ServerSecurityConfig::default()).await;
+		let request = post_json("/v1/completions", json!({"model": "up/base-7b", "prompt": "a", "stream": true, "n_cmpl": 2}));
+		let body = axum::body::to_bytes(server.app().oneshot(request).await.unwrap().into_body(), usize::MAX).await.unwrap();
+		assert!(String::from_utf8_lossy(&body).contains("\"error\""));
+	}
+
+	#[tokio::test]
 	async fn a_client_that_reads_slowly_still_gets_the_end_of_a_stream() {
 		let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
 			"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "base-7b"}]})),
-			_ => Reply::sse(LAST).then(Step::Delay(std::time::Duration::from_millis(50))).then(Step::Bytes(format!("{USAGE}data: [DONE]\n\n").into())),
+			_ => {
+				let gap = || Step::Delay(std::time::Duration::from_millis(100));
+				Reply::sse(LAST).then(gap()).then(Step::Bytes(": ping\n\n".into())).then(gap()).then(Step::Bytes(format!("{USAGE}data: [DONE]\n\n").into()))
+			}
 		})
 		.await;
 		let (mut server, sink) = server_for(provider(ProviderKind::OpenAICompat, upstream.base_url()), ServerSecurityConfig::default()).await;
 		let request = post_json("/v1/completions", json!({"model": "up/base-7b", "prompt": "a", "stream": true}));
 		let mut body = server.app().oneshot(request).await.unwrap().into_body().into_data_stream();
 		body.next().await.unwrap().unwrap();
+		assert!(tokio::time::timeout(std::time::Duration::from_millis(10), body.next()).await.is_err());
 		tokio::time::sleep(std::time::Duration::from_millis(2_200)).await;
 		let rest: Vec<_> = body.map(|chunk| chunk.unwrap()).collect().await;
 		assert_eq!(rest.concat(), b"data: [DONE]\n\n");
