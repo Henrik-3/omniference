@@ -271,11 +271,15 @@ impl SkinContext {
 			if !same || !provider.enabled {
 				return None;
 			}
-			let rank = match provider.vendor_slug() {
-				_ if provider.route(protocol).is_none() => registry.for_provider(&provider.name).map(|_| 3)?,
-				Some("openai") => 0,
-				None if provider.endpoint.kind == crate::types::ProviderKind::OpenAI => 1,
-				_ => 2,
+			let rank = if registry.for_provider(&provider.name).is_some() {
+				3
+			} else {
+				provider.route(protocol)?;
+				match (&provider.endpoint.kind, provider.vendor_slug()) {
+					(crate::types::ProviderKind::OpenAI, Some("openai")) => 0,
+					(crate::types::ProviderKind::OpenAI, None) => 1,
+					_ => 2,
+				}
 			};
 			Some((rank, model.id.clone()))
 		});
