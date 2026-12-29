@@ -1042,11 +1042,11 @@ async fn object_status(provider: &ProviderConfig, url: &str) -> Result<Option<St
 	Ok(status.map(str::to_string))
 }
 
-/// A resumed stream without events is complete only when the response has ended, which its object tells. It may have
-/// ended after the stream was cut off, so the stream is then read again: no more events can follow. The stream of a
-/// cancelled response has no terminal event, so the object also tells whether its end was the whole, once the stream
-/// has been read on from its last event. A server that keeps the connection open then (vLLM) is asked the same way once
-/// the stream is quiet.
+/// A resumed stream that stops without its terminal event is complete only when the response has ended, which its object
+/// tells. The object may have ended after the stream was cut off, so the stream is then read on from its last event:
+/// no more events can follow. Nothing more is an end for a client that named the last event it has, and for a cancelled
+/// response, whose stream has no terminal event. A server may keep the connection open then (vLLM), so a quiet stream
+/// has its object read too.
 fn finished_as_the_object_says(
 	mut events: BoxStream<'static, ByteStreamEvent>,
 	may_be_empty: bool,
@@ -1055,32 +1055,38 @@ fn finished_as_the_object_says(
 	resume_url: impl FnOnce(Option<i64>) -> String + Send + 'static,
 ) -> BoxStream<'static, ByteStreamEvent> {
 	Box::pin(async_stream::stream! {
+		let cut_off = || ByteStreamEvent::Error(AdapterError::http(CUT_OFF).into());
 		let mut empty = may_be_empty;
-		let mut cut_off = None;
+		let mut stopped = None;
 		let mut last = None;
 		let limit = endpoint_timeout(&provider.endpoint).map_or(MAX_QUIET, |timeout| (timeout / 3).min(MAX_QUIET));
 		let first_wait = MIN_QUIET.min(limit);
 		let mut wait = first_wait;
 		let mut ended = None;
+		let mut check = None;
 		loop {
-			let event = match tokio::time::timeout(wait, events.next()).await {
-				Ok(Some(event)) => event,
-				Ok(None) => break,
-				Err(_) => {
-					// The last events may still be on their way when the object has just ended.
-					if let Some(status) = ended {
-						if status != "cancelled" && !empty {
-							yield ByteStreamEvent::Error(AdapterError::http(CUT_OFF).into());
-						}
-						return;
-					}
-					ended = object_status(&provider, &object_url).await.ok().flatten();
+			// The object is read next to the stream, whose events must not wait for it.
+			let event = tokio::select! {
+				biased;
+				event = events.next() => event,
+				status = async { check.as_mut().expect("polled only while a check runs").await }, if check.is_some() => {
+					check = None;
+					ended = status;
 					wait = if ended.is_some() { first_wait } else { (wait * 2).min(limit) };
 					continue;
 				}
+				() = tokio::time::sleep(wait), if check.is_none() => {
+					// The last events may still be on their way when the object has just ended.
+					if ended.is_some() {
+						break;
+					}
+					check = Some(Box::pin(async { object_status(&provider, &object_url).await.ok().flatten() }));
+					continue;
+				}
 			};
-			if matches!(&event, ByteStreamEvent::Error(error) if error.to_string().contains(CUT_OFF)) {
-				cut_off = Some(event);
+			let Some(event) = event else { break };
+			if matches!(&event, ByteStreamEvent::Error(error) if matches!(error, InferenceError::Timeout) || error.to_string().contains(CUT_OFF)) {
+				stopped = Some(event);
 				break;
 			}
 			if empty && matches!(&event, ByteStreamEvent::Data(data) if data.ends_with(b"data: [DONE]\n\n")) {
@@ -1092,47 +1098,67 @@ fn finished_as_the_object_says(
 			}
 			yield event;
 		}
-		if !empty && cut_off.is_none() {
+		if !empty && stopped.is_none() && ended.is_none() {
 			return;
 		}
-		let status = object_status(&provider, &object_url).await;
-		let cancelled = status.as_ref().is_ok_and(|status| status.as_deref() == Some("cancelled"));
-		if let Some(cut_off) = cut_off.filter(|_| !cancelled) {
-			yield cut_off;
-			return;
-		}
+		drop(events);
+		let status = match ended {
+			Some(status) => Ok(Some(status)),
+			None => object_status(&provider, &object_url).await,
+		};
+		let status = match (status, stopped) {
+			(Ok(Some(status)), _) => status,
+			(_, Some(stopped)) => {
+				yield stopped;
+				return;
+			}
+			(Ok(None), None) => {
+				yield cut_off();
+				return;
+			}
+			(Err(error), None) => {
+				yield ByteStreamEvent::Error(error.into());
+				return;
+			}
+		};
+		let whole = empty || status == "cancelled";
 		if !empty && last.is_none() {
+			if !whole {
+				yield cut_off();
+			}
 			return;
 		}
-		match status {
-			Ok(Some(_)) => {
-				match open_call(&provider, shared_http_client().get(resume_url(last)), |call| call, Wait::Idle).await {
-					Ok((response, _)) => {
-						let mut rest = resumed_events(response, &provider.endpoint, true);
-						let mut nothing = true;
-						loop {
-							let event = match tokio::time::timeout(first_wait, rest.next()).await {
-								Ok(Some(event)) => event,
-								Ok(None) => return,
-								Err(_) if cancelled || nothing => return,
-								Err(_) => ByteStreamEvent::Error(AdapterError::http(CUT_OFF).into()),
-							};
-							nothing = false;
-							let failed = matches!(event, ByteStreamEvent::Error(_));
-							if cancelled && matches!(&event, ByteStreamEvent::Error(error) if error.to_string().contains(CUT_OFF)) {
-								return;
-							}
-							yield event;
-							if failed {
-								return;
-							}
-						}
+		let mut rest = match open_call(&provider, shared_http_client().get(resume_url(last)), |call| call, Wait::Idle).await {
+			Ok((response, _)) => resumed_events(response, &provider.endpoint, true),
+			Err(error) => {
+				yield ByteStreamEvent::Error(error.into());
+				return;
+			}
+		};
+		let mut nothing = true;
+		loop {
+			match tokio::time::timeout(first_wait * 2, rest.next()).await {
+				Ok(Some(ByteStreamEvent::Error(error))) if status == "cancelled" && error.to_string().contains(CUT_OFF) => return,
+				Ok(Some(event)) => {
+					nothing = false;
+					let failed = matches!(event, ByteStreamEvent::Error(_));
+					yield event;
+					if failed {
+						return;
 					}
-					Err(error) => yield ByteStreamEvent::Error(error.into()),
+				}
+				Ok(None) if nothing && !whole => {
+					yield cut_off();
+					return;
+				}
+				Ok(None) => return,
+				Err(_) => {
+					if status != "cancelled" && !(nothing && whole) {
+						yield cut_off();
+					}
+					return;
 				}
 			}
-			Ok(None) => yield ByteStreamEvent::Error(AdapterError::http(CUT_OFF).into()),
-			Err(error) => yield ByteStreamEvent::Error(error.into()),
 		}
 	})
 }

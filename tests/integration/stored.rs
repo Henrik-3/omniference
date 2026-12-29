@@ -213,9 +213,14 @@ async fn a_resumed_stream_ends_with_its_terminal_event_and_may_be_empty() {
 #[tokio::test]
 async fn a_quiet_stream_ends_once_its_response_has() {
 	const DELTA: &str = "data: {\"type\":\"response.output_text.delta\",\"sequence_number\":3}\n\n";
+	const DONE: &str = "data: {\"type\":\"response.completed\",\"sequence_number\":9}\n\n";
+	let resumed = std::sync::atomic::AtomicBool::new(false);
 	let upstream = FakeUpstream::start(move |request| {
 		let status = request.path.rsplit('/').next().unwrap().to_string();
 		match request.uri.contains("stream=") {
+			false if status == "stalled" => Reply::json(json!({"status": "completed"})),
+			true if status == "stalled" && resumed.swap(true, std::sync::atomic::Ordering::SeqCst) => Reply::sse(DONE),
+			true if status == "stalled" => Reply::sse(": open\n\n").then(Step::Stall),
 			false => Reply::json(json!({"status": status})),
 			true if request.uri.contains("starting_after=3") => Reply::sse(": open\n\n").then(Step::Stall),
 			true => Reply::sse(DELTA).then(Step::Stall),
@@ -226,12 +231,14 @@ async fn a_quiet_stream_ends_once_its_response_has() {
 	openai.endpoint.timeout = Some(900);
 	let (app, ..) = app(vec![openai]).await;
 	let read = |uri: &'static str| async { call(&app, "GET", uri, None, None).await.1 };
-	let (cancelled, caught_up, failed, running) = tokio::join!(
+	let (stalled, cancelled, caught_up, failed, running) = tokio::join!(
+		read("/v1/responses/stalled?stream=true&starting_after=7"),
 		read("/v1/responses/cancelled?stream=true"),
 		read("/v1/responses/completed?stream=true&starting_after=3"),
 		read("/v1/responses/failed?stream=true"),
 		read("/v1/responses/in_progress?stream=true"),
 	);
+	assert!(stalled.ends_with(DONE), "{stalled}");
 	assert_eq!((cancelled.as_str(), caught_up.contains("event:")), (DELTA, false), "{caught_up}");
 	assert!(failed.starts_with(DELTA) && failed.contains("event: error"), "{failed}");
 	assert!(running.starts_with(DELTA) && running.contains("event: error"), "{running}");
