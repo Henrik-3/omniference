@@ -822,12 +822,16 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 		below.push_str(&crate::adapters::bedrock::path_segment(segment));
 	}
 	let root = if call.protocol == Protocol::StoredResponses { Protocol::Responses } else { call.protocol };
-	let mut url = if below.is_empty() { endpoint.url(root.path()) } else { endpoint.url_below(root.path(), &below) };
-	let object_url = url.clone();
-	if let Some(query) = call.query.as_deref().filter(|query| !query.is_empty()) {
-		url.push(if url.contains('?') { '&' } else { '?' });
-		url.push_str(query);
-	}
+	let url = if below.is_empty() { endpoint.url(root.path()) } else { endpoint.url_below(root.path(), &below) };
+	let with_query = |url: &str, query: &str| match query {
+		"" => url.to_string(),
+		query => format!("{url}{}{query}", if url.contains('?') { '&' } else { '?' }),
+	};
+	let query = call.query.as_deref().unwrap_or_default();
+	let of_the_stream = |pair: &&str| ["stream=", "starting_after=", "include_obfuscation="].iter().any(|name| pair.starts_with(name));
+	let object_query: Vec<&str> = query.split('&').filter(|pair| !of_the_stream(pair)).collect();
+	let object_url = with_query(&url, &object_query.join("&"));
+	let url = with_query(&url, query);
 	let streaming = call.streams();
 	let mut builder = shared_http_client().request(call.method.clone(), &url);
 	if call.method == Method::POST && call.body.is_none() {
@@ -878,6 +882,9 @@ fn finished_if_empty(
 	Box::pin(async_stream::stream! {
 		let mut empty = true;
 		while let Some(event) = events.next().await {
+			if empty && matches!(&event, ByteStreamEvent::Data(data) if data.as_ref() == b"data: [DONE]\n\n") {
+				continue;
+			}
 			empty = false;
 			yield event;
 		}
