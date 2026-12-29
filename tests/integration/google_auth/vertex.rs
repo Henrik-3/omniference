@@ -68,7 +68,8 @@ async fn veo_is_signed_and_reached_at_the_projects_publisher_models() {
 
 	let start = format!("{path}/veo-3.1-generate-001:predictLongRunning");
 	endpoint.base_url = upstream.base_url();
-	let mut server = OmniferenceServer::new();
+	let security = omniference::server::ServerSecurityConfig { serve_stored_objects: true, ..Default::default() };
+	let mut server = OmniferenceServer::new().with_security_config(security);
 	register(&mut server, "vertex", endpoint).await;
 	let request = Request::post("/v1/videos").header("content-type", "application/json");
 	let request = request.body(Body::from(json!({"model": "vertex/assistant", "prompt": "a cat"}).to_string())).unwrap();

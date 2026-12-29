@@ -4,7 +4,7 @@ use crate::common::upstream::{FakeUpstream, Reply};
 use axum::{body::Body, http::Method, http::Request, http::StatusCode};
 use omniference::catalog::{Catalog, UsageBreakdown, VideoUsage, compute_cost};
 use omniference::middleware::cost::{CostFinalization, CostRecord, CostSink};
-use omniference::server::OmniferenceServer;
+use omniference::server::{OmniferenceServer, ServerSecurityConfig};
 use omniference::service::OmniferenceService;
 use omniference::stream::CostDetails;
 use omniference::types::{ModelCapabilities, ModelOperation, Protocol, ProviderConfig, ProviderEndpoint, ProviderKind, StoredCall, VideoJob};
@@ -50,13 +50,18 @@ fn provider(kind: ProviderKind, base_url: String, model: &str) -> ProviderConfig
 	}
 }
 
+fn video_app(service: OmniferenceService) -> axum::Router {
+	let security = ServerSecurityConfig { serve_stored_objects: true, ..ServerSecurityConfig::default() };
+	OmniferenceServer::with_service(service).with_security_config(security).app()
+}
+
 async fn app(config: ProviderConfig) -> (axum::Router, OmniferenceService, mpsc::Receiver<CostRecord>) {
 	let (sink, records) = mpsc::channel();
 	let service = OmniferenceService::with_cost_sink(Arc::new(RecordingSink(sink)));
 	service.provider_manager().write().await.register_provider(config);
 	let report = service.discover_models_report().await.unwrap();
 	assert!(report.failures.is_empty(), "{:?}", report.failures);
-	(OmniferenceServer::with_service(service.clone()).app(), service, records)
+	(video_app(service.clone()), service, records)
 }
 
 async fn call(app: &axum::Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, String, Vec<u8>) {
@@ -275,7 +280,7 @@ async fn a_gemini_endpoint_does_not_make_the_video_provider_ambiguous() {
 	gemini.name = "gemini".into();
 	gemini.endpoint.paths.clear();
 	service.provider_manager().write().await.register_provider(gemini);
-	let app = OmniferenceServer::with_service(service).app();
+	let app = video_app(service);
 	assert_eq!(json_of(&call(&app, "GET", "/v1/videos/gen-1", None).await)["status"], "completed");
 }
 
