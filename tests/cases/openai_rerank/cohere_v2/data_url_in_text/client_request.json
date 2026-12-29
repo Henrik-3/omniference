@@ -1,0 +1,9 @@
+{
+	"model": "rerank-v5.0-pro",
+	"query": "fox",
+	"documents": [
+		{
+			"text": "data:image/png;base64,iVBORw0KGgo="
+		}
+	]
+}

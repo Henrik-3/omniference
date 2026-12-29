@@ -1,0 +1,1 @@
+v2 counts spans in the joined fields, which the client never sees

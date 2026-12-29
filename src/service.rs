@@ -458,7 +458,7 @@ impl OmniferenceService {
 		if usage.is_none() && cost.is_none() {
 			return false;
 		}
-		let mut recorder = self.unit_usage_recorder(provider, Self::upstream_id(provider, model), None, metadata).await;
+		let mut recorder = self.native_usage_recorder(provider, Self::upstream_id(provider, model), None, metadata).await;
 		recorder.started_at = started_at;
 		recorder.service_tier = response.get("service_tier").and_then(serde_json::Value::as_str).map(str::to_string);
 		if let Some(pricing) = &mut recorder.pricing {
@@ -527,13 +527,26 @@ impl OmniferenceService {
 		source_model: Option<&str>,
 		metadata: std::collections::BTreeMap<String, String>,
 	) -> UnitUsageRecorder {
-		let (native, known_source) = match &provider.endpoint.options.models {
-			Some(models) => {
-				let entry = models.iter().find(|entry| entry.id == model);
-				(model, entry.and_then(|entry| entry.source_model.clone()))
-			}
-			None => (crate::adapters::strip_provider_prefix(model, &provider.name), None),
+		let native = match &provider.endpoint.options.models {
+			Some(_) => model,
+			None => crate::adapters::strip_provider_prefix(model, &provider.name),
 		};
+		UnitUsageRecorder {
+			model: model.to_string(),
+			..self.native_usage_recorder(provider, native, source_model, metadata).await
+		}
+	}
+
+	/// [`Self::unit_usage_recorder`] for an upstream ID, which may itself begin with the provider's name.
+	async fn native_usage_recorder(
+		&self,
+		provider: &ProviderConfig,
+		native: &str,
+		source_model: Option<&str>,
+		metadata: std::collections::BTreeMap<String, String>,
+	) -> UnitUsageRecorder {
+		let entry = provider.endpoint.options.models.iter().flatten().find(|entry| entry.id == native);
+		let known_source = entry.and_then(|entry| entry.source_model.clone());
 		let known_source = match source_model.map(str::to_string).or(known_source) {
 			None if provider.endpoint.options.models.is_none() => self.discovered_source(provider, native).await,
 			known => known,
@@ -542,7 +555,7 @@ impl OmniferenceService {
 			sink: self.cost_sink.clone(),
 			pricing: self.catalog.lookup_serving_pricing(provider, native, known_source.as_deref()).await.into_pricing(),
 			provider: provider.name.clone(),
-			model: model.to_string(),
+			model: native.to_string(),
 			started_at: std::time::SystemTime::now(),
 			service_tier: None,
 			metadata,
