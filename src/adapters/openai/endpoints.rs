@@ -129,7 +129,8 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 		None => field("text").map_or_else(|| fields.iter().filter(|(_, value)| !value.is_null()).collect(), |text| vec![text]),
 	};
 	let whole = rank_fields.is_none() && field("text").is_none();
-	if ranked.iter().any(|(name, value)| matches!(name.as_str(), "image" | "image_url") || holds_media(value)) || (whole && holds_media(document)) {
+	let media = |(name, value): &(&String, &Value)| name.as_str() == "image" || is_media_field(name, value) || holds_media(value);
+	if ranked.iter().any(media) || (whole && holds_media(document)) {
 		return Err(AdapterError::invalid("this rerank provider takes only text documents"));
 	}
 	match ranked.as_slice() {
@@ -146,17 +147,33 @@ fn content_text(value: &Value) -> Option<String> {
 	Some(parts.iter().map(text).collect::<Option<Vec<_>>>()?.join("\n"))
 }
 
-/// Whether a value holds an image, video or sound part, such as `{"type": "image_url", "image_url": …}`. A `type` without
-/// the matching payload is only data about a document.
+const MEDIA_FIELDS: [&str; 7] = ["image", "image_url", "video", "video_url", "audio", "audio_url", "input_audio"];
+
+/// A file: `{"url": …}`, `{"data": …}` or a `data:` URL.
+fn is_file(value: &Value) -> bool {
+	["url", "data"].iter().any(|key| value.get(key).is_some_and(Value::is_string)) || value.as_str().is_some_and(|text| text.starts_with("data:"))
+}
+
+fn is_media_field(name: &str, value: &Value) -> bool {
+	let link = value.as_str().is_some_and(|text| text.starts_with("http://") || text.starts_with("https://"));
+	MEDIA_FIELDS.contains(&name) && (link || is_file(value))
+}
+
+/// Whether a value holds an image, video or sound part, such as `{"type": "image_url", "image_url": …}` or, in a list,
+/// `{"image": …}`. A `type` or a link elsewhere is only data about a document.
 fn holds_media(value: &Value) -> bool {
 	match value {
 		Value::Object(fields) => {
 			let has = |name: &str| fields.get(name).is_some_and(|value| !value.is_null());
-			let kind = fields.get("type").and_then(Value::as_str);
-			let kind = kind.filter(|kind| matches!(*kind, "image" | "image_url" | "video" | "video_url" | "audio" | "audio_url" | "input_audio"));
-			has("image_url") || kind.is_some_and(|kind| has(kind) || has("source") || has("data")) || fields.values().any(holds_media)
+			let kind = fields.get("type").and_then(Value::as_str).filter(|kind| MEDIA_FIELDS.contains(kind));
+			let inline = ["mime_type", "mimeType", "media_type"].into_iter().any(has) && has("data");
+			let typed = kind.is_some_and(|kind| has(kind) || inline || fields.get("source").is_some_and(is_file));
+			typed || fields.iter().any(|(name, value)| (MEDIA_FIELDS.contains(&name.as_str()) && is_file(value)) || holds_media(value))
 		}
-		Value::Array(items) => items.iter().any(holds_media),
+		Value::Array(items) => items.iter().any(|item| {
+			let untyped = |fields: &Map<String, Value>| fields.iter().any(|(name, value)| is_media_field(name, value));
+			item.as_object().is_some_and(untyped) || holds_media(item)
+		}),
 		_ => false,
 	}
 }

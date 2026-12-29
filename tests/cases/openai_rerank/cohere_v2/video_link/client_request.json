@@ -1,0 +1,5 @@
+{
+	"model": "rerank-v3.5",
+	"query": "fox",
+	"documents": [{"video": "https://example.com/fox.mp4"}]
+}
