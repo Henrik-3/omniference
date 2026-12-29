@@ -5,10 +5,14 @@ use crate::types::{AudioInput, ByteStreamEvent, ByteStreamResponse, ModelOperati
 use axum::extract::{State, multipart::Multipart};
 use axum::http::{HeaderValue, header::CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
-use futures_util::StreamExt;
+use futures_util::{StreamExt, stream::BoxStream};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
+use std::time::Duration;
+
+/// The interval of `axum::response::sse::KeepAlive`, which chat streams use.
+const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
 
 /// `POST /v1/audio/transcriptions` and `/v1/audio/translations` (multipart), and
 /// `POST /v1/audio/speech` (JSON). Responses relay the provider's bytes and content type.
@@ -185,18 +189,43 @@ async fn read_multipart(multipart: Result<Multipart, axum::extract::multipart::M
 
 /// Streams the provider body with its content type. A mid-stream failure becomes an OpenAI error
 /// event on SSE bodies; other bodies are cut off, since bytes were already sent.
-fn relay(response: ByteStreamResponse) -> Response {
+pub(super) fn relay(response: ByteStreamResponse) -> Response {
 	let sse = response.content_type.starts_with("text/event-stream");
 	let content_type = HeaderValue::try_from(response.content_type).unwrap_or(HeaderValue::from_static("application/octet-stream"));
 	let body = response.body.filter_map(move |event| async move {
 		match event {
 			ByteStreamEvent::Data(bytes) => Some(Ok(bytes)),
-			ByteStreamEvent::Usage(_) => None,
+			ByteStreamEvent::Usage(_) | ByteStreamEvent::Cost(_) | ByteStreamEvent::ServiceTier(_) => None,
 			ByteStreamEvent::Error(error) if sse => Some(Ok(crate::skins::openai::errors::openai_stream_error_frame(&error))),
 			ByteStreamEvent::Error(error) => Some(Err(std::io::Error::other(error.to_string()))),
 		}
 	});
-	([(CONTENT_TYPE, content_type)], axum::body::Body::from_stream(body)).into_response()
+	let body = if sse {
+		axum::body::Body::from_stream(keep_alive(body.boxed()))
+	} else {
+		axum::body::Body::from_stream(body)
+	};
+	([(CONTENT_TYPE, content_type)], body).into_response()
+}
+
+/// Adds an SSE comment to each quiet interval, as chat streams do, but never inside an event.
+fn keep_alive(mut body: BoxStream<'static, std::io::Result<bytes::Bytes>>) -> impl futures_util::Stream<Item = std::io::Result<bytes::Bytes>> {
+	async_stream::stream! {
+		let mut between_events = true;
+		loop {
+			match tokio::time::timeout(KEEP_ALIVE_INTERVAL, body.next()).await {
+				Ok(Some(event)) => {
+					if let Ok(bytes) = &event {
+						between_events = bytes.ends_with(b"\n\n");
+					}
+					yield event;
+				}
+				Ok(None) => return,
+				Err(_) if between_events => yield Ok(bytes::Bytes::from_static(b":\n\n")),
+				Err(_) => {}
+			}
+		}
+	}
 }
 
 /// Multipart carries `stream` as text, JSON as a boolean.

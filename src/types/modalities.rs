@@ -356,6 +356,37 @@ pub struct SpeechRequestIR {
 	pub metadata: BTreeMap<String, String>,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletionOperation {
+	/// OpenAI `/completions`.
+	Complete,
+	/// Mistral `/fim/completions`: the prompt is the code before the cursor, the suffix the code after it.
+	Fim,
+}
+
+/// A text completion. `raw_request` holds the client's body (`echo`, `logprobs`, `max_tokens`, ...); adapters forward
+/// it with `model` rewritten and the set typed fields written over it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CompletionRequestIR {
+	pub model: ModelRef,
+	pub operation: CompletionOperation,
+	/// Text or token IDs, one prompt or several, like an embeddings input.
+	/// `None` when the raw request names none, another input such as vLLM's `prompt_embeds`, or a prompt of another shape,
+	/// which stays there.
+	#[serde(default)]
+	pub prompt: Option<EmbeddingInput>,
+	/// The text after the completion, for models that fill in the middle.
+	#[serde(default)]
+	pub suffix: Option<String>,
+	#[serde(default)]
+	pub stream: bool,
+	#[serde(default)]
+	pub raw_request: Option<serde_json::Map<String, serde_json::Value>>,
+	#[serde(default)]
+	pub metadata: BTreeMap<String, String>,
+}
+
 /// One item of a [`ByteStreamResponse`] body.
 #[derive(Debug)]
 pub enum ByteStreamEvent {
@@ -363,12 +394,16 @@ pub enum ByteStreamEvent {
 	Data(bytes::Bytes),
 	/// Usage the provider reported so far; a later report replaces an earlier one.
 	Usage(crate::catalog::UsageBreakdown),
+	/// The cost in US dollars the provider reported in the body.
+	Cost(f64),
+	/// The service tier the provider says it used, for pricing.
+	ServiceTier(String),
 	/// The upstream failed mid-body; no more events follow.
 	Error(crate::adapters::InferenceError),
 }
 
-/// A provider response relayed as bytes (audio, a transcript, or SSE), used by speech-to-text and
-/// text-to-speech. The body is read lazily, so dropping it closes the upstream connection.
+/// A provider response relayed as bytes (audio, a transcript, JSON or SSE), used by speech-to-text,
+/// text-to-speech and text completions. The body is read lazily, so dropping it closes the upstream connection.
 pub struct ByteStreamResponse {
 	pub content_type: String,
 	/// Cost the provider reported in its response headers.
@@ -387,6 +422,31 @@ impl std::fmt::Debug for ByteStreamResponse {
 }
 
 impl ByteStreamResponse {
+	/// The error of a reply that was read as a whole and failed after it reported usage, so that the usage counts and
+	/// the client still gets an error status. An SSE body carries its errors itself.
+	pub(crate) fn fail_at_start(self) -> Result<Self, crate::adapters::InferenceError> {
+		use futures_util::{FutureExt, StreamExt};
+		if self.content_type.starts_with("text/event-stream") {
+			return Ok(self);
+		}
+		let mut body = self.body.fuse();
+		let mut start = Vec::new();
+		while let Some(Some(event)) = body.next().now_or_never() {
+			match event {
+				ByteStreamEvent::Error(error) => return Err(error),
+				ByteStreamEvent::Data(_) => {
+					start.push(event);
+					break;
+				}
+				event => start.push(event),
+			}
+		}
+		Ok(Self {
+			body: Box::pin(futures_util::stream::iter(start).chain(body)),
+			..self
+		})
+	}
+
 	/// Reads the whole body, for callers that do not stream it on.
 	pub async fn into_bytes(self) -> Result<bytes::Bytes, crate::adapters::InferenceError> {
 		use futures_util::StreamExt;
@@ -395,7 +455,7 @@ impl ByteStreamResponse {
 		while let Some(event) = body.next().await {
 			match event {
 				ByteStreamEvent::Data(chunk) => bytes.extend_from_slice(&chunk),
-				ByteStreamEvent::Usage(_) => {}
+				ByteStreamEvent::Usage(_) | ByteStreamEvent::Cost(_) | ByteStreamEvent::ServiceTier(_) => {}
 				ByteStreamEvent::Error(error) => return Err(error),
 			}
 		}

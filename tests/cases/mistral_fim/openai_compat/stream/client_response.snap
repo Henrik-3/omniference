@@ -1,0 +1,75 @@
+---
+source: tests/unit/case_matrix.rs
+description: mistral_fim/openai_compat/stream
+input_file: tests/cases/mistral_fim/openai_compat/stream/client_request.json
+---
+{
+  "content_type": "text/event-stream",
+  "events": [
+    {
+      "data": {
+        "choices": [
+          {
+            "delta": {
+              "content": "",
+              "role": "assistant"
+            },
+            "finish_reason": null,
+            "index": 0
+          }
+        ],
+        "created": 1759496862,
+        "id": "447e3e0d",
+        "model": "codestral-2508",
+        "object": "chat.completion.chunk"
+      },
+      "event": null
+    },
+    {
+      "data": {
+        "choices": [
+          {
+            "delta": {
+              "content": "a, b):"
+            },
+            "finish_reason": null,
+            "index": 0
+          }
+        ],
+        "created": 1759496862,
+        "id": "447e3e0d",
+        "model": "codestral-2508",
+        "object": "chat.completion.chunk"
+      },
+      "event": null
+    },
+    {
+      "data": {
+        "choices": [
+          {
+            "delta": {
+              "content": "\n    "
+            },
+            "finish_reason": "stop",
+            "index": 0
+          }
+        ],
+        "created": 1759496862,
+        "id": "447e3e0d",
+        "model": "codestral-2508",
+        "object": "chat.completion.chunk",
+        "usage": {
+          "completion_tokens": 9,
+          "prompt_tokens": 8,
+          "total_tokens": 17
+        }
+      },
+      "event": null
+    },
+    {
+      "data": "[DONE]",
+      "event": null
+    }
+  ],
+  "status": 200
+}

@@ -1,0 +1,51 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_completions/openai_compat/text
+input_file: tests/cases/openai_completions/openai_compat/text/client_request.json
+---
+{
+  "body": {
+    "choices": [
+      {
+        "finish_reason": "length",
+        "index": 0,
+        "logprobs": {
+          "text_offset": [
+            16,
+            22
+          ],
+          "token_logprobs": [
+            -0.1,
+            -0.2
+          ],
+          "tokens": [
+            " there",
+            " was"
+          ],
+          "top_logprobs": null
+        },
+        "text": "Once upon a time there was"
+      },
+      {
+        "finish_reason": "stop",
+        "index": 1,
+        "logprobs": null,
+        "text": "def add(a, b): return a + b"
+      }
+    ],
+    "created": 1766700000,
+    "id": "cmpl-1",
+    "model": "codellama-7b",
+    "object": "text_completion",
+    "usage": {
+      "completion_tokens": 7,
+      "prompt_tokens": 5,
+      "prompt_tokens_details": {
+        "cached_tokens": 3
+      },
+      "total_tokens": 12
+    }
+  },
+  "content_type": "application/json",
+  "status": 200
+}

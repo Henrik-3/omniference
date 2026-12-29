@@ -1,0 +1,24 @@
+---
+source: tests/unit/case_matrix.rs
+description: mistral_fim/openai_compat/fill
+input_file: tests/cases/mistral_fim/openai_compat/fill/client_request.json
+---
+{
+  "body": "{\n\t\"id\": \"447e3e0d\",\n\t\"object\": \"chat.completion\",\n\t\"created\": 1759496862,\n\t\"model\": \"codestral-2508\",\n\t\"choices\": [\n\t\t{\n\t\t\t\"index\": 0,\n\t\t\t\"message\": {\n\t\t\t\t\"role\": \"assistant\",\n\t\t\t\t\"content\": \"a, b):\\n    \",\n\t\t\t\t\"tool_calls\": null,\n\t\t\t\t\"prefix\": false\n\t\t\t},\n\t\t\t\"finish_reason\": \"stop\"\n\t\t}\n\t],\n\t\"usage\": {\n\t\t\"prompt_tokens\": 8,\n\t\t\"completion_tokens\": 9,\n\t\t\"total_tokens\": 17\n\t}\n}\n",
+  "content_type": "application/json",
+  "usage": [
+    {
+      "cache_write_tokens": 0,
+      "cached_input_tokens": 0,
+      "input_audio_seconds": 0.0,
+      "input_audio_tokens": 0,
+      "input_characters": 0,
+      "input_tokens": 8,
+      "output_audio_tokens": 0,
+      "output_tokens": 9,
+      "reasoning_tokens": 0,
+      "requests": 1,
+      "searches": 0
+    }
+  ]
+}

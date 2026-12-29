@@ -17,7 +17,7 @@ pub(super) async fn execute(adapter: &GeminiAdapter, request: ImageRequestIR) ->
 	let endpoint = &request.model.provider.endpoint;
 	let (body, beta) = request_body(adapter.upstream_model_id(&request.model), &request)?;
 	// A host that moved only the stable route (Google Cloud) gets these requests there too.
-	let path = if beta && (endpoint.paths.contains_key(BETA_PATH) || !endpoint.paths.contains_key(STABLE_PATH)) {
+	let path = if beta && (endpoint.has_own_path(BETA_PATH, STABLE_PATH) || endpoint.custom_path(STABLE_PATH).is_none()) {
 		BETA_PATH
 	} else {
 		STABLE_PATH

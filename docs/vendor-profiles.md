@@ -66,7 +66,7 @@ Two profiles that match a host equally closely, an unknown dialect name or an in
 | ---- | ----- | ------------- | ------------- |
 | `azure` | `.openai.azure.com`, `.services.ai.azure.com` | none | none |
 | `cortecs` | `api.cortecs.ai` | Chat, Responses, Messages | none |
-| `deepseek` | `api.deepseek.com` | none | none |
+| `deepseek` | `api.deepseek.com` | none | `[paths]` sends `/v1/completions` to `/beta/completions` |
 | `google` | Explicit slug only | none | none; its `[image]` table also describes the Gemini API of the `Google` kind |
 | `google-vertex` | Explicit slug only | Messages | Move the Claude model into the prediction URL and the API version into the body |
 | `mistral` | `api.mistral.ai` | Chat, Responses | `[request.responses]` rejects `previous_response_id`, `conversation`, `moderation`, `prompt`; `[request.chat]` drops `messages[].thinking_blocks` (Mistral answers 422 `extra_forbidden`) |
@@ -138,6 +138,9 @@ mask = "transparent"             # optional, which pixels of a mask change: "tra
 max_input_images = 1             # optional, when an edit carries fewer pictures than the models take
 may_return_links = true          # optional, when replies may hold links; generations then ask for the bytes
 excluded_publishers = ["acme"]   # optional, publishers whose models only another API of the vendor serves
+
+[paths]                          # optional, routes the vendor serves elsewhere, used only on its `hosts` when it has any; the endpoint's own `paths` win
+"/v1/completions" = "/beta/completions"
 
 [request.chat]
 rename = { "max_completion_tokens" = "max_tokens" }

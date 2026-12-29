@@ -1,0 +1,23 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_completions/openai_compat/upstream_error
+input_file: tests/cases/openai_completions/openai_compat/upstream_error/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "logprobs": 50,
+        "model": "codellama-7b",
+        "prompt": "Hi"
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/completions"
+    }
+  ]
+}

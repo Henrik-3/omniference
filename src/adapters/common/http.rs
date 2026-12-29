@@ -35,9 +35,7 @@ pub(crate) async fn send_with_timeout(
 			.await
 			.map_err(|_| AdapterError::http("Google access token refresh timed out; check the credential source and endpoint timeout"))??;
 		let mut response = send(request, timeout, streaming).await?;
-		if !response.status().is_success() || streaming {
-			response.extensions_mut().insert(bearer);
-		}
+		response.extensions_mut().insert(bearer);
 		return Ok(response);
 	}
 	send(request, timeout, streaming).await
@@ -178,8 +176,8 @@ pub(crate) fn provider_headers(mut call: reqwest::RequestBuilder, endpoint: &cra
 	Ok(call)
 }
 
-/// Vendor profile `[headers]`, then endpoint `extra_headers`, which win over them.
-pub(crate) fn vendor_and_endpoint_headers(mut request: reqwest::RequestBuilder, provider: &crate::types::ProviderConfig) -> reqwest::RequestBuilder {
+/// Vendor profile `[headers]` that the endpoint `extra_headers` do not set themselves.
+pub(crate) fn vendor_headers(mut request: reqwest::RequestBuilder, provider: &crate::types::ProviderConfig) -> reqwest::RequestBuilder {
 	let extra_headers = &provider.endpoint.extra_headers;
 	if let Some(vendor) = &provider.resolved_profile {
 		for (key, value) in &vendor.profile.headers {
@@ -188,7 +186,13 @@ pub(crate) fn vendor_and_endpoint_headers(mut request: reqwest::RequestBuilder, 
 			}
 		}
 	}
-	for (key, value) in extra_headers {
+	request
+}
+
+/// Vendor profile `[headers]`, then endpoint `extra_headers`, which win over them.
+pub(crate) fn vendor_and_endpoint_headers(request: reqwest::RequestBuilder, provider: &crate::types::ProviderConfig) -> reqwest::RequestBuilder {
+	let mut request = vendor_headers(request, provider);
+	for (key, value) in &provider.endpoint.extra_headers {
 		request = request.header(key, value);
 	}
 	request
@@ -232,6 +236,15 @@ pub async fn read_body_limited(mut response: reqwest::Response, max_bytes: usize
 		buf.extend_from_slice(&chunk);
 	}
 	Ok(buf)
+}
+
+/// [`read_body_limited`] for a call that was opened without a total timeout.
+pub(crate) async fn read_body_within(response: reqwest::Response, max_bytes: usize, timeout: Option<std::time::Duration>) -> Result<Vec<u8>, AdapterError> {
+	let read = read_body_limited(response, max_bytes);
+	match timeout {
+		Some(duration) => tokio::time::timeout(duration, read).await.unwrap_or(Err(AdapterError::Timeout)),
+		None => read.await,
+	}
 }
 
 /// Reads and deserializes a JSON upstream response body up to [`MAX_RESPONSE_BODY_BYTES`].

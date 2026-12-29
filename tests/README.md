@@ -124,6 +124,8 @@ the coverage grid prints one block per inbound family. Other scenario names run 
 | `openai_input_tokens` | `/api/openai/v1/responses/input_tokens` | same as `anthropic_count_tokens` | `conversation` |
 | `openai_embeddings` | `/api/openai/v1/embeddings` | `openai_compat`, `openai_responses` | `single_input`, `batch_input`, `base64_encoding`, `upstream_error` |
 | `openai_rerank` | `/api/openai/v1/rerank` | `openai_compat` | `ranked`, `return_documents`, `upstream_error` |
+| `openai_completions` | `/api/openai/v1/completions` | `openai_compat`, `openrouter` | `text`, `suffix`, `stream`, `stream_with_usage`, `upstream_error` |
+| `mistral_fim` | `/api/openai/v1/fim/completions` | `openai_compat`, `openai_responses` (vendor `mistral`) | `fill`, `stream`, `upstream_error` |
 | `openai_ocr` | `/api/openai/v1/ocr` | `openai_compat`, `openai_responses` (vendor `mistral`) | `document`, `image`, `upstream_error` |
 | `openai_images` | `/api/openai/v1/images/generations` | `openai_compat`, `openai_responses`, `openrouter`, `gemini` | `generate`, `n_multiple`, `url_response` |
 | `openai_image_edits` | `/api/openai/v1/images/edits` (multipart) | same as images | `single_image`, `multiple_images`, `mask` |

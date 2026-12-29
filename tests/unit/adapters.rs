@@ -1531,11 +1531,19 @@ mod gemini_interactions {
 			..Default::default()
 		};
 		GeminiAdapter
-			.execute_image(nano_banana(moved, ImageOperation::Generate, "A mug", transparent))
+			.execute_image(nano_banana(moved, ImageOperation::Generate, "A mug", transparent.clone()))
+			.await
+			.unwrap();
+		let mut vendor = provider(upstream.base_url());
+		vendor.profile = Some(serde_json::from_value(json!({"paths": {"/v1/interactions": "/moved/interactions"}})).unwrap());
+		let vendor = omniference::catalog::providers::resolve_provider(vendor).unwrap();
+		GeminiAdapter
+			.execute_image(nano_banana(vendor, ImageOperation::Generate, "A mug", transparent))
 			.await
 			.unwrap();
 
 		let requests = upstream.requests();
+		assert_eq!(requests[3].uri, "/moved/interactions");
 		assert_eq!(requests[0].uri, "/v1beta/interactions");
 		assert_eq!(
 			requests[0].json["input"][0]["content"],
@@ -3549,6 +3557,8 @@ mod openai_audio_endpoints {
 			match event {
 				ByteStreamEvent::Data(chunk) => bytes.extend_from_slice(&chunk),
 				ByteStreamEvent::Usage(reported) => usage = Some(reported),
+				ByteStreamEvent::ServiceTier(_) => {}
+				ByteStreamEvent::Cost(_) => {}
 				ByteStreamEvent::Error(failure) => error = Some(failure),
 			}
 		}

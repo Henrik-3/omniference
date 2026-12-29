@@ -1,0 +1,6 @@
+{
+	"model": "codestral-2508",
+	"prompt": "def add(",
+	"suffix": "return a + b",
+	"stream": true
+}

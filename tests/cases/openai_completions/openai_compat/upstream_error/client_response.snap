@@ -1,0 +1,17 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_completions/openai_compat/upstream_error
+input_file: tests/cases/openai_completions/openai_compat/upstream_error/client_request.json
+---
+{
+  "body": {
+    "error": {
+      "code": "invalid_value",
+      "message": "logprobs must be at most 5",
+      "param": "logprobs",
+      "type": "invalid_request_error"
+    }
+  },
+  "content_type": "application/json",
+  "status": 400
+}

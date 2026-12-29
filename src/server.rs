@@ -404,6 +404,8 @@ fn openai_routes(security: &ServerSecurityConfig) -> Router<crate::skins::common
 	Router::new()
 		.route("/chat/completions", post(crate::skins::openai::OpenAIChatSkin::handle_chat))
 		.route("/responses", post(crate::skins::openai::OpenAIResponsesSkin::handle_responses))
+		.route("/completions", post(crate::skins::OpenAICompletionsSkin::handle_completions))
+		.route("/fim/completions", post(crate::skins::OpenAICompletionsSkin::handle_fim))
 		.route("/responses/input_tokens", post(crate::skins::openai::OpenAIResponsesSkin::handle_input_tokens))
 		.route("/embeddings", post(crate::skins::OpenAIEmbeddingsSkin::handle_embeddings))
 		.route("/rerank", post(crate::skins::OpenAIRerankSkin::handle_rerank))

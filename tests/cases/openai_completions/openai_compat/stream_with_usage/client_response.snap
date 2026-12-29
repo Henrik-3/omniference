@@ -1,0 +1,65 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_completions/openai_compat/stream_with_usage
+input_file: tests/cases/openai_completions/openai_compat/stream_with_usage/client_request.json
+---
+{
+  "content_type": "text/event-stream",
+  "events": [
+    {
+      "data": {
+        "choices": [
+          {
+            "finish_reason": null,
+            "index": 0,
+            "logprobs": null,
+            "text": "result ="
+          }
+        ],
+        "created": 1766700000,
+        "id": "cmpl-1",
+        "model": "codellama-7b",
+        "object": "text_completion"
+      },
+      "event": null
+    },
+    {
+      "data": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "text": " a + b"
+          }
+        ],
+        "created": 1766700000,
+        "id": "cmpl-1",
+        "model": "codellama-7b",
+        "object": "text_completion",
+        "usage": null
+      },
+      "event": null
+    },
+    {
+      "data": {
+        "choices": [],
+        "created": 1766700000,
+        "id": "cmpl-1",
+        "model": "codellama-7b",
+        "object": "text_completion",
+        "usage": {
+          "completion_tokens": 7,
+          "prompt_tokens": 5,
+          "total_tokens": 12
+        }
+      },
+      "event": null
+    },
+    {
+      "data": "[DONE]",
+      "event": null
+    }
+  ],
+  "status": 200
+}

@@ -1,2 +1,6 @@
 slug = "deepseek"
 hosts = ["api.deepseek.com"]
+
+# Text completions with a `suffix` (fill in the middle) are a beta feature with a path of its own.
+[paths]
+"/v1/completions" = "/beta/completions"

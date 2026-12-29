@@ -1,0 +1,8 @@
+data: {"id": "cmpl-1", "object": "text_completion", "created": 1766700000, "model": "codellama-7b", "choices": [{"index": 0, "text": "result =", "logprobs": null, "finish_reason": null}]}
+
+data: {"id": "cmpl-1", "object": "text_completion", "created": 1766700000, "model": "codellama-7b", "choices": [{"index": 0, "text": " a + b", "logprobs": null, "finish_reason": "stop"}], "usage": null}
+
+data: {"id": "cmpl-1", "object": "text_completion", "created": 1766700000, "model": "codellama-7b", "choices": [], "usage": {"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12}}
+
+data: [DONE]
+

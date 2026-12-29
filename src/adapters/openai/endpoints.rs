@@ -1,23 +1,26 @@
 use crate::adapters::{
-	AdapterError,
+	AdapterError, InferenceError,
 	common::{
 		extra_body::strip_other_models,
 		http::{
-			MAX_RESPONSE_BODY_BYTES, endpoint_timeout, next_chunk, provider_headers, provider_request, read_body_limited, read_json_limited,
-			send_with_timeout, shared_http_client,
+			MAX_RESPONSE_BODY_BYTES, endpoint_timeout, next_chunk, provider_headers, provider_request, read_body_limited, read_body_within, read_json_limited,
+			send_with_timeout, shared_http_client, vendor_headers,
 		},
+		upstream::{EndpointRedactor, is_error_value},
 	},
 };
+use crate::adapters::vendors::dialects::ChatDialect;
 use crate::catalog::UsageBreakdown;
 use crate::catalog::providers::{ImageApi, image_api};
 use crate::types::{
-	ByteStreamEvent, ByteStreamResponse, DecisionAnswer, DecisionAnswerKind, DecisionInput, DecisionPart, DecisionProbability, DecisionProtocol, DecisionQuestion,
-	DecisionQuestionKind, DecisionRequestIR, DecisionResponse, Embedding, EmbeddingRequestIR, EmbeddingResponse, EmbeddingVector, ImageInput, ImageOperation,
-	ImageRequestIR, ImageResponse, ModelRef, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, TranscriptionOperation, TranscriptionRequestIR,
+	ByteStreamEvent, ByteStreamResponse, CompletionOperation, CompletionRequestIR, DecisionAnswer, DecisionAnswerKind, DecisionInput, DecisionPart, DecisionProbability, DecisionProtocol, DecisionQuestion,
+	DecisionQuestionKind, DecisionRequestIR, DecisionResponse, Embedding, EmbeddingInput, EmbeddingRequestIR, EmbeddingResponse, EmbeddingVector, ImageInput, ImageOperation,
+	ImageRequestIR, ImageResponse, ModelRef, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, Protocol, ProviderEndpoint, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, TranscriptionOperation, TranscriptionRequestIR,
 };
 use futures_util::stream::BoxStream;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 
 /// Shared by the OpenAI and openai_compat adapters: the OpenAI REST endpoints beyond chat.
 /// The client's raw fields are forwarded with the set typed IR fields written over them, so hosts
@@ -456,31 +459,40 @@ pub(crate) async fn send(
 	path: &str,
 	body: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
 ) -> Result<(Value, Option<f64>), AdapterError> {
-	let (response, header_cost) = open(model, path, body, false).await?;
+	let (response, header_cost) = open(model, path, body, Wait::Total).await?;
 	let value: Value = read_json_limited(response, "Failed to parse response").await?;
 	let cost = header_cost.or_else(|| body_cost(model, &value));
 	Ok((value, cost))
 }
 
-/// Sends the request and checks its status. A `streaming` call has no total timeout: the endpoint
-/// timeout bounds the wait for headers here and each idle gap in [`relay`].
+/// What the endpoint timeout bounds.
+#[derive(Clone, Copy, PartialEq)]
+enum Wait {
+	/// The whole call, with a default for endpoints that set no timeout.
+	Total,
+	/// The whole call, only when the endpoint sets a timeout: generated text can take any time, as in chat.
+	Configured,
+	/// The wait for headers in [`open`] and each idle gap in [`relay`].
+	Idle,
+}
+
+/// Sends the request and checks its status.
 async fn open(
 	model: &ModelRef,
 	path: &str,
 	body: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
-	streaming: bool,
+	wait: Wait,
 ) -> Result<(reqwest::Response, Option<f64>), AdapterError> {
 	let endpoint = &model.provider.endpoint;
-	let builder = shared_http_client().post(endpoint.url(path));
-	let mut call = if streaming {
-		provider_headers(builder, endpoint)?
-	} else {
-		provider_request(builder, endpoint)?
+	let builder = vendor_headers(shared_http_client().post(endpoint.url(path)), &model.provider);
+	let mut call = match wait {
+		Wait::Total => provider_request(builder, endpoint)?,
+		Wait::Configured | Wait::Idle => provider_headers(builder, endpoint)?,
 	};
 	if let Some(api_key) = endpoint.api_key.as_deref() {
 		call = call.bearer_auth(api_key);
 	}
-	let response = send_with_timeout(body(call), endpoint, streaming).await?;
+	let response = send_with_timeout(body(call), endpoint, wait == Wait::Idle).await?;
 	if !response.status().is_success() {
 		return Err(crate::adapters::common::upstream::http_error(response, endpoint, &model.provider.name).await);
 	}
@@ -554,25 +566,195 @@ pub(crate) async fn transcription(request: TranscriptionRequestIR) -> Result<Byt
 		TranscriptionOperation::Transcribe => "v1/audio/transcriptions",
 		TranscriptionOperation::Translate => "v1/audio/translations",
 	};
-	let (response, header_cost) = open(&model, path, |call| call.multipart(form), stream).await?;
+	let (response, header_cost) = open(&model, path, |call| call.multipart(form), if stream { Wait::Idle } else { Wait::Total }).await?;
 	let content_type = content_type(&response);
 	if stream {
-		let timeout = endpoint_timeout(&model.provider.endpoint);
 		return Ok(ByteStreamResponse {
 			content_type,
 			provider_cost: header_cost,
-			body: relay(response, timeout, transcription_usage),
+			body: relay(response, &model.provider.endpoint, StreamEnd::Body, |data| SseReading::usage(transcription_usage(data))),
 		});
 	}
-	let bytes = bytes::Bytes::from(read_body_limited(response, MAX_RESPONSE_BODY_BYTES).await?);
-	let value = serde_json::from_slice::<Value>(&bytes).ok();
-	let usage = value.as_ref().and_then(transcription_usage);
-	let provider_cost = header_cost.or_else(|| value.as_ref().and_then(|value| body_cost(&model, value)));
-	let events = usage.map(ByteStreamEvent::Usage).into_iter().chain([ByteStreamEvent::Data(bytes)]);
-	Ok(ByteStreamResponse {
+	let bytes = read_body_limited(response, MAX_RESPONSE_BODY_BYTES).await?;
+	let value = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
+	let cost = header_cost.or_else(|| body_cost(&model, &value));
+	Ok(whole_body(bytes, content_type, transcription_usage(&value), cost))
+}
+
+/// A reply read as a whole and relayed unchanged.
+fn whole_body(bytes: Vec<u8>, content_type: String, usage: Option<UsageBreakdown>, provider_cost: Option<f64>) -> ByteStreamResponse {
+	let events = usage.map(ByteStreamEvent::Usage).into_iter().chain([ByteStreamEvent::Data(bytes.into())]);
+	ByteStreamResponse {
 		content_type,
 		provider_cost,
 		body: Box::pin(futures_util::stream::iter(events)),
+	}
+}
+
+/// Posts to `{base}/v1/completions`, or Mistral's `{base}/v1/fim/completions`, whose replies look like chat. A stream
+/// reports usage only when `stream_options` asks for it, so it always does and the extra chunk is held back from a
+/// client that did not; Mistral reports it unasked and refuses the field. `dialect` reads a cost from `usage`.
+pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static dyn ChatDialect) -> Result<ByteStreamResponse, AdapterError> {
+	let CompletionRequestIR {
+		model,
+		operation,
+		prompt,
+		suffix,
+		stream,
+		raw_request,
+		..
+	} = request;
+	let mut body = raw_request.unwrap_or_default();
+	strip_other_models(&mut body);
+	let expected_choices = completion_choices(prompt.as_ref(), &body);
+	set_if_some(&mut body, "prompt", prompt.map(|prompt| json!(prompt)));
+	set_if_some(&mut body, "suffix", suffix.map(Value::from));
+	if !dialect.completes_suffix() && body.get("suffix").is_some_and(|suffix| !suffix.is_null() && suffix != "") {
+		return Err(AdapterError::invalid(format!("{} ignores `suffix`; use a provider that fills in the middle", model.provider.name)));
+	}
+	if stream || body.contains_key("stream") {
+		body.insert("stream".into(), json!(stream));
+	}
+	let mut hide_usage = false;
+	if stream && operation == CompletionOperation::Complete {
+		let mut options = match body.remove("stream_options") {
+			Some(Value::Object(options)) => options,
+			_ => Map::new(),
+		};
+		hide_usage = options.insert("include_usage".into(), json!(true)) != Some(json!(true));
+		body.insert("stream_options".into(), Value::Object(options));
+	}
+	body.insert("model".into(), json!(model.model_id));
+	let path = match operation {
+		CompletionOperation::Complete => Protocol::Completions.path(),
+		CompletionOperation::Fim => Protocol::Fim.path(),
+	};
+	let wait = if stream { Wait::Idle } else { Wait::Configured };
+	let (response, header_cost) = open(&model, path, |call| call.json(&body), wait).await?;
+	let content_type = content_type(&response);
+	let endpoint = model.provider.endpoint.clone();
+	let cost = move |value: &Value| {
+		if header_cost.is_some() {
+			return None;
+		}
+		body_cost(&model, value).or_else(|| dialect.usage_cost(value.get("usage")?).map(|cost| cost.total))
+	};
+	let redactor = EndpointRedactor::from_endpoint(&endpoint, &response);
+	if !stream || content_type.starts_with("application/json") {
+		let bytes = read_body_within(response, MAX_RESPONSE_BODY_BYTES, endpoint_timeout(&endpoint)).await?;
+		let value: Value = serde_json::from_slice(&bytes).map_err(|error| AdapterError::http(format!("invalid completion response: {error}")))?;
+		// Whatever its label, this body is one JSON document.
+		let content_type = "application/json".to_string();
+		let (usage, provider_cost) = (completion_usage(&value), header_cost.or_else(|| cost(&value)));
+		let tier = service_tier(&value).map(ByteStreamEvent::ServiceTier);
+		let error = if is_error_event(&value) {
+			Some(reported_error(&value, &redactor))
+		} else if value["choices"].as_array().is_some_and(|choices| !choices.is_empty()) {
+			failed_choice(&value, &redactor)
+		} else {
+			Some(AdapterError::http("completion response did not contain choices").into())
+		};
+		if let Some(error) = error {
+			let events = tier.into_iter().chain(usage.map(ByteStreamEvent::Usage)).chain([ByteStreamEvent::Error(error)]);
+			return Ok(ByteStreamResponse {
+				content_type,
+				provider_cost,
+				body: Box::pin(futures_util::stream::iter(events)),
+			});
+		}
+		let mut reply = whole_body(bytes, content_type, usage, provider_cost);
+		reply.body = Box::pin(futures_util::StreamExt::chain(futures_util::stream::iter(tier), reply.body));
+		return Ok(reply);
+	}
+	let (mut seen_choices, mut finished_choices) = (BTreeSet::new(), BTreeSet::new());
+	Ok(ByteStreamResponse {
+		content_type: "text/event-stream".into(),
+		provider_cost: header_cost,
+		body: relay(response, &endpoint, StreamEnd::Marked, move |data| {
+			let usage = completion_usage(data);
+			let choices = data.get("choices").and_then(Value::as_array);
+			let index = |choice: &Value| choice.get("index").and_then(Value::as_u64).unwrap_or(0);
+			for choice in choices.into_iter().flatten() {
+				// Some servers send an empty reason with every token.
+				if choice.get("finish_reason").and_then(Value::as_str).is_some_and(|reason| !reason.is_empty()) {
+					finished_choices.insert(index(choice));
+				}
+			}
+			seen_choices.extend(choices.into_iter().flatten().map(index));
+			// A server's own field, such as llama.cpp's `n_cmpl`, can ask for more choices than `n`.
+			let continues = !seen_choices.is_subset(&finished_choices);
+			SseReading {
+				cost: cost(data),
+				hidden: hide_usage && data["usage"].is_object() && !choices.is_some_and(|choices| !choices.is_empty()),
+				finished: !continues && finished_choices.len() as u64 >= expected_choices,
+				continues,
+				failed: failed_choice(data, &redactor),
+				tier: service_tier(data),
+				usage,
+			}
+		}),
+	})
+}
+
+/// How many completions a request asks for: `n` for each prompt.
+fn completion_choices(prompt: Option<&EmbeddingInput>, body: &Map<String, Value>) -> u64 {
+	let embeds = match body.get("prompt_embeds") {
+		None | Some(Value::Null) => 0,
+		Some(Value::Array(embeds)) => embeds.len(),
+		Some(_) => 1,
+	};
+	let prompts = match prompt {
+		None => match body.get("prompt") {
+			None | Some(Value::Null) => 0,
+			// Token IDs mixed with text are one prompt.
+			Some(Value::Array(prompts)) if !prompts.iter().any(Value::is_number) => prompts.len(),
+			Some(_) => 1,
+		},
+		// Clients that must send a prompt next to `prompt_embeds` send an empty one, which counts for nothing there.
+		Some(EmbeddingInput::Text(text)) if text.is_empty() && embeds > 0 => 0,
+		Some(EmbeddingInput::Text(_) | EmbeddingInput::Tokens(_)) => 1,
+		Some(EmbeddingInput::Texts(texts)) => texts.len(),
+		Some(EmbeddingInput::TokenBatches(batches)) => batches.len(),
+	};
+	// Some servers take a count as text.
+	let n = body.get("n").and_then(crate::types::providers::tolerant::count_value).map_or(1, u64::from);
+	((prompts + embeds) as u64).saturating_mul(n).max(1)
+}
+
+/// The error of a completion the server aborted or failed, which chat reports the same way.
+fn failed_choice(value: &Value, redactor: &EndpointRedactor) -> Option<InferenceError> {
+	let choices = value.get("choices").and_then(Value::as_array)?;
+	// OpenRouter says in the choice what went wrong.
+	if let Some(choice) = choices.iter().find(|choice| choice.get("error").is_some_and(is_error_value)) {
+		return Some(reported_error(choice, redactor));
+	}
+	let reason = choices
+		.iter()
+		.filter_map(|choice| choice.get("finish_reason").and_then(Value::as_str))
+		.find(|reason| matches!(*reason, "error" | "abort"))?;
+	Some(AdapterError::http(format!("provider ended the response with finish_reason `{reason}`")).into())
+}
+
+fn service_tier(value: &Value) -> Option<String> {
+	value.get("service_tier").and_then(Value::as_str).map(str::to_string)
+}
+
+/// Text completion usage; DeepSeek names cached tokens `prompt_cache_hit_tokens`.
+fn completion_usage(value: &Value) -> Option<UsageBreakdown> {
+	let usage = value.get("usage").filter(|usage| usage.is_object())?;
+	let detail = |details: &str, key: &str| usage.get(details).and_then(|details| count(details, key));
+	let (input, output) = (count(usage, "prompt_tokens"), count(usage, "completion_tokens"));
+	if input.is_none() && output.is_none() {
+		return None;
+	}
+	Some(UsageBreakdown {
+		input_tokens: input.unwrap_or(0),
+		output_tokens: output.unwrap_or(0),
+		cached_input_tokens: detail("prompt_tokens_details", "cached_tokens").or_else(|| count(usage, "prompt_cache_hit_tokens")).unwrap_or(0),
+		cache_write_tokens: detail("prompt_tokens_details", "cache_write_tokens").unwrap_or(0),
+		reasoning_tokens: detail("completion_tokens_details", "reasoning_tokens").unwrap_or(0),
+		requests: 1,
+		..UsageBreakdown::default()
 	})
 }
 
@@ -597,11 +779,11 @@ pub(crate) async fn speech(request: SpeechRequestIR) -> Result<ByteStreamRespons
 		set_if_some(&mut body, name, value.map(Value::from));
 	}
 	body.insert("model".into(), json!(model.model_id));
-	let (response, provider_cost) = open(&model, "v1/audio/speech", |call| call.json(&body), true).await?;
+	let (response, provider_cost) = open(&model, "v1/audio/speech", |call| call.json(&body), Wait::Idle).await?;
 	Ok(ByteStreamResponse {
 		content_type: content_type(&response),
 		provider_cost,
-		body: relay(response, endpoint_timeout(&model.provider.endpoint), speech_usage),
+		body: relay(response, &model.provider.endpoint, StreamEnd::Body, |data| SseReading::usage(speech_usage(data))),
 	})
 }
 
@@ -614,21 +796,91 @@ fn content_type(response: &reqwest::Response) -> String {
 		.to_string()
 }
 
-/// Relays the body under the idle-gap timeout. Non-SSE bodies pass through chunk by chunk. SSE
+/// What [`relay`] finds in one SSE event besides the bytes it passes on.
+#[derive(Default)]
+struct SseReading {
+	usage: Option<UsageBreakdown>,
+	cost: Option<f64>,
+	tier: Option<String>,
+	/// Keeps the event from the client.
+	hidden: bool,
+	/// The reply is complete, even if the body ends without `[DONE]`.
+	finished: bool,
+	/// A choice has begun and not ended, so the reply is not complete, whatever an earlier event said.
+	continues: bool,
+	/// The event reports a failed generation, which ends the stream in its place.
+	failed: Option<InferenceError>,
+}
+
+impl SseReading {
+	fn usage(usage: Option<UsageBreakdown>) -> Self {
+		Self { usage, ..Self::default() }
+	}
+}
+
+/// How a client can tell that a relayed SSE stream is complete.
+#[derive(Clone, Copy, PartialEq)]
+enum StreamEnd {
+	/// The body ends.
+	Body,
+	/// A finished reading or `[DONE]`; a body that ends without either was cut off.
+	Marked,
+}
+
+/// How long a completion that has ended waits for its usage, without which it goes unbilled.
+const MISSING_USAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How long a completion that has ended with its usage waits for `[DONE]`, and one that has failed for its usage.
+const LATE_USAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The wait for the next chunk once that time is over: the client may have paused while chunks arrived in time.
+const LATE_CHUNK_GRACE: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Relays the body under the idle-gap timeout. Non-SSE bodies pass through chunk by chunk, but a
+/// [`StreamEnd::Marked`] body is always read as SSE, whatever its label. SSE
 /// bodies are relayed one complete event at a time, so a failure never lands inside a forwarded
 /// event; usage is emitted before the event that carries it, and an in-band provider error event
-/// ends the stream as an error instead of being relayed raw.
-fn relay(mut response: reqwest::Response, timeout: Option<std::time::Duration>, usage_from: fn(&Value) -> Option<UsageBreakdown>) -> BoxStream<'static, ByteStreamEvent> {
-	let sse = content_type(&response).starts_with("text/event-stream");
+/// ends the stream as an error instead of being relayed raw. `[DONE]` ends the stream, as a server may
+/// keep the connection open after it.
+fn relay(
+	mut response: reqwest::Response,
+	endpoint: &ProviderEndpoint,
+	end: StreamEnd,
+	mut read: impl FnMut(&Value) -> SseReading + Send + 'static,
+) -> BoxStream<'static, ByteStreamEvent> {
+	let sse = end == StreamEnd::Marked || content_type(&response).starts_with("text/event-stream");
+	let timeout = endpoint_timeout(endpoint);
+	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
 	Box::pin(async_stream::stream! {
 		let mut parser = crate::adapters::common::sse::SseParser::new();
-		loop {
-			let chunk = match next_chunk(&mut response, timeout).await {
+		let mut finished = false;
+		let mut body_ended = false;
+		let mut counted = false;
+		// The failure of a completion, held back because its usage may come in a later event.
+		let mut failed: Option<InferenceError> = None;
+		// What is left of the wait for late usage. Only waiting for the server counts, not a client that reads slowly.
+		let mut late_usage: Option<std::time::Duration> = None;
+		while !body_ended {
+			let waiting = tokio::time::Instant::now();
+			let chunk = next_chunk(&mut response, [late_usage.map(|left| left.max(LATE_CHUNK_GRACE)), timeout].into_iter().flatten().min()).await;
+			late_usage = late_usage.map(|left| left.saturating_sub(waiting.elapsed()));
+			let chunk = match chunk {
 				Ok(Some(chunk)) => chunk,
-				Ok(None) => break,
+				Ok(None) if sse => {
+					body_ended = true;
+					bytes::Bytes::from_static(b"\n\n")
+				}
+				Ok(None) => return,
+				// The reply is whole, only its usage or `[DONE]` never came.
+				Err(_) if failed.is_none() && late_usage.is_some() => {
+					if !counted {
+						tracing::warn!("a finished stream sent no usage in time; its cost is not recorded");
+					}
+					return;
+				}
 				Err(error) => {
-					yield ByteStreamEvent::Error(error.into());
-					break;
+					yield ByteStreamEvent::Error(failed.unwrap_or_else(|| error.into()));
+					return;
 				}
 			};
 			if !sse {
@@ -638,27 +890,106 @@ fn relay(mut response: reqwest::Response, timeout: Option<std::time::Duration>, 
 			let events = match parser.try_feed(&chunk) {
 				Ok(events) => events,
 				Err(error) => {
-					yield ByteStreamEvent::Error(AdapterError::http(error.to_string()).into());
+					yield ByteStreamEvent::Error(failed.unwrap_or_else(|| AdapterError::http(error.to_string()).into()));
 					return;
 				}
 			};
 			for event in events {
-				let data = serde_json::from_str::<Value>(&event.data).ok();
-				if data.as_ref().is_some_and(is_error_event) {
-					yield ByteStreamEvent::Error(AdapterError::http("provider reported an error in the event stream").into());
+				if event.data == "[DONE]" {
+					if let Some(error) = failed {
+						yield ByteStreamEvent::Error(error);
+						return;
+					}
+					yield ByteStreamEvent::Data(sse_frame(&event));
 					return;
 				}
-				if let Some(usage) = data.as_ref().and_then(usage_from) {
+				let data = serde_json::from_str::<Value>(&event.data).ok();
+				if body_ended && data.is_none() {
+					// A last event without its closing blank line counts only when it is whole.
+					break;
+				}
+				let reading = data.as_ref().map(&mut read).unwrap_or_default();
+				finished |= reading.finished;
+				if reading.continues && failed.is_none() {
+					finished = false;
+					late_usage = None;
+				}
+				let counts = reading.usage.is_some();
+				counted |= counts || reading.cost.is_some();
+				if reading.finished && end == StreamEnd::Marked {
+					let limit = if counted { LATE_USAGE_TIMEOUT } else { MISSING_USAGE_TIMEOUT };
+					late_usage = Some(late_usage.map_or(limit, |left| left.min(limit)));
+				}
+				if let Some(usage) = reading.usage {
 					yield ByteStreamEvent::Usage(usage);
 				}
-				yield ByteStreamEvent::Data(sse_frame(&event));
+				if let Some(tier) = reading.tier {
+					yield ByteStreamEvent::ServiceTier(tier);
+				}
+				if let Some(cost) = reading.cost {
+					yield ByteStreamEvent::Cost(cost);
+				}
+				if let Some(error) = data.as_ref().filter(|data| is_error_event(data)) {
+					yield ByteStreamEvent::Error(reported_error(error, &redactor));
+					return;
+				}
+				failed = failed.or(reading.failed);
+				if let Some(error) = failed.take() {
+					if counts {
+						yield ByteStreamEvent::Error(error);
+						return;
+					}
+					failed = Some(error);
+					late_usage = Some(late_usage.map_or(LATE_USAGE_TIMEOUT, |left| left.min(LATE_USAGE_TIMEOUT)));
+					continue;
+				}
+				if !reading.hidden {
+					yield ByteStreamEvent::Data(sse_frame(&event));
+				}
 			}
+		}
+		if let Some(error) = failed {
+			yield ByteStreamEvent::Error(error);
+			return;
+		}
+		if end == StreamEnd::Marked && !finished {
+			yield ByteStreamEvent::Error(AdapterError::http("upstream stream ended before a finish_reason or [DONE]").into());
 		}
 	})
 }
 
+/// The error in a reply for which [`is_error_event`] holds. Only one the client can act on (a rate limit, a prompt that
+/// is too long) keeps its code and message.
+fn reported_error(data: &Value, redactor: &EndpointRedactor) -> InferenceError {
+	let error = data.get("error").filter(|error| is_error_value(error)).unwrap_or(data);
+	let code = error.get("code").and_then(crate::types::providers::openai::error_code_text).filter(|code| !code.is_empty());
+	// OpenAI calls a refused key or an unknown organization an `invalid_request_error` too, which is not the client's to
+	// know, so that type counts only without a code. A status as the code has the last word.
+	let kind = error.get("type").and_then(Value::as_str).map(str::to_string);
+	let kind = kind.filter(|kind| code.as_ref().is_none_or(|code| kind != "invalid_request_error" && code.parse::<u16>().is_err()));
+	let message = redactor.redact(error.get("message").or(Some(error)).and_then(Value::as_str).unwrap_or("upstream stream error"));
+	[code, kind]
+		.into_iter()
+		.flatten()
+		.map(|code| match InferenceError::from_stream_error(redactor.redact(&code), message.clone()) {
+			// Our own code for a bad request hides the message, but the provider's should reach the client.
+			InferenceError::InvalidRequest(message) => InferenceError::Provider {
+				code,
+				message: crate::upstream::scrub_message(&message),
+				http_status: Some(400),
+				error_type: None,
+				param: None,
+				hints: Box::default(),
+			},
+			error => error,
+		})
+		.find(|error| error.client_upstream_error().is_some() || matches!(error, InferenceError::Timeout))
+		.unwrap_or_else(|| InferenceError::Upstream("provider reported an error in its reply".into()))
+}
+
 fn is_error_event(data: &Value) -> bool {
-	data.get("error").is_some_and(crate::adapters::common::upstream::is_error_value) || data.get("type").and_then(Value::as_str) == Some("error")
+	// Older vLLM versions send `{"object": "error", "message": …}`.
+	data.get("error").is_some_and(is_error_value) || data["type"] == "error" || data["object"] == "error"
 }
 
 fn sse_frame(event: &crate::adapters::common::sse::SseEvent) -> bytes::Bytes {
@@ -678,7 +1009,7 @@ fn sse_frame(event: &crate::adapters::common::sse::SseEvent) -> bytes::Bytes {
 }
 
 fn count(value: &Value, key: &str) -> Option<u32> {
-	value.get(key).and_then(Value::as_u64).map(|count| u32::try_from(count).unwrap_or(u32::MAX))
+	value.get(key).and_then(crate::types::providers::tolerant::count_value)
 }
 
 /// Transcription usage, from a JSON response or a `transcript.text.done` event: token usage

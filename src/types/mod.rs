@@ -55,7 +55,14 @@ impl ProviderKind {
 					Protocol::Translations,
 					Protocol::Speech,
 				],
-				Some("mistral") => &[Protocol::Responses, Protocol::Embeddings, Protocol::Transcriptions, Protocol::Speech, Protocol::Ocr],
+				Some("mistral") => &[
+					Protocol::Responses,
+					Protocol::Embeddings,
+					Protocol::Transcriptions,
+					Protocol::Speech,
+					Protocol::Ocr,
+					Protocol::Fim,
+				],
 				Some("azure") => &[
 					Protocol::Responses,
 					Protocol::Embeddings,
@@ -80,7 +87,15 @@ impl ProviderKind {
 				Some(_) => &[Protocol::Responses],
 			},
 			Self::OpenAICompat => &[Protocol::Chat],
-			Self::OpenRouter => &[Protocol::Responses, Protocol::SystemOne, Protocol::Embeddings, Protocol::Rerank, Protocol::Transcriptions, Protocol::Speech],
+			Self::OpenRouter => &[
+				Protocol::Responses,
+				Protocol::SystemOne,
+				Protocol::Embeddings,
+				Protocol::Rerank,
+				Protocol::Transcriptions,
+				Protocol::Speech,
+				Protocol::Completions,
+			],
 			Self::Anthropic => &[Protocol::Messages],
 			Self::Google | Self::Bedrock | Self::Custom(_) => &[],
 		}
@@ -149,6 +164,10 @@ pub struct EndpointOptions {
 	/// instead of translating it to a catalog-backed effort tier.
 	#[serde(default)]
 	pub strict_reasoning_budget: bool,
+	/// The vendor profile's `[paths]`, set on registration; [`ProviderEndpoint::paths`] wins. Kept apart so that a
+	/// config read back and registered for another vendor does not keep them.
+	#[serde(skip)]
+	pub(crate) vendor_paths: BTreeMap<String, String>,
 }
 
 /// AWS SigV4 credentials for Amazon Bedrock. Never serialized; secrets are redacted from `Debug`.
@@ -207,20 +226,37 @@ pub struct ProviderEndpoint {
 
 impl ProviderEndpoint {
 	/// The URL of an upstream route: `path` (such as `/v1/responses`) after the base URL, or the path
-	/// [`Self::paths`] gives in its place.
+	/// [`Self::paths`], else the vendor profile, gives in its place.
 	#[must_use]
 	pub fn url(&self, path: &str) -> String {
 		let path = path.trim_start_matches('/');
-		let path = self.paths.get(&format!("/{path}")).map_or(path, |custom| custom.trim_start_matches('/'));
-		format!("{}/{}", self.base_url.trim_end_matches('/'), path)
+		let route = format!("/{path}");
+		let path = self.custom_path(&route).map_or(path, |custom| custom.trim_start_matches('/'));
+		let base = self.base_url.trim_end_matches('/');
+		// A vendor's path starts at its host, but the base URL may already hold its prefix (DeepSeek's `/beta`).
+		let base_path = base.split_once("://").map_or(base, |(_, rest)| rest);
+		let vendors = !self.paths.contains_key(&route) && self.options.vendor_paths.contains_key(&route);
+		let mut prefixes = path.rmatch_indices('/').map(|(end, _)| end).filter(|_| vendors);
+		let repeated = prefixes.find(|end| base_path.ends_with(&format!("/{}", &path[..*end])));
+		format!("{base}/{}", repeated.map_or(path, |end| &path[end + 1..]))
 	}
 
-	/// The URL of a route below another one (`/v1/messages` + `/count_tokens`): its own entry in [`Self::paths`],
+	pub(crate) fn custom_path(&self, path: &str) -> Option<&String> {
+		self.paths.get(path).or_else(|| self.options.vendor_paths.get(path))
+	}
+
+	/// Whether `route` has a path of its own next to `parent`; one the vendor profile gives does not count once the
+	/// endpoint itself moves the parent.
+	pub(crate) fn has_own_path(&self, route: &str, parent: &str) -> bool {
+		self.paths.contains_key(route) || (!self.paths.contains_key(parent) && self.custom_path(route).is_some())
+	}
+
+	/// The URL of a route below another one (`/v1/messages` + `/count_tokens`): its own path ([`Self::has_own_path`]),
 	/// else below the parent's URL, so an endpoint that moves the parent moves both.
 	#[must_use]
 	pub fn url_below(&self, parent: &str, rest: &str) -> String {
 		let path = format!("{parent}{rest}");
-		if self.paths.contains_key(&path) { self.url(&path) } else { format!("{}{rest}", self.url(parent)) }
+		if self.has_own_path(&path, parent) { self.url(&path) } else { format!("{}{rest}", self.url(parent)) }
 	}
 
 	/// The chat protocol chat requests are converted to: [`Self::chat_protocol`] when set, else the kind's.
@@ -389,6 +425,8 @@ pub enum ModelOperation {
 	Decision,
 	/// Document reading (Mistral OCR): pages of a PDF or an image as Markdown.
 	Ocr,
+	/// Text completions and fill-in-the-middle, for the models that chat and for base models.
+	Completion,
 }
 
 impl ModelOperation {
@@ -403,6 +441,7 @@ impl ModelOperation {
 			Self::Rerank => "rerank",
 			Self::Decision => "decisions",
 			Self::Ocr => "ocr",
+			Self::Completion => "text completions",
 		}
 	}
 }
@@ -463,7 +502,7 @@ impl DiscoveredModel {
 		let decision = has(&ModelCapabilities::Decision);
 		let unknown = !non_chat && !image && !chat && !decision;
 		match operation {
-			ModelOperation::Chat => !non_chat && (chat || !decision) && self.output_modalities.contains(&Modality::Text),
+			ModelOperation::Chat | ModelOperation::Completion => !non_chat && (chat || !decision) && self.output_modalities.contains(&Modality::Text),
 			ModelOperation::Embeddings => unknown || has(&ModelCapabilities::Embeddings),
 			ModelOperation::ImageGeneration => unknown || has(&ModelCapabilities::ImageGeneration),
 			ModelOperation::ImageEditing => unknown || has(&ModelCapabilities::ImageEditing),

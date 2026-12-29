@@ -72,6 +72,10 @@ pub trait ChatAdapter: Send + Sync {
 		Err(AdapterError::invalid("ocr is not supported by this provider"))
 	}
 
+	async fn execute_completion(&self, _request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, AdapterError> {
+		Err(AdapterError::invalid("text completions are not supported by this provider"))
+	}
+
 	/// Counts the input tokens of a chat request with the provider's own counter. A provider without one refuses:
 	/// an estimate would look like a real count.
 	async fn execute_count_tokens(&self, _ir: ChatRequestIR) -> Result<crate::types::CountTokensResponse, AdapterError> {

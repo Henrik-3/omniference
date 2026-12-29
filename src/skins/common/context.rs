@@ -155,6 +155,17 @@ impl SkinContext {
 		}
 	}
 
+	pub async fn completion(&self, request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
+		match &self.operations {
+			Operations::Service(service) => service.completion(request).await,
+			Operations::Router(router) => router
+				.route_completion(request)
+				.await
+				.map_err(crate::adapters::InferenceError::from_handler_error)?
+				.fail_at_start(),
+		}
+	}
+
 	pub async fn count_tokens(&self, request: crate::types::ChatRequestIR) -> Result<crate::types::CountTokensResponse, crate::adapters::InferenceError> {
 		match &self.operations {
 			Operations::Service(service) => service.count_tokens(request).await,

@@ -1,0 +1,6 @@
+{
+	"model": "codellama-7b",
+	"prompt": "def add(a, b):",
+	"suffix": "return result",
+	"stream": true
+}

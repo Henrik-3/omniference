@@ -83,6 +83,10 @@ impl ChatDialect for OpenRouterDialect {
 		Ok(())
 	}
 
+	fn completes_suffix(&self) -> bool {
+		false
+	}
+
 	/// The same `usage` cost fields as on Responses; Chat Completions names the parts `prompt` and `completions`.
 	fn usage_cost(&self, usage: &Value) -> Option<CostDetails> {
 		usage_cost(usage)
