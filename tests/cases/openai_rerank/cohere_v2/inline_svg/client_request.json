@@ -1,0 +1,16 @@
+{
+	"model": "rerank-v5.0-pro",
+	"query": "fox",
+	"documents": [
+		{
+			"content": [
+				{
+					"inline_data": {
+						"mime_type": "image/svg+xml",
+						"data": "PHN2Zz4="
+					}
+				}
+			]
+		}
+	]
+}
