@@ -353,3 +353,14 @@ async fn an_oversized_body_is_an_openai_error() {
 	assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
 	assert_eq!(serde_json::from_str::<Value>(&answer).unwrap()["error"]["code"], "request_too_large", "{answer}");
 }
+
+#[tokio::test]
+async fn a_native_model_id_may_begin_with_the_providers_name() {
+	let openai = provider("openai", ProviderKind::OpenAICompat, "http://localhost:1".into());
+	let (_, service, sink) = app(vec![openai.clone()]).await;
+	let pricing = serde_json::from_value(json!({"input": 7.0, "output": 0.0})).unwrap();
+	service.catalog().set_pricing_override("openai", "openai/gpt-5.4", pricing).await;
+	let done = json!({"id": "resp_1", "status": "completed", "usage": {"input_tokens": 1_000_000, "output_tokens": 0}});
+	assert!(service.record_response(&openai, "openai/openai/gpt-5.4", &done, std::time::SystemTime::now(), BTreeMap::new()).await);
+	assert_eq!(sink.recv().unwrap().cost.total, 7.0);
+}
