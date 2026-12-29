@@ -903,7 +903,7 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 		reply.body = Box::pin(futures_util::StreamExt::chain(futures_util::stream::iter(tier), reply.body));
 		return Ok(reply);
 	}
-	let mut finished_choices = BTreeSet::new();
+	let (mut seen_choices, mut finished_choices) = (BTreeSet::new(), BTreeSet::new());
 	Ok(ByteStreamResponse {
 		content_type: "text/event-stream".into(),
 		provider_cost: header_cost,
@@ -911,18 +911,19 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 			let usage = completion_usage(data);
 			let choices = data.get("choices").and_then(Value::as_array);
 			let index = |choice: &Value| choice.get("index").and_then(Value::as_u64).unwrap_or(0);
-			// A server's own field, such as llama.cpp's `n_cmpl`, can ask for more choices than `n`.
-			let continues = choices.into_iter().flatten().any(|choice| !finished_choices.contains(&index(choice)));
 			for choice in choices.into_iter().flatten() {
 				// Some servers send an empty reason with every token.
 				if choice.get("finish_reason").and_then(Value::as_str).is_some_and(|reason| !reason.is_empty()) {
 					finished_choices.insert(index(choice));
 				}
 			}
+			seen_choices.extend(choices.into_iter().flatten().map(index));
+			// A server's own field, such as llama.cpp's `n_cmpl`, can ask for more choices than `n`.
+			let continues = !seen_choices.is_subset(&finished_choices);
 			SseReading {
 				cost: cost(data),
 				hidden: hide_usage && data["usage"].is_object() && !choices.is_some_and(|choices| !choices.is_empty()),
-				finished: finished_choices.len() as u64 >= expected_choices,
+				finished: !continues && finished_choices.len() as u64 >= expected_choices,
 				continues,
 				failed: failed_choice(data, &redactor),
 				tier: service_tier(data),
@@ -1204,7 +1205,7 @@ struct SseReading {
 	hidden: bool,
 	/// The reply is complete, even if the body ends without `[DONE]`.
 	finished: bool,
-	/// The event continues the reply, which was not complete after all.
+	/// A choice has begun and not ended, so the reply is not complete, whatever an earlier event said.
 	continues: bool,
 	/// The event reports a failed generation, which ends the stream in its place.
 	failed: Option<InferenceError>,
@@ -1233,6 +1234,9 @@ const LATE_USAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2
 
 const CUT_OFF: &str = "upstream stream ended before the reply was complete";
 
+/// The wait for the next chunk once that time is over: the client may have paused while chunks arrived in time.
+const LATE_CHUNK_GRACE: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// Relays the body under the idle-gap timeout. Non-SSE bodies pass through chunk by chunk, but a
 /// [`StreamEnd::Marked`] body is always read as SSE, whatever its label. SSE
 /// bodies are relayed one complete event at a time, so a failure never lands inside a forwarded
@@ -1253,16 +1257,14 @@ fn relay(
 		let resumed = matches!(end, StreamEnd::Resumed { .. });
 		let mut finished = end == StreamEnd::Resumed { may_be_empty: true };
 		let mut body_ended = false;
+		let mut counted = false;
 		// The failure of a completion, held back because its usage may come in a later event.
 		let mut failed: Option<InferenceError> = None;
 		// What is left of the wait for late usage. Only waiting for the server counts, not a client that reads slowly.
 		let mut late_usage: Option<std::time::Duration> = None;
 		while !body_ended {
-			if late_usage.is_some_and(|left| left.is_zero()) {
-				break;
-			}
 			let waiting = tokio::time::Instant::now();
-			let chunk = next_chunk(&mut response, [late_usage, timeout].into_iter().flatten().min()).await;
+			let chunk = next_chunk(&mut response, [late_usage.map(|left| left.max(LATE_CHUNK_GRACE)), timeout].into_iter().flatten().min()).await;
 			late_usage = late_usage.map(|left| left.saturating_sub(waiting.elapsed()));
 			let chunk = match chunk {
 				Ok(Some(chunk)) => chunk,
@@ -1272,7 +1274,12 @@ fn relay(
 				}
 				Ok(None) => return,
 				// The reply is whole, only its usage or `[DONE]` never came.
-				Err(_) if failed.is_none() && late_usage.is_some() => return,
+				Err(_) if failed.is_none() && late_usage.is_some() => {
+					if !counted {
+						tracing::warn!("a finished stream sent no usage in time; its cost is not recorded");
+					}
+					return;
+				}
 				Err(error) => {
 					yield ByteStreamEvent::Error(failed.unwrap_or_else(|| error.into()));
 					return;
@@ -1320,9 +1327,11 @@ fn relay(
 					late_usage.get_or_insert(LATE_USAGE_TIMEOUT);
 				}
 				if reading.continues && failed.is_none() {
-					late_usage = late_usage.map(|_| LATE_USAGE_TIMEOUT);
+					finished = false;
+					late_usage = None;
 				}
-				let counted = reading.usage.is_some();
+				let counts = reading.usage.is_some();
+				counted |= counts || reading.cost.is_some();
 				if let Some(usage) = reading.usage {
 					yield ByteStreamEvent::Usage(usage);
 				}
@@ -1338,7 +1347,7 @@ fn relay(
 				}
 				failed = failed.or(reading.failed);
 				if let Some(error) = failed.take() {
-					if counted {
+					if counts {
 						yield ByteStreamEvent::Error(error);
 						return;
 					}
