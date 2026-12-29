@@ -163,6 +163,7 @@ async fn a_resumed_stream_ends_with_its_terminal_event_and_may_be_empty() {
 		assert_eq!(open, completed);
 	}
 	assert_eq!(call(&app, "GET", "/v1/responses/read?stream=true&starting_after=9", None, None).await.1, "");
+	assert!(call(&app, "GET", "/v1/responses/read?stream=true", None, None).await.1.contains("event: error"));
 	let (_, cut) = call(&app, "GET", "/v1/responses/cut?stream=true", None, None).await;
 	assert!(cut.contains("event: error") && cut.contains("\"sequence_number\":4"), "{cut}");
 	assert_eq!(call(&app, "GET", "/v1/responses/json?stream=true", None, None).await.1, "{\"status\":\"completed\"}");

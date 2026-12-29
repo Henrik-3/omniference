@@ -798,10 +798,11 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 	let (response, _) = open_call(provider, vendor_headers(builder, provider), body, wait).await?;
 	let content_type = content_type(&response);
 	if streaming && content_type.starts_with("text/event-stream") {
+		let may_be_empty = call.query.as_deref().is_some_and(|query| query.split('&').any(|pair| pair.starts_with("starting_after=")));
 		return Ok(ByteStreamResponse {
 			content_type,
 			provider_cost: None,
-			body: relay(response, endpoint, StreamEnd::Resumed, |data| SseReading {
+			body: relay(response, endpoint, StreamEnd::Resumed { may_be_empty }, |data| SseReading {
 				finished: matches!(
 					data.get("type").and_then(Value::as_str),
 					Some("response.completed" | "response.failed" | "response.incomplete" | "response.cancelled")
@@ -959,9 +960,9 @@ enum StreamEnd {
 	Body,
 	/// A finished reading or `[DONE]`; a body that ends without either was cut off.
 	Marked,
-	/// The first finished reading, after which nothing follows. A body without any event is complete too: the client
-	/// had already read to the end.
-	Resumed,
+	/// The first finished reading, after which nothing follows. With `may_be_empty` a body without any event is
+	/// complete too: the client named the last event it has, and had already read to the end.
+	Resumed { may_be_empty: bool },
 }
 
 /// Relays the body under the idle-gap timeout. Non-SSE bodies pass through chunk by chunk, but a
@@ -981,7 +982,8 @@ fn relay(
 	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
 	Box::pin(async_stream::stream! {
 		let mut parser = crate::adapters::common::sse::SseParser::new();
-		let mut finished = end == StreamEnd::Resumed;
+		let resumed = matches!(end, StreamEnd::Resumed { .. });
+		let mut finished = end == StreamEnd::Resumed { may_be_empty: true };
 		let mut body_ended = false;
 		while !body_ended {
 			let chunk = match next_chunk(&mut response, timeout).await {
@@ -1022,7 +1024,7 @@ fn relay(
 					return;
 				}
 				let reading = data.as_ref().map(&mut read).unwrap_or_default();
-				finished = reading.finished || finished && end != StreamEnd::Resumed;
+				finished = reading.finished || finished && !resumed;
 				if let Some(data) = data.as_mut().and_then(|data| redactor.redact_errors(data).then_some(data)) {
 					event.data = data.to_string();
 				}
@@ -1039,7 +1041,7 @@ fn relay(
 				if !reading.hidden {
 					yield ByteStreamEvent::Data(sse_frame(&event));
 				}
-				if end == StreamEnd::Resumed && finished {
+				if resumed && finished {
 					return;
 				}
 			}
