@@ -237,8 +237,12 @@ impl ProviderEndpoint {
 	#[must_use]
 	pub fn url(&self, path: &str) -> String {
 		let path = path.trim_start_matches('/');
-		let path = self.custom_path(&format!("/{path}")).map_or(path, |custom| custom.trim_start_matches('/'));
-		format!("{}/{}", self.base_url.trim_end_matches('/'), path)
+		let route = format!("/{path}");
+		let path = self.custom_path(&route).map_or(path, |custom| custom.trim_start_matches('/'));
+		let base = self.base_url.trim_end_matches('/');
+		// A vendor's path starts at its host, but the base URL may already hold its prefix (DeepSeek's `/beta`).
+		let prefix = path.split_once('/').filter(|(prefix, _)| !self.paths.contains_key(&route) && self.options.vendor_paths.contains_key(&route) && base.ends_with(&format!("/{prefix}")));
+		format!("{base}/{}", prefix.map_or(path, |(_, rest)| rest))
 	}
 
 	pub(crate) fn custom_path(&self, path: &str) -> Option<&String> {

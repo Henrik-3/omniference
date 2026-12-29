@@ -13,7 +13,6 @@ use std::time::Duration;
 
 /// The interval of `axum::response::sse::KeepAlive`, which chat streams use.
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
-const KEEP_ALIVE: &[u8] = b":\n\n";
 
 /// `POST /v1/audio/transcriptions` and `/v1/audio/translations` (multipart), and
 /// `POST /v1/audio/speech` (JSON). Responses relay the provider's bytes and content type.
@@ -202,13 +201,10 @@ pub(super) fn relay_with(
 	let sse = response.content_type.starts_with("text/event-stream");
 	let content_type = HeaderValue::try_from(response.content_type).unwrap_or(HeaderValue::from_static("application/octet-stream"));
 	let mut last = bytes::Bytes::new();
-	let body = if sse { keep_alive(response.body) } else { response.body };
-	let body = body.filter_map(move |event| {
+	let body = response.body.filter_map(move |event| {
 		std::future::ready(match event {
 			ByteStreamEvent::Data(bytes) => {
-				if bytes != KEEP_ALIVE {
-					last = bytes.clone();
-				}
+				last = bytes.clone();
 				Some(Ok(bytes))
 			}
 			ByteStreamEvent::Usage(_) | ByteStreamEvent::Cost(_) => None,
@@ -216,27 +212,32 @@ pub(super) fn relay_with(
 			ByteStreamEvent::Error(error) => Some(Err(std::io::Error::other(error.to_string()))),
 		})
 	});
-	([(CONTENT_TYPE, content_type)], axum::body::Body::from_stream(body)).into_response()
+	let body = if sse {
+		axum::body::Body::from_stream(keep_alive(body.boxed()))
+	} else {
+		axum::body::Body::from_stream(body)
+	};
+	([(CONTENT_TYPE, content_type)], body).into_response()
 }
 
 /// Adds an SSE comment to each quiet interval, as chat streams do, but never inside an event.
-fn keep_alive(mut body: BoxStream<'static, ByteStreamEvent>) -> BoxStream<'static, ByteStreamEvent> {
-	Box::pin(async_stream::stream! {
+fn keep_alive(mut body: BoxStream<'static, std::io::Result<bytes::Bytes>>) -> impl futures_util::Stream<Item = std::io::Result<bytes::Bytes>> {
+	async_stream::stream! {
 		let mut between_events = true;
 		loop {
 			match tokio::time::timeout(KEEP_ALIVE_INTERVAL, body.next()).await {
 				Ok(Some(event)) => {
-					if let ByteStreamEvent::Data(bytes) = &event {
+					if let Ok(bytes) = &event {
 						between_events = bytes.ends_with(b"\n\n");
 					}
 					yield event;
 				}
 				Ok(None) => return,
-				Err(_) if between_events => yield ByteStreamEvent::Data(bytes::Bytes::from_static(KEEP_ALIVE)),
+				Err(_) if between_events => yield Ok(bytes::Bytes::from_static(b":\n\n")),
 				Err(_) => {}
 			}
 		}
-	})
+	}
 }
 
 /// Multipart carries `stream` as text, JSON as a boolean.

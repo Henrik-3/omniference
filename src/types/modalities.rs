@@ -381,8 +381,9 @@ pub struct ModerationRequestIR {
 /// The verdict on one input. Category names are the provider's own.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ModerationResult {
-	/// Whether any category applies; providers that do not say so (Mistral) are read from `categories`.
-	pub flagged: bool,
+	/// Whether any category applies; providers that do not say so (Mistral) are read from `categories`. `None` when the
+	/// reply holds no verdict at all, which is not the same as a harmless input.
+	pub flagged: Option<bool>,
 	pub categories: BTreeMap<String, bool>,
 	pub category_scores: BTreeMap<String, f64>,
 }
@@ -413,7 +414,9 @@ pub struct CompletionRequestIR {
 	pub model: ModelRef,
 	pub operation: CompletionOperation,
 	/// Text or token IDs, one prompt or several, like an embeddings input.
-	pub prompt: EmbeddingInput,
+	/// `None` when the raw request names none, or another input such as vLLM's `prompt_embeds`.
+	#[serde(default)]
+	pub prompt: Option<EmbeddingInput>,
 	/// The text after the completion, for models that fill in the middle.
 	#[serde(default)]
 	pub suffix: Option<String>,
