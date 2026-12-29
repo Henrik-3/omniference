@@ -434,7 +434,12 @@ impl Middleware for CostMiddleware {
 fn requested_service_tier(metadata: &BTreeMap<String, String>) -> Option<String> {
 	let raw = metadata.get("service_tier")?;
 	let tier = serde_json::from_str::<String>(raw).unwrap_or_else(|_| raw.clone());
-	(!tier.is_empty() && !tier.eq_ignore_ascii_case("auto")).then_some(tier)
+	is_service_tier(&tier).then_some(tier)
+}
+
+/// Whether a requested tier names one; `auto` leaves the choice to the provider.
+pub(crate) fn is_service_tier(tier: &str) -> bool {
+	!tier.is_empty() && !tier.eq_ignore_ascii_case("auto")
 }
 
 fn warn_skip(provider: &str, model: &str, skip: CostSkip) {

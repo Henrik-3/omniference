@@ -1,0 +1,20 @@
+{
+	"model": "rerank-v5.0-pro",
+	"query": "fox",
+	"documents": [
+		{
+			"content": [
+				{
+					"video": {
+						"format": "mp4",
+						"source": {
+							"s3Location": {
+								"uri": "s3://b/v.mp4"
+							}
+						}
+					}
+				}
+			]
+		}
+	]
+}

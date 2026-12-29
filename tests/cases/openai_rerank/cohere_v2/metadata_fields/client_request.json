@@ -87,6 +87,30 @@
 		},
 		{
 			"text": ""
+		},
+		{
+			"title": "Album",
+			"parts": [
+				{
+					"type": "video",
+					"title": "Intro",
+					"url": "https://a.example/v"
+				}
+			]
+		},
+		{
+			"type": "document",
+			"name": "Q3 report",
+			"url": "https://a.example/r"
+		},
+		{
+			"name": "r.txt",
+			"mime_type": "application/pdf",
+			"data": "The quarterly report says profit rose."
+		},
+		{
+			"text": " \n",
+			"title": "Washington, D.C."
 		}
 	],
 	"rank_fields": []
