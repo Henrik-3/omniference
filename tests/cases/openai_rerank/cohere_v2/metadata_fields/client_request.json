@@ -10,17 +10,25 @@
 		},
 		{
 			"text": null,
+			"type": "document",
 			"title": "Washington, D.C.",
 			"media_type": "film",
 			"data": {
 				"year": 2021
 			},
-			"image": "photo of the capitol"
+			"image": "ワシントンの国会議事堂を正面から撮影した夕暮れの写真、観光客が階段に座っている",
+			"source": {
+				"name": "Wikipedia",
+				"url": "https://en.wikipedia.org/wiki/Washington"
+			}
 		},
 		{
 			"text": null,
 			"title": "Saipan",
-			"image": "",
+			"image": {
+				"url": null,
+				"alt": ""
+			},
 			"mime_type": "text/plain",
 			"data": "An island"
 		}

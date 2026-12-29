@@ -1,0 +1,13 @@
+{
+	"model": "rerank-v5.0-pro",
+	"query": "fox",
+	"documents": [
+		{
+			"title": "USA",
+			"body": "Washington, D.C."
+		}
+	],
+	"relevant_spans": {
+		"mode": "enabled"
+	}
+}

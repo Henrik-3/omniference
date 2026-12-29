@@ -1,0 +1,9 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_rerank/cohere_v2/relevant_spans
+input_file: tests/cases/openai_rerank/cohere_v2/relevant_spans/client_request.json
+---
+{
+  "failed_at": "execute",
+  "message": "invalid request: `relevant_spans` needs documents that are ranked as one text, not as several fields"
+}
