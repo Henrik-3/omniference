@@ -356,7 +356,7 @@ impl OmniferenceService {
 			.route_transcription(request)
 			.await
 			.map_err(crate::adapters::InferenceError::from_handler_error)?;
-		Ok(account_byte_stream(response, recorder, crate::catalog::UsageBreakdown::default()))
+		Ok(account_byte_stream(response, recorder, Some(crate::catalog::UsageBreakdown::default())))
 	}
 
 	/// Generates speech. Input characters are always counted; tokens the provider reports (in SSE
@@ -371,7 +371,7 @@ impl OmniferenceService {
 			..Default::default()
 		};
 		let response = self.router.route_speech(request).await.map_err(crate::adapters::InferenceError::from_handler_error)?;
-		Ok(account_byte_stream(response, recorder, usage))
+		Ok(account_byte_stream(response, recorder, Some(usage)))
 	}
 
 	/// Completes text or fills in the middle; the body is relayed as sent and usage recorded like [`Self::speech`].
@@ -384,7 +384,7 @@ impl OmniferenceService {
 			.route_completion(request)
 			.await
 			.map_err(crate::adapters::InferenceError::from_handler_error)?;
-		Ok(account_byte_stream(response, recorder, crate::catalog::UsageBreakdown::default()))
+		account_byte_stream(response, recorder, None).fail_at_start()
 	}
 
 	/// Records usage and cost for a non-streaming, non-chat request: provider-reported cost is
@@ -892,6 +892,8 @@ struct ByteStreamAccounting {
 	base: crate::catalog::UsageBreakdown,
 	usage: crate::catalog::UsageBreakdown,
 	provider_cost: Option<f64>,
+	/// Whether there is anything to record; without it the usage is unknown, which is not a free request.
+	known: bool,
 }
 
 impl ByteStreamAccounting {
@@ -901,10 +903,11 @@ impl ByteStreamAccounting {
 			requests: 1,
 			..reported.clone()
 		};
+		self.known = true;
 	}
 
 	fn finish(&mut self, terminal: crate::middleware::cost::CostFinalization) {
-		if let Some(recorder) = self.recorder.take() {
+		if let Some(recorder) = self.recorder.take().filter(|_| self.known || self.provider_cost.is_some()) {
 			recorder.record(std::mem::take(&mut self.usage), self.provider_cost, terminal);
 		}
 	}
@@ -916,22 +919,27 @@ impl Drop for ByteStreamAccounting {
 	}
 }
 
+/// `base` is the usage known without the provider's report; `None` records nothing until the provider reports some, as
+/// chat does.
 fn account_byte_stream(
 	response: crate::types::ByteStreamResponse,
 	recorder: UnitUsageRecorder,
-	base: crate::catalog::UsageBreakdown,
+	base: Option<crate::catalog::UsageBreakdown>,
 ) -> crate::types::ByteStreamResponse {
 	use crate::middleware::cost::CostFinalization;
 	use crate::types::ByteStreamEvent;
 	use futures_util::{FutureExt, StreamExt};
+	let known = base.is_some();
+	let base = base.unwrap_or_default();
 	let usage = crate::catalog::UsageBreakdown { requests: 1, ..base.clone() };
 	let mut accounting = ByteStreamAccounting {
 		recorder: Some(recorder),
 		base,
 		usage,
 		provider_cost: response.provider_cost,
+		known,
 	};
-	let mut body = response.body;
+	let mut body = response.body.fuse();
 	// A reply already read as a whole has its usage at hand, which counts even if the caller never reads the body.
 	let first = body.next().now_or_never().flatten();
 	if let Some(ByteStreamEvent::Usage(reported)) = &first {
