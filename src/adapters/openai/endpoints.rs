@@ -701,8 +701,10 @@ pub(crate) async fn moderation(request: ModerationRequestIR) -> Result<Moderatio
 	struct WireResult {
 		#[serde(default)]
 		flagged: Option<bool>,
-		categories: std::collections::BTreeMap<String, Option<bool>>,
-		category_scores: std::collections::BTreeMap<String, Option<f64>>,
+		#[serde(default)]
+		categories: Option<std::collections::BTreeMap<String, Option<bool>>>,
+		#[serde(default)]
+		category_scores: Option<std::collections::BTreeMap<String, Option<f64>>>,
 	}
 	let mut body = request.raw_request.unwrap_or_default();
 	strip_other_models(&mut body);
@@ -718,11 +720,11 @@ pub(crate) async fn moderation(request: ModerationRequestIR) -> Result<Moderatio
 		.map_err(|error| AdapterError::http(format!("invalid moderation response: {error}")))?
 		.into_iter()
 		.map(|result| {
-			let categories: std::collections::BTreeMap<_, _> = result.categories.into_iter().map(|(name, applies)| (name, applies.unwrap_or(false))).collect();
+			let categories: std::collections::BTreeMap<_, _> = result.categories.into_iter().flatten().map(|(name, applies)| (name, applies.unwrap_or(false))).collect();
 			ModerationResult {
 				flagged: result.flagged.unwrap_or_else(|| categories.values().any(|applies| *applies)),
 				categories,
-				category_scores: result.category_scores.into_iter().filter_map(|(name, score)| Some((name, score?))).collect(),
+				category_scores: result.category_scores.into_iter().flatten().filter_map(|(name, score)| Some((name, score?))).collect(),
 			}
 		})
 		.collect();

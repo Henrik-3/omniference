@@ -760,6 +760,28 @@ async fn a_moderation_without_a_model_uses_openais_default() {
 }
 
 #[tokio::test]
+async fn the_default_moderation_model_is_openais_when_several_providers_have_it() {
+	let start = |results: Value| {
+		FakeUpstream::start(move |request| match request.path.as_str() {
+			"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "omni-moderation-latest"}]})),
+			_ => Reply::json(json!({"results": results})),
+		})
+	};
+	let mut openai = start(json!([{"flagged": false, "categories": {}, "category_scores": {}}])).await;
+	let gateway = start(json!([{"flagged": true, "category_scores": null}])).await;
+	let (mut server, _) = server(ProviderKind::OpenAI, openai.base_url(), ServerSecurityConfig::default()).await;
+	let other = ProviderConfig { name: "gateway".to_string(), ..provider(ProviderKind::OpenAICompat, gateway.base_url()) };
+	server.service().provider_manager().write().await.register_provider(other);
+	assert!(server.service().discover_models_report().await.unwrap().failures.is_empty());
+	let app = server.app();
+	let (status, body) = send(&app, post_json("/v1/moderations", json!({"input": "hello"}))).await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(openai.requests_to("/v1/moderations").len(), 1);
+	let (status, body) = send(&app, post_json("/v1/moderations", json!({"model": "gateway/omni-moderation-latest", "input": "hello"}))).await;
+	assert_eq!((status, &body["results"][0]["flagged"]), (StatusCode::OK, &json!(true)), "{body}");
+}
+
+#[tokio::test]
 async fn completions_hide_the_usage_chunk_the_client_did_not_ask_for_and_record_its_tokens() {
 	let chunk = |choices: Value, usage: Value| format!("data: {}\n\n", json!({"id": "c", "object": "text_completion", "choices": choices, "usage": usage}));
 	let body = [

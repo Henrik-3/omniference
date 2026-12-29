@@ -230,6 +230,18 @@ impl SkinContext {
 		}
 	}
 
+	/// The qualified ID of `native_id` at a provider that serves `protocol`: OpenAI itself, else the first by name.
+	pub(crate) async fn model_serving(&self, native_id: &str, protocol: crate::types::Protocol) -> Option<String> {
+		let manager = self.provider_manager.read().await;
+		let served = manager.list_models().into_iter().filter_map(|model| {
+			let provider = manager.get_provider(&model.provider_name)?;
+			let same = model.id.split_once('/').is_some_and(|(_, native)| native == native_id);
+			let openai = provider.endpoint.kind == crate::types::ProviderKind::OpenAI && matches!(provider.vendor_slug(), None | Some("openai"));
+			(same && provider.enabled && provider.route(protocol).is_some()).then(|| (!openai, model.id.clone()))
+		});
+		served.min().map(|(_, id)| id)
+	}
+
 	async fn resolve_discovered(&self, model: &str) -> Option<(crate::types::DiscoveredModel, crate::types::ModelRef)> {
 		self.provider_manager.read().await.resolve_model(model)
 	}
