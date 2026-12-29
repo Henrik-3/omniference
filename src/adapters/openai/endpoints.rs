@@ -960,7 +960,7 @@ fn relay(
 /// is too long) keeps its code and message.
 fn reported_error(data: &Value, redactor: &EndpointRedactor) -> InferenceError {
 	let error = data.get("error").filter(|error| is_error_value(error)).unwrap_or(data);
-	let code = error.get("code").and_then(crate::types::providers::openai::error_code_text);
+	let code = error.get("code").and_then(crate::types::providers::openai::error_code_text).filter(|code| !code.is_empty());
 	// OpenAI calls a refused key or an unknown organization an `invalid_request_error` too, which is not the client's to
 	// know, so that type counts only without a code. A status as the code has the last word.
 	let kind = error.get("type").and_then(Value::as_str).map(str::to_string);
