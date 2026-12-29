@@ -166,9 +166,9 @@ fn holds_media(value: &Value) -> bool {
 		Value::Object(fields) => {
 			let has = |name: &str| fields.get(name).is_some_and(|value| !value.is_null());
 			let kind = fields.get("type").and_then(Value::as_str).filter(|kind| MEDIA_FIELDS.contains(kind));
-			let inline = ["mime_type", "mimeType", "media_type"].into_iter().any(has) && has("data");
-			let typed = kind.is_some_and(|kind| has(kind) || inline || fields.get("source").is_some_and(is_file));
-			typed || fields.iter().any(|(name, value)| (MEDIA_FIELDS.contains(&name.as_str()) && is_file(value)) || holds_media(value))
+			let inline = ["mime_type", "mimeType", "media_type"].into_iter().any(has) && ["data", "file_uri", "fileUri"].into_iter().any(has);
+			let typed = kind.is_some_and(|kind| has(kind) || fields.get("source").is_some_and(Value::is_object));
+			inline || typed || fields.iter().any(|(name, value)| (MEDIA_FIELDS.contains(&name.as_str()) && is_file(value)) || holds_media(value))
 		}
 		Value::Array(items) => items.iter().any(|item| {
 			let untyped = |fields: &Map<String, Value>| fields.iter().any(|(name, value)| is_media_field(name, value));
