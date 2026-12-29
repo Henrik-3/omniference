@@ -138,7 +138,7 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 		None => field("text").map_or_else(|| fields.iter().filter(|(name, value)| !missing(name, value)).collect(), |text| vec![text]),
 	};
 	let whole = rank_fields.is_none() && field("text").is_none();
-	let media = |(name, value): &(&String, &Value)| (name.as_str() == "image" && is_picture(value)) || is_media_field(name, value) || holds_media(value);
+	let media = |(name, value): &(&String, &Value)| is_media_field(name, value) || holds_media(value);
 	if ranked.iter().any(media) || (whole && holds_media(document)) {
 		return Err(only_text());
 	}
@@ -191,21 +191,18 @@ fn is_link(value: &Value) -> bool {
 
 /// A file: `{"url": …}`, `{"data": …}`, `{"file_id": …}` or a `data:` URL.
 fn is_file(value: &Value) -> bool {
-	has_text(value, &["url", "data", "file_id", "file_data", "file_uri", "fileUri"]) || value.as_str().is_some_and(|text| text.starts_with("data:"))
+	has_text(value, &["url", "data", "file_id", "file_data", "file_uri", "fileUri", "bytes"]) || value.as_str().is_some_and(|text| text.starts_with("data:"))
 }
 
+/// Whether a field named after a medium holds one and not a flag or a description: a link, a file or bare base64.
 fn is_media_field(name: &str, value: &Value) -> bool {
-	MEDIA_FIELDS.contains(&name) && (is_link(value) || is_file(value))
-}
-
-/// Whether an `image` field holds a picture and not a flag or a description: a link, a file or bare base64.
-fn is_picture(value: &Value) -> bool {
 	let base64 = |text: &str| text.len() > 100 && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+/-_=".contains(&byte));
-	match value {
-		Value::Object(fields) => is_file(value) || fields.values().any(is_picture),
-		Value::Array(items) => items.iter().any(is_picture),
-		_ => is_link(value) || is_file(value) || value.as_str().is_some_and(base64),
-	}
+	MEDIA_FIELDS.contains(&name)
+		&& match value {
+			Value::Object(fields) => is_file(value) || fields.iter().any(|(key, value)| (name == "image" || key == "source") && is_media_field(name, value)),
+			Value::Array(items) => items.iter().any(|item| is_media_field(name, item)),
+			_ => is_link(value) || is_file(value) || value.as_str().is_some_and(base64),
+		}
 }
 
 /// Whether an object is a media or file part of a message. Its `type` alone does not tell, as a record about a video has
@@ -213,7 +210,7 @@ fn is_picture(value: &Value) -> bool {
 fn is_media_part(part: &Value) -> bool {
 	let name = part["type"].as_str().unwrap_or_default();
 	let kind = name.strip_prefix("input_").unwrap_or(name);
-	if !(MEDIA_FIELDS.contains(&kind) || matches!(kind, "file" | "document")) {
+	if !(MEDIA_FIELDS.contains(&kind) || matches!(kind, "file" | "file_url" | "document" | "document_url")) {
 		return false;
 	}
 	let source = &part["source"];
@@ -259,18 +256,19 @@ pub(crate) fn rerank_response(value: Value, provider_cost: Option<f64>) -> Resul
 	let results = value.get("results").ok_or_else(|| AdapterError::http("rerank response did not contain results"))?;
 	let results = Vec::<RerankResult>::deserialize(results).map_err(|error| AdapterError::http(format!("invalid rerank response: {error}")))?;
 	let usage = value.get("usage");
-	let input_tokens = usage
+	let billed_tokens = usage
 		.and_then(|usage| usage.get("total_tokens").or_else(|| usage.get("prompt_tokens")))
 		.or_else(|| value.pointer("/meta/billed_units/total_tokens"))
 		.or_else(|| value.pointer("/meta/billed_units/input_tokens"))
-		.or_else(|| value.pointer("/meta/tokens/input_tokens"))
-		.and_then(Value::as_u64)
-		.unwrap_or(0);
+		.and_then(Value::as_u64);
+	let input_tokens = billed_tokens.or_else(|| value.pointer("/meta/tokens/input_tokens")?.as_u64()).unwrap_or(0);
 	let searches = usage
 		.and_then(|usage| usage.get("search_units"))
 		.or_else(|| value.pointer("/meta/billed_units/search_units"))
 		.and_then(Value::as_u64)
 		.unwrap_or(0);
+	// Cohere bills the searches; the tokens next to them only say how much was read.
+	let input_tokens = if billed_tokens.is_none() && searches > 0 { 0 } else { input_tokens };
 	Ok(RerankResponse {
 		results,
 		usage: UsageBreakdown {

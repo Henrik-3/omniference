@@ -12,6 +12,9 @@ input_file: tests/cases/openai_rerank/cohere_v2/ranked/client_request.json
       },
       "billed_units": {
         "search_units": 1
+      },
+      "tokens": {
+        "input_tokens": 30
       }
     },
     "results": [
