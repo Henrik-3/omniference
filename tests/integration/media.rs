@@ -833,6 +833,8 @@ mod completions {
 			let (status, body, _) = complete(Reply::json(ours), false, Value::Null).await;
 			assert!(status == StatusCode::BAD_GATEWAY && !body.contains("Incorrect"), "{status} {body}");
 		}
+		let blank = json!({"error": {"type": "invalid_request_error", "code": "", "message": "prompt is too long"}});
+		assert_eq!(complete(Reply::json(blank), false, Value::Null).await.0, StatusCode::BAD_REQUEST);
 		let choice = json!({"index": 0, "text": "", "finish_reason": "error", "error": {"code": 429, "message": "Slow down"}});
 		let (status, body, _) = complete(Reply::json(json!({"choices": [choice]})), false, Value::Null).await;
 		assert!(status == StatusCode::TOO_MANY_REQUESTS && body.contains("Slow down"), "{status} {body}");
