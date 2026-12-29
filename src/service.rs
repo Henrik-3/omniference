@@ -258,8 +258,7 @@ impl OmniferenceService {
 
 	async fn dispatch_unit_endpoint<Resp, Fut>(
 		&self,
-		provider: ProviderConfig,
-		model: String,
+		model: crate::types::ModelRef,
 		metadata: std::collections::BTreeMap<String, String>,
 		route: Fut,
 		extract_usage: impl FnOnce(&Resp) -> (crate::catalog::UsageBreakdown, Option<f64>),
@@ -270,17 +269,20 @@ impl OmniferenceService {
 		let started_at = std::time::SystemTime::now();
 		let response = route.await.map_err(crate::adapters::InferenceError::from_handler_error)?;
 		let (usage, provider_cost) = extract_usage(&response);
-		self.record_unit_usage(&provider, &model, usage, provider_cost, started_at, metadata).await;
+		let mut recorder = self
+			.unit_usage_recorder(&model.provider, &model.model_id, model.source_model.as_deref(), metadata)
+			.await;
+		recorder.started_at = started_at;
+		recorder.record(usage, provider_cost, crate::middleware::cost::CostFinalization::Done);
 		Ok(response)
 	}
 
 	/// Routes image requests directly because the current middleware contract is
-	/// chat-stream-specific. Usage is recorded through [`Self::record_unit_usage`].
+	/// chat-stream-specific. Usage is recorded like [`Self::record_unit_usage`].
 	pub async fn image(&self, request: crate::types::ImageRequestIR) -> Result<crate::types::ImageResponse, crate::adapters::InferenceError> {
-		let provider = request.model.provider.clone();
-		let model = request.model.model_id.clone();
+		let model = request.model.clone();
 		let metadata = request_metadata(&request.metadata, request.request_id.as_deref());
-		self.dispatch_unit_endpoint(provider, model, metadata, self.router.route_image(request), |response| {
+		self.dispatch_unit_endpoint(model, metadata, self.router.route_image(request), |response| {
 			let usage = crate::catalog::UsageBreakdown {
 				input_tokens: u32::try_from(response.usage.input_tokens).unwrap_or(u32::MAX),
 				output_tokens: u32::try_from(response.usage.output_tokens).unwrap_or(u32::MAX),
@@ -294,10 +296,9 @@ impl OmniferenceService {
 	}
 
 	pub async fn embeddings(&self, request: crate::types::EmbeddingRequestIR) -> Result<crate::types::EmbeddingResponse, crate::adapters::InferenceError> {
-		let provider = request.model.provider.clone();
-		let model = request.model.model_id.clone();
+		let model = request.model.clone();
 		let metadata = request.metadata.clone();
-		self.dispatch_unit_endpoint(provider, model, metadata, self.router.route_embeddings(request), |response| {
+		self.dispatch_unit_endpoint(model, metadata, self.router.route_embeddings(request), |response| {
 			(response.usage.clone(), response.provider_cost)
 		})
 		.await
@@ -313,10 +314,9 @@ impl OmniferenceService {
 	}
 
 	pub async fn rerank(&self, request: crate::types::RerankRequestIR) -> Result<crate::types::RerankResponse, crate::adapters::InferenceError> {
-		let provider = request.model.provider.clone();
-		let model = request.model.model_id.clone();
+		let model = request.model.clone();
 		let metadata = request.metadata.clone();
-		self.dispatch_unit_endpoint(provider, model, metadata, self.router.route_rerank(request), |response| {
+		self.dispatch_unit_endpoint(model, metadata, self.router.route_rerank(request), |response| {
 			(response.usage.clone(), response.provider_cost)
 		})
 		.await
@@ -324,10 +324,9 @@ impl OmniferenceService {
 
 	/// Reads a document or image as Markdown pages; billed pages are recorded as usage.
 	pub async fn ocr(&self, request: crate::types::OcrRequestIR) -> Result<crate::types::OcrResponse, crate::adapters::InferenceError> {
-		let provider = request.model.provider.clone();
-		let model = request.model.model_id.clone();
+		let model = request.model.clone();
 		let metadata = request.metadata.clone();
-		self.dispatch_unit_endpoint(provider, model, metadata, self.router.route_ocr(request), |response| {
+		self.dispatch_unit_endpoint(model, metadata, self.router.route_ocr(request), |response| {
 			(response.usage.clone(), response.provider_cost)
 		})
 		.await
@@ -336,10 +335,9 @@ impl OmniferenceService {
 	/// Answers decision questions (OpenAI decisions or System One); output is free, so only input
 	/// tokens are recorded.
 	pub async fn decision(&self, request: crate::types::DecisionRequestIR) -> Result<crate::types::DecisionResponse, crate::adapters::InferenceError> {
-		let provider = request.model.provider.clone();
-		let model = request.model.model_id.clone();
+		let model = request.model.clone();
 		let metadata = request.metadata.clone();
-		self.dispatch_unit_endpoint(provider, model, metadata, self.router.route_decision(request), |response| {
+		self.dispatch_unit_endpoint(model, metadata, self.router.route_decision(request), |response| {
 			(response.usage.clone(), response.provider_cost)
 		})
 		.await
@@ -349,7 +347,7 @@ impl OmniferenceService {
 	/// fails or is dropped (see [`Self::speech`]).
 	pub async fn transcription(&self, request: crate::types::TranscriptionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
 		let recorder = self
-			.unit_usage_recorder(&request.model.provider, &request.model.model_id, request.metadata.clone())
+			.unit_usage_recorder(&request.model.provider, &request.model.model_id, request.model.source_model.as_deref(), request.metadata.clone())
 			.await;
 		let response = self
 			.router
@@ -364,7 +362,7 @@ impl OmniferenceService {
 	/// dropped (`Dropped`), like `CostMiddleware`.
 	pub async fn speech(&self, request: crate::types::SpeechRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
 		let recorder = self
-			.unit_usage_recorder(&request.model.provider, &request.model.model_id, request.metadata.clone())
+			.unit_usage_recorder(&request.model.provider, &request.model.model_id, request.model.source_model.as_deref(), request.metadata.clone())
 			.await;
 		let usage = crate::catalog::UsageBreakdown {
 			input_characters: request.input.chars().count() as u64,
@@ -375,10 +373,9 @@ impl OmniferenceService {
 	}
 
 	pub async fn moderation(&self, request: crate::types::ModerationRequestIR) -> Result<crate::types::ModerationResponse, crate::adapters::InferenceError> {
-		let provider = request.model.provider.clone();
-		let model = request.model.model_id.clone();
+		let model = request.model.clone();
 		let metadata = request.metadata.clone();
-		self.dispatch_unit_endpoint(provider, model, metadata, self.router.route_moderation(request), |response| {
+		self.dispatch_unit_endpoint(model, metadata, self.router.route_moderation(request), |response| {
 			(response.usage.clone(), response.provider_cost)
 		})
 		.await
@@ -387,7 +384,7 @@ impl OmniferenceService {
 	/// Completes text or fills in the middle; the body is relayed as sent and usage recorded like [`Self::speech`].
 	pub async fn completion(&self, request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
 		let recorder = self
-			.unit_usage_recorder(&request.model.provider, &request.model.model_id, request.metadata.clone())
+			.unit_usage_recorder(&request.model.provider, &request.model.model_id, request.model.source_model.as_deref(), request.metadata.clone())
 			.await;
 		let response = self
 			.router
@@ -408,13 +405,19 @@ impl OmniferenceService {
 		started_at: std::time::SystemTime,
 		metadata: std::collections::BTreeMap<String, String>,
 	) {
-		let mut recorder = self.unit_usage_recorder(provider, model, metadata).await;
+		let mut recorder = self.unit_usage_recorder(provider, model, None, metadata).await;
 		recorder.started_at = started_at;
 		recorder.record(usage, provider_cost, crate::middleware::cost::CostFinalization::Done);
 	}
 
-	/// Looks up pricing up front so usage can be recorded later without awaiting, including from `Drop`.
-	async fn unit_usage_recorder(&self, provider: &ProviderConfig, model: &str, metadata: std::collections::BTreeMap<String, String>) -> UnitUsageRecorder {
+	/// `source_model` prices a model the catalog does not know, such as an inference profile. Pricing is looked up first so usage can be recorded later without awaiting, including from `Drop`.
+	async fn unit_usage_recorder(
+		&self,
+		provider: &ProviderConfig,
+		model: &str,
+		source_model: Option<&str>,
+		metadata: std::collections::BTreeMap<String, String>,
+	) -> UnitUsageRecorder {
 		let native = if provider.endpoint.options.models.is_some() {
 			model
 		} else {
@@ -422,7 +425,7 @@ impl OmniferenceService {
 		};
 		UnitUsageRecorder {
 			sink: self.cost_sink.clone(),
-			pricing: self.catalog.effective_pricing(provider, native).await,
+			pricing: self.catalog.lookup_serving_pricing(provider, native, source_model).await.into_pricing(),
 			provider: provider.name.clone(),
 			model: model.to_string(),
 			started_at: std::time::SystemTime::now(),

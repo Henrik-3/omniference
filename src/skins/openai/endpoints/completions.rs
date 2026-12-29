@@ -1,7 +1,7 @@
 use super::audio::relay;
 use crate::skins::common::context::{Metadata, SkinContext, request_metadata};
 use crate::skins::common::dispatch_non_chat;
-use crate::types::{CompletionOperation, CompletionRequestIR, EmbeddingInput, ModelOperation, ModelRef};
+use crate::types::{CompletionOperation, CompletionRequestIR, ModelOperation, ModelRef};
 use axum::extract::State;
 use axum::response::Response;
 use serde::Deserialize;
@@ -15,7 +15,7 @@ pub struct OpenAICompletionsSkin;
 #[derive(Deserialize)]
 struct CompletionFields {
 	#[serde(default)]
-	prompt: Option<EmbeddingInput>,
+	prompt: Value,
 	#[serde(default)]
 	suffix: Option<String>,
 	#[serde(default)]
@@ -29,7 +29,8 @@ impl OpenAICompletionsSkin {
 		Ok(CompletionRequestIR {
 			model,
 			operation,
-			prompt: fields.prompt,
+			// llama.cpp also takes token IDs mixed with text, and objects: such a prompt goes out as it came.
+			prompt: serde_json::from_value(fields.prompt).ok(),
 			suffix: fields.suffix,
 			stream: fields.stream.unwrap_or(false),
 			raw_request: Some(body),
