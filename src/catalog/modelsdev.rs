@@ -197,7 +197,7 @@ fn video_rates(cost: &Value) -> Vec<super::schema::VideoRate> {
 				match name.as_str() {
 					"resolution" => {
 						let wanted = condition.get("in").and_then(Value::as_array).cloned().or_else(|| Some(vec![condition.get("equals")?.clone()]))?;
-						resolutions = wanted.iter().map(|value| Some(Some(value.as_str()?.to_ascii_lowercase()))).collect::<Option<_>>()?;
+						resolutions = wanted.iter().map(|value| Some(Some(crate::adapters::common::video::resolution_name(value.as_str()?)))).collect::<Option<_>>()?;
 					}
 					"generate_audio" => audio = Some(condition.get("equals")?.as_bool()?),
 					_ => return None,

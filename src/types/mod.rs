@@ -459,8 +459,9 @@ impl ModelOperation {
 	}
 }
 
-/// `Decision` is not among them: like image generation, it is added to models that also chat (gpt-6-luna).
-const NON_CHAT_KINDS: [ModelCapabilities; 8] = [
+/// `Decision` and `VideoGeneration` are not among them: like image generation, they are added to models that also chat
+/// (gpt-6-luna, Gemini Omni).
+const NON_CHAT_KINDS: [ModelCapabilities; 7] = [
 	ModelCapabilities::Embeddings,
 	ModelCapabilities::SpeechToText,
 	ModelCapabilities::TextToSpeech,
@@ -468,7 +469,6 @@ const NON_CHAT_KINDS: [ModelCapabilities; 8] = [
 	ModelCapabilities::SystemOne,
 	ModelCapabilities::Ocr,
 	ModelCapabilities::Moderation,
-	ModelCapabilities::VideoGeneration,
 ];
 
 /// Values of [`DiscoveredModel::model_type`]: the models.dev `type` names, plus omniference's own
@@ -519,7 +519,8 @@ impl DiscoveredModel {
 		let image = has(&ModelCapabilities::ImageGeneration) || has(&ModelCapabilities::ImageEditing);
 		let chat = has(&ModelCapabilities::Tools) || has(&ModelCapabilities::Reasoning);
 		let decision = has(&ModelCapabilities::Decision);
-		let unknown = !non_chat && !image && !chat && !decision;
+		let video = has(&ModelCapabilities::VideoGeneration);
+		let unknown = !non_chat && !image && !chat && !decision && !video;
 		match operation {
 			ModelOperation::Chat | ModelOperation::Completion => !non_chat && (chat || !decision) && self.output_modalities.contains(&Modality::Text),
 			ModelOperation::Embeddings => unknown || has(&ModelCapabilities::Embeddings),
@@ -530,7 +531,7 @@ impl DiscoveredModel {
 			ModelOperation::Rerank => unknown || has(&ModelCapabilities::Rerank),
 			ModelOperation::Decision => unknown || decision || has(&ModelCapabilities::SystemOne),
 			ModelOperation::Ocr => unknown || has(&ModelCapabilities::Ocr),
-			ModelOperation::VideoGeneration => unknown || has(&ModelCapabilities::VideoGeneration),
+			ModelOperation::VideoGeneration => unknown || video,
 			ModelOperation::Moderation => unknown || has(&ModelCapabilities::Moderation),
 		}
 	}

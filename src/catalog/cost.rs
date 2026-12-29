@@ -389,7 +389,12 @@ pub fn compute(pricing: Option<&ModelPricing>, usage: &UsageBreakdown, started_a
 		0.0
 	};
 	let video = match &usage.video {
-		Some(video) => video.seconds * rates.optional.video_second(video).ok_or(CostSkip::MissingRate { class: "per_video_second" })?,
+		Some(video) => match rates.optional.video_second(video) {
+			Some(rate) => video.seconds * rate,
+			// A model priced per video alone; the length is informational.
+			None if rates.optional.per_request.is_some() && rates.optional.video_rates.is_empty() => 0.0,
+			None => return Err(CostSkip::MissingRate { class: "per_video_second" }),
+		},
 		None => 0.0,
 	};
 	// Unit charges are input-side, so they count toward the prompt cost. A request fee is optional

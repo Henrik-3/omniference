@@ -34,13 +34,18 @@ pub(crate) fn usage(created: &Value, finished: &Value) -> Option<VideoUsage> {
 	let seconds = ["/usage/duration_seconds", "/seconds", "/duration"].into_iter().find_map(|pointer| number(field(pointer)?))?;
 	let resolution = field("/resolution")
 		.and_then(Value::as_str)
-		.map(normalized)
+		.map(resolution_name)
 		.or_else(|| resolution(field("/size")?.as_str()?));
 	Some(VideoUsage {
 		seconds,
 		resolution,
 		audio: field("/generate_audio").and_then(Value::as_bool),
 	})
+}
+
+/// The name a resolution is priced under, from any name or `WIDTHxHEIGHT`.
+pub(crate) fn resolution_name(text: &str) -> String {
+	resolution(text).unwrap_or_else(|| normalized(text))
 }
 
 fn normalized(resolution: &str) -> String {
@@ -67,13 +72,36 @@ pub(crate) fn dimensions(size: &str) -> Option<(u32, u32)> {
 	Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
 }
 
-/// The URL in an `input_reference`: a URL, an object with an `image_url`, or that object as a form's text.
-pub(crate) fn reference_url(reference: &Value) -> Option<String> {
+const REFERENCE: &str = "input_reference";
+
+/// The URL a client's `input_reference` names: a URL, an object with an `image_url`, that object as a form's text, or
+/// its field as a form's `input_reference[image_url]`. `None` for a reference of another kind, such as a file ID.
+pub(crate) fn reference_url(fields: &Map<String, Value>) -> Option<String> {
 	let object = |value: &Value| Some(value.get("image_url")?.as_str()?.to_string());
-	match reference {
-		Value::String(text) => serde_json::from_str(text).ok().as_ref().and_then(object).or_else(|| Some(text.clone())),
-		reference => object(reference),
+	match fields.get(REFERENCE).filter(|reference| !reference.is_null()) {
+		Some(Value::String(text)) => match serde_json::from_str::<Value>(text) {
+			Ok(parsed) if parsed.is_object() => object(&parsed),
+			_ => Some(text.clone()),
+		},
+		Some(reference) => object(reference),
+		None => Some(fields.get("input_reference[image_url]")?.as_str()?.to_string()),
 	}
+}
+
+/// Removes every spelling of `input_reference`; `true` when one was set.
+pub(crate) fn remove_reference(fields: &mut Map<String, Value>) -> bool {
+	let before = fields.len();
+	let nulls = fields.get(REFERENCE).is_some_and(Value::is_null);
+	fields.retain(|name, _| name != REFERENCE && !name.starts_with("input_reference["));
+	before - fields.len() > usize::from(nulls)
+}
+
+/// Removes the raw `input_reference` for a provider that takes only `input`, and refuses one that `input` does not hold.
+pub(crate) fn take_reference(fields: &mut Map<String, Value>, input: Option<&VideoInput>) -> Result<(), AdapterError> {
+	if remove_reference(fields) && input.is_none() {
+		return Err(AdapterError::invalid("this provider takes `input_reference` only as an uploaded image or an `image_url`"));
+	}
+	Ok(())
 }
 
 /// Turns the text a form carries for `names` back into JSON, for providers that take only that.

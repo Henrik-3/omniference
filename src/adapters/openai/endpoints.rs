@@ -7,7 +7,7 @@ use crate::adapters::{
 			send_with_timeout, shared_http_client, vendor_headers,
 		},
 		upstream::{EndpointRedactor, is_error_value},
-		video::reference_url,
+		video::{reference_url, remove_reference},
 	},
 };
 use crate::catalog::UsageBreakdown;
@@ -800,7 +800,8 @@ pub(crate) async fn video(request: VideoRequestIR) -> Result<VideoJob, AdapterEr
 	let file = match input {
 		Some(VideoInput::File(file)) => Some(file_part(file, "input_reference".to_string())?),
 		Some(VideoInput::Url(url)) => {
-			if fields.get("input_reference").and_then(reference_url).as_ref() != Some(&url) {
+			if reference_url(&fields).as_ref() != Some(&url) {
+				remove_reference(&mut fields);
 				fields.insert("input_reference".into(), json!({"image_url": url}));
 			}
 			None

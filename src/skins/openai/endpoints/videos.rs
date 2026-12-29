@@ -22,8 +22,6 @@ struct VideoFields {
 	seconds: Option<u32>,
 	#[serde(default)]
 	size: Option<String>,
-	#[serde(default)]
-	input_reference: Option<Value>,
 }
 
 impl OpenAIVideosSkin {
@@ -31,14 +29,8 @@ impl OpenAIVideosSkin {
 	/// one), into the IR for an already resolved `model`.
 	pub fn external_to_ir(body: Map<String, Value>, form: Option<Option<ImageInput>>, model: ModelRef) -> Result<VideoRequestIR, SkinInputError> {
 		let fields: VideoFields = serde_json::from_value(Value::Object(body.clone()))?;
-		let url = match &fields.input_reference {
-			None | Some(Value::Null) => None,
-			Some(reference) => {
-				let url = crate::adapters::common::video::reference_url(reference);
-				let url = url.ok_or_else(|| SkinInputError::Invalid("Invalid 'input_reference': expected an uploaded image or an 'image_url'.".into()))?;
-				Some(VideoInput::Url(url))
-			}
-		};
+		// A reference of another kind stays in the raw request for servers that know it; the other adapters refuse it.
+		let url = crate::adapters::common::video::reference_url(&body).map(VideoInput::Url);
 		let is_form = form.is_some();
 		Ok(VideoRequestIR {
 			model,

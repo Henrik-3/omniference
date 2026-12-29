@@ -2,7 +2,7 @@
 
 use crate::adapters::{
 	AdapterError,
-	common::video::{input_url, object, parse_form_fields, response, unsupported_call, video_index},
+	common::video::{input_url, object, parse_form_fields, response, take_reference, unsupported_call, video_index},
 	openai::endpoints::{send, stored, video_job},
 };
 use crate::types::{ByteStreamResponse, Protocol, ProviderConfig, StoredCall, VideoJob, VideoRequestIR};
@@ -18,7 +18,7 @@ pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterE
 		parse_form_fields(&mut body, &["generate_audio", "seed", "duration", "provider", "frame_images", "input_references"]);
 	}
 	body.remove("seconds");
-	body.remove("input_reference");
+	take_reference(&mut body, request.input.as_ref())?;
 	body.insert("model".into(), json!(request.model.model_id));
 	body.insert("prompt".into(), json!(request.prompt));
 	if let Some(seconds) = request.seconds {

@@ -7,7 +7,7 @@ use omniference::middleware::cost::{CostFinalization, CostRecord, CostSink};
 use omniference::server::OmniferenceServer;
 use omniference::service::OmniferenceService;
 use omniference::stream::CostDetails;
-use omniference::types::{ModelCapabilities, Protocol, ProviderConfig, ProviderEndpoint, ProviderKind, StoredCall, VideoJob};
+use omniference::types::{ModelCapabilities, ModelOperation, Protocol, ProviderConfig, ProviderEndpoint, ProviderKind, StoredCall, VideoJob};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -134,6 +134,10 @@ async fn forms_keep_references_and_repeated_fields_and_refuse_files_they_cannot_
 	json_of(&call(&app, "POST", "/v1/videos", Some(body)).await);
 	assert_eq!(upstream.requests_to("/v1/videos").pop().unwrap().json["input_reference"], "https://example.com/a.png");
 
+	let body = json!({"model": "up/wan-2", "prompt": "a", "input_reference": {"file_id": "file-1"}});
+	json_of(&call(&app, "POST", "/v1/videos", Some(body)).await);
+	assert_eq!(upstream.requests_to("/v1/videos").pop().unwrap().json["input_reference"], json!({"file_id": "file-1"}));
+
 	let sent = upstream.requests().len();
 	let file = |name: &str| format!("--B\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\nPNG\r\n");
 	for files in [file("reference_video"), file("input_reference") + &file("input_reference")] {
@@ -162,6 +166,16 @@ async fn openrouter_gets_typed_form_fields_both_frames_and_the_wanted_video() {
 	let frames = upstream.requests_to("/v1/videos").pop().unwrap().json["frame_images"].clone();
 	assert_eq!((&frames[0]["frame_type"], &frames[1]["frame_type"]), (&json!("last_frame"), &json!("first_frame")));
 	assert_eq!(call(&app, "POST", "/v1/videos", Some(body("first_frame"))).await.0, StatusCode::BAD_REQUEST);
+
+	let (status, _) = send_form(&app, &[("model", "up/google/veo-3.1"), ("prompt", "a"), ("input_reference[image_url]", "https://example.com/a.png")]).await;
+	assert_eq!(status, StatusCode::OK);
+	let sent = upstream.requests_to("/v1/videos").pop().unwrap().json;
+	assert_eq!(sent["frame_images"][0]["image_url"]["url"], "https://example.com/a.png");
+	assert!(sent.get("input_reference[image_url]").is_none());
+	for (name, reference) in [("input_reference", "{\"file_id\":\"file-1\"}"), ("input_reference[file_id]", "file-1")] {
+		let (status, _) = send_form(&app, &[("model", "up/google/veo-3.1"), ("prompt", "a"), (name, reference)]).await;
+		assert_eq!(status, StatusCode::BAD_REQUEST, "{name}");
+	}
 
 	assert_eq!(call(&app, "GET", "/v1/videos/gen-1/content?index=1&variant=video", None).await.2, b"SECOND");
 	assert_eq!(call(&app, "GET", "/v1/videos/gen-1/content?quality=low", None).await.0, StatusCode::BAD_REQUEST);
@@ -288,6 +302,7 @@ async fn veo_operations_become_video_jobs() {
 	assert_eq!(call(&app, "GET", &format!("{uri}/content?index=1"), None).await.0, StatusCode::BAD_REQUEST);
 	for refused in [
 		json!({"fps": 60}),
+		json!({"input_reference": {"file_id": "file-1"}}),
 		json!({"size": "1080x1080"}),
 		json!({"size": "1280x720", "aspect_ratio": "9:16"}),
 		json!({"generate_audio": 0}),
@@ -336,6 +351,8 @@ async fn the_catalog_prices_videos_by_resolution_and_sound() {
 	let mut unpriced = pricing.clone();
 	(unpriced.optional.per_video_second, unpriced.optional.video_rates) = (None, Vec::new());
 	assert!(compute_cost(Some(&unpriced), &usage, SystemTime::now(), None).is_err(), "a video without a rate is not free");
+	unpriced.optional.per_request = Some(0.5);
+	assert_eq!(compute_cost(Some(&unpriced), &UsageBreakdown { requests: 1, ..usage }, SystemTime::now(), None).unwrap().total, 0.5);
 }
 
 #[tokio::test]
@@ -348,4 +365,22 @@ async fn grouped_conditions_in_the_catalog_price_videos_too_and_bad_rates_are_re
 	assert_eq!(pricing.optional.video_second(&video), Some(0.6));
 	pricing.optional.video_rates[0].per_second = -1.0;
 	assert!(pricing.validate().is_err());
+
+	gateway.catalog_provider_slug = Some("deepinfra".into());
+	let pricing = catalog.lookup(&gateway, "Lightricks/LTX-2.3-Pro", None).await.unwrap().pricing.unwrap();
+	let video = VideoUsage { seconds: 1.0, resolution: Some("4k".into()), audio: None };
+	assert_eq!(pricing.optional.video_second(&video), Some(0.32), "listed as 3840x2160");
+}
+
+#[tokio::test]
+async fn a_model_that_writes_text_and_video_still_chats() {
+	let upstream = FakeUpstream::always(Reply::json(json!({"data": [{"id": "google/gemini-omni-1.2-flash"}, {"id": "google/veo-3.1"}]}))).await;
+	let mut kilo = provider(ProviderKind::OpenAICompat, upstream.base_url(), "unused");
+	kilo.catalog_provider_slug = Some("kilo".into());
+	kilo.endpoint.options.models = None;
+	let service = OmniferenceService::new();
+	service.provider_manager().write().await.register_provider(kilo);
+	let models = service.discover_models_report().await.unwrap().models;
+	let omni = models.iter().find(|model| model.id.ends_with("gemini-omni-1.2-flash")).unwrap();
+	assert!(omni.supports(ModelOperation::Chat) && omni.supports(ModelOperation::VideoGeneration), "{omni:?}");
 }

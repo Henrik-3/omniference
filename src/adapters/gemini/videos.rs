@@ -3,7 +3,7 @@
 
 use crate::adapters::{
 	AdapterError,
-	common::video::{dimensions, input_url, object, parse_form_fields, resolution, response, unsupported_call, video_index},
+	common::video::{dimensions, input_url, object, parse_form_fields, resolution, response, take_reference, unsupported_call, video_index},
 	openai::endpoints::{send_to, video_job},
 };
 use crate::types::{ByteStreamResponse, Protocol, ProviderConfig, StoredCall, VideoJob, VideoRequestIR};
@@ -85,8 +85,9 @@ pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterE
 	if request.form {
 		parse_form_fields(&mut fields, &["seed", "generate_audio"]);
 	}
+	take_reference(&mut fields, request.input.as_ref())?;
 	let mut take = |name: &str| fields.remove(name).filter(|value| !value.is_null());
-	for known in ["model", "prompt", "seconds", "size", "input_reference", "user"] {
+	for known in ["model", "prompt", "seconds", "size", "user"] {
 		take(known);
 	}
 	let resolution = match (take("resolution"), &request.size) {
