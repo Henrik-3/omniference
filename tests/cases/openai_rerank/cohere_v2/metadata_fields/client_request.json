@@ -75,6 +75,18 @@
 				"type": "url",
 				"url": "https://a.example/r.pdf"
 			}
+		},
+		{
+			"title": "Clip",
+			"type": "video",
+			"data": "holiday"
+		},
+		{
+			"text": "",
+			"title": "Washington, D.C."
+		},
+		{
+			"text": ""
 		}
 	],
 	"rank_fields": []

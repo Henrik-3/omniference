@@ -1,0 +1,11 @@
+{
+	"model": "rerank-v5.0-pro",
+	"query": "fox",
+	"documents": [
+		{
+			"type": "file",
+			"mediaType": "application/pdf",
+			"data": "JVBERi0xLjQKJ"
+		}
+	]
+}

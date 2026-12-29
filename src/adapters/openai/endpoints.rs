@@ -131,7 +131,10 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 	};
 	let plain = |value: &Value| content_text(value).or_else(|| value.as_str().map(str::to_string)).unwrap_or_else(|| value.to_string());
 	// A record without a picture may hold an empty `image`.
-	let missing = |name: &str, value: &Value| value.is_null() || (name == "image" && is_blank(value));
+	let missing = |name: &str, value: &Value| value.is_null() || (matches!(name, "image" | "text") && is_blank(value));
+	// A blank `text` still counts when it is all there is to rank.
+	let blank = rank_fields.is_some() || fields.iter().all(|(name, value)| missing(name, value));
+	let missing = |name: &str, value: &Value| if name == "text" && blank { value.is_null() } else { missing(name, value) };
 	let field = |name: &str| fields.get_key_value(name).filter(|(name, value)| !missing(name, value));
 	let ranked: Vec<(&String, &Value)> = match rank_fields {
 		Some(names) => names.iter().filter_map(|name| field(name)).collect(),
@@ -139,7 +142,7 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 	};
 	let whole = rank_fields.is_none() && field("text").is_none();
 	let media = |(name, value): &(&String, &Value)| is_media_field(name, value) || field_holds_media(name, value);
-	if ranked.iter().any(media) || (whole && holds_media(&without_links(fields))) {
+	if ranked.iter().any(media) || (whole && is_media_document(fields)) {
 		return Err(only_text());
 	}
 	match ranked.as_slice() {
@@ -149,11 +152,11 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 	}
 }
 
-/// A record with text of its own names the file it came from as metadata, so it is judged without that link; the file's
-/// own bytes still count.
-fn without_links(fields: &Map<String, Value>) -> Value {
-	const PART: [&str; 14] =
-		["type", "id", "name", "filename", "detail", "format", "mime_type", "mimeType", "media_type", "url", "data", "base64", "bytes", "file_data"];
+/// Whether a whole document is a file. A record with text of its own names the file it came from as metadata, so it is
+/// judged without that link; the file's own bytes still count.
+fn is_media_document(fields: &Map<String, Value>) -> bool {
+	const PART: [&str; 15] =
+		["type", "id", "name", "filename", "detail", "format", "mime_type", "mimeType", "media_type", "mediaType", "url", "data", "base64", "bytes", "file_data"];
 	let link = |name: &str, value: &Value| {
 		matches!(name, "file_id" | "file_uri" | "fileUri") || is_link(value) || (name == "source" && matches!(value["type"].as_str(), Some("url" | "file")))
 	};
@@ -162,9 +165,11 @@ fn without_links(fields: &Map<String, Value>) -> Value {
 	};
 	let mut fields = fields.clone();
 	if fields.iter().any(own_text) {
-		fields.retain(|name, value| !link(name, value));
+		let word = |name: &str, value: &Value| matches!(name, "data" | "base64") && value.as_str().is_some_and(|text| text.len() <= 100 || !is_base64(text));
+		fields.retain(|name, value| !link(name, value) && !word(name, value));
 	}
-	Value::Object(fields)
+	let document = Value::Object(fields);
+	is_part(&document) || holds_media(&document)
 }
 
 fn has_string(value: &Value, text: &str) -> bool {
@@ -250,30 +255,33 @@ fn is_media_part(part: &Value) -> bool {
 	let sourced = has_text(source, &["file_id"]) || matches!(source["type"].as_str(), Some("base64" | "url" | "file"));
 	let named = |field: &str| is_link(&part[field]) || is_file(&part[field]);
 	let uploaded = (kind != "document" && has_text(part, &["file_id", "file_data"])) || (kind != name && named(&format!("{kind}_url")));
-	let inline = MEDIA_FIELDS.contains(&kind) && ["data", "base64"].iter().any(|field| part[*field].as_str().is_some_and(|text| !text.is_empty() && is_base64(text)));
+	let inline = MEDIA_FIELDS.contains(&kind) && ["data", "base64"].iter().any(|field| part[*field].as_str().is_some_and(|text| text.len() > 100 && is_base64(text)));
 	sourced || named(name) || named(kind) || uploaded || inline
+}
+
+/// Whether an item that is a part of a message holds a file, or a list has such an item.
+fn is_part(value: &Value) -> bool {
+	const ABOUT: [&str; 8] = ["type", "text", "detail", "format", "mime_type", "mimeType", "media_type", "mediaType"];
+	match value {
+		Value::Object(fields) => {
+			let kind = fields.get("type").and_then(Value::as_str).unwrap_or_default();
+			let typed = MEDIA_FIELDS.contains(&kind) || matches!(kind, "file" | "document");
+			let bytes = ["data", "base64"].iter().any(|name| value[*name].as_str().is_some_and(|text| !text.is_empty() && is_base64(text)));
+			let source = &value["document"]["source"];
+			let file = has_text(source, &["bytes"]) || source["s3Location"].is_object() || ["fileData", "file_data"].iter().any(|name| has_text(&value[*name], &["file_uri", "fileUri"]));
+			(typed && (bytes || has_text(value, &["url"])))
+				|| file
+				|| (fields.keys().all(|name| MEDIA_FIELDS.contains(&name.as_str()) || ABOUT.contains(&name.as_str())) && fields.iter().any(|(name, value)| is_media_field(name, value)))
+		}
+		Value::Array(items) => items.iter().any(is_part),
+		_ => false,
+	}
 }
 
 /// [`holds_media`] for a field; one that holds the parts of a message may also name media without a `type`, such as
 /// `{"image": …}`, or with a file next to it, such as `{"type": "image", "url": …}`. An item with other fields is a
 /// record, whose links are metadata.
 fn field_holds_media(name: &str, value: &Value) -> bool {
-	fn is_part(value: &Value) -> bool {
-		const ABOUT: [&str; 7] = ["type", "text", "detail", "format", "mime_type", "mimeType", "media_type"];
-		match value {
-			Value::Object(fields) => {
-				let kind = fields.get("type").and_then(Value::as_str).unwrap_or_default();
-				let typed = MEDIA_FIELDS.contains(&kind) || matches!(kind, "file" | "document");
-				let source = &value["document"]["source"];
-				let file = has_text(source, &["bytes"]) || source["s3Location"].is_object() || ["fileData", "file_data"].iter().any(|name| has_text(&value[*name], &["file_uri", "fileUri"]));
-				(typed && has_text(value, &["url", "data", "base64"]))
-					|| file
-					|| (fields.keys().all(|name| MEDIA_FIELDS.contains(&name.as_str()) || ABOUT.contains(&name.as_str())) && fields.iter().any(|(name, value)| is_media_field(name, value)))
-			}
-			Value::Array(items) => items.iter().any(is_part),
-			_ => false,
-		}
-	}
 	let inline = matches!(name, "inline_data" | "inlineData") && has_text(value, &["data"]);
 	inline || holds_media(value) || (matches!(name, "content" | "parts") && is_part(value))
 }
@@ -284,7 +292,7 @@ fn holds_media(value: &Value) -> bool {
 	match value {
 		Value::String(text) => is_data_url(text),
 		Value::Object(fields) => {
-			let mime = ["mime_type", "mimeType", "media_type"].into_iter().find_map(|name| fields.get(name)?.as_str());
+			let mime = ["mime_type", "mimeType", "media_type", "mediaType"].into_iter().find_map(|name| fields.get(name)?.as_str());
 			let inline = mime.is_some_and(is_binary) && has_text(value, &["data", "file_uri", "fileUri"]);
 			inline || is_media_part(value) || fields.iter().any(|(name, value)| field_holds_media(name, value))
 		}
