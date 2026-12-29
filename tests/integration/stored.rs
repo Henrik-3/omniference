@@ -50,6 +50,7 @@ fn provider(name: &str, kind: ProviderKind, base_url: String) -> ProviderConfig 
 
 async fn upstream() -> FakeUpstream {
 	FakeUpstream::start(|request| match request.uri.as_str() {
+		"/v1/responses/kept" => Reply::json(json!({"error": {"message": "Method Not Allowed", "type": "invalid_request_error", "code": null}})).status(StatusCode::METHOD_NOT_ALLOWED),
 		"/v1/responses/absent" => Reply::json(json!({"error": {"message": "No response found with id 'absent'.", "type": "invalid_request_error", "code": null}})).status(StatusCode::NOT_FOUND),
 		"/v1/responses/limited?stream=true&starting_after=7" => Reply::sse(concat!(
 			"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":8}\n\n",
@@ -117,6 +118,8 @@ async fn every_stored_route_is_forwarded_unchanged() {
 	assert_eq!((&error["type"], &error["sequence_number"], &error["code"], &error["message"]), (&json!("error"), &json!(9), &json!("rate_limit_exceeded"), &json!("slow down")));
 	let cancel = &upstream.requests_to("/v1/responses/resp_1/cancel")[0];
 	assert_eq!(cancel.headers.get("content-length").map(|length| length.as_bytes()), Some(b"0".as_slice()));
+	let (status, kept) = call(&app, "DELETE", "/v1/responses/kept", None, None).await;
+	assert!(status == StatusCode::METHOD_NOT_ALLOWED && kept.contains("Method Not Allowed"), "{status} {kept}");
 	let (status, compact) = call(&app, "POST", "/v1/responses/compact", None, Some(json!({}))).await;
 	assert!(status == StatusCode::NOT_FOUND && compact.contains("\"error\""), "{status} {compact}");
 	let (status, refused) = call(&app, "PUT", "/v1/responses/resp_1", None, None).await;
@@ -297,6 +300,8 @@ async fn a_failed_background_response_is_an_error_priced_by_its_source_model() {
 		let record = sink.try_iter().next().unwrap();
 		assert!(record.cost.total > 0.0 && matches!(record.finalization, CostFinalization::Error), "{record:?}");
 	}
+	assert!(service.record_response(&openai, "openai/gpt-5.4", &failed, std::time::SystemTime::now(), BTreeMap::new()).await);
+	assert!(sink.recv().unwrap().cost.total > 0.0, "a model that left the list keeps its price");
 }
 
 #[tokio::test]

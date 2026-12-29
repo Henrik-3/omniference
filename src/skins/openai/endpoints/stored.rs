@@ -1,13 +1,14 @@
 use super::audio::{relay, relay_with};
+use crate::adapters::InferenceError;
 use crate::skins::common::context::SkinContext;
 use crate::skins::SkinErrorHandler;
-use crate::skins::openai::errors::{OpenAIErrorHandler, invalid_body, responses_stream_error_frame};
+use crate::skins::openai::errors::{OpenAIErrorHandler, invalid_body, openai_error_response, responses_stream_error_frame};
 use crate::types::{Protocol, StoredCall};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::extract::rejection::BytesRejection;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 
 /// Names the provider that keeps a stored object, needed when several registered providers could.
 pub const PROVIDER_HEADER: &str = "x-omniference-provider";
@@ -53,6 +54,11 @@ impl OpenAIStoredSkin {
 				responses_stream_error_frame(error, after.map_or(0, |number: i64| number.saturating_add(1)))
 			}),
 			Ok(response) => relay(response),
+			// Final answers about the object, such as a server without delete, which a client would retry as a 502.
+			Err(InferenceError::Provider { http_status: Some(status @ (405 | 409)), code, message, .. }) => {
+				let status = StatusCode::from_u16(status).unwrap_or(StatusCode::CONFLICT);
+				(status, axum::Json(openai_error_response(message, "invalid_request_error", code))).into_response()
+			}
 			Err(error) => ctx.handle_inference_error(&error),
 		}
 	}

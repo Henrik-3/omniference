@@ -12,6 +12,9 @@
 		},
 		"billed_units": {
 			"search_units": 1
+		},
+		"tokens": {
+			"input_tokens": 30
 		}
 	}
 }

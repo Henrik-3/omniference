@@ -585,7 +585,7 @@ fn vendor_paths(config: &ProviderConfig) -> BTreeMap<String, String> {
 		return BTreeMap::new();
 	};
 	let host = base_url_host(&config.endpoint.base_url).unwrap_or_default();
-	if vendor.profile.hosts.is_none() || vendor.profile.host_match(&host).is_some() {
+	if vendor.profile.hosts.as_ref().is_none_or(Vec::is_empty) || vendor.profile.host_match(&host).is_some() {
 		return vendor.profile.paths.clone();
 	}
 	config.profile.as_ref().map(|inline| inline.paths.clone()).unwrap_or_default()
