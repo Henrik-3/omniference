@@ -128,7 +128,7 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 		Some(names) => names.iter().filter_map(|name| field(name)).collect(),
 		None => field("text").map_or_else(|| fields.iter().filter(|(_, value)| !value.is_null()).collect(), |text| vec![text]),
 	};
-	if ranked.iter().any(|(name, value)| *name == "image" || holds_image(value)) {
+	if ranked.iter().any(|(name, value)| matches!(name.as_str(), "image" | "image_url") || holds_image(value)) {
 		return Err(AdapterError::invalid("this rerank provider takes only text documents"));
 	}
 	match ranked.as_slice() {

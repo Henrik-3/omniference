@@ -1,0 +1,5 @@
+{
+	"model": "rerank-v3.5",
+	"query": "fox",
+	"documents": [{"type": "image_url", "image_url": {"url": "https://example.com/fox.png"}}]
+}
