@@ -465,6 +465,9 @@ pub struct VideoJob {
 	/// The cost the provider reported when it took the job, for [`crate::service::OmniferenceService::record_video`].
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub provider_cost: Option<f64>,
+	/// What the request asked for (`seconds`, `size`, `resolution`, `generate_audio`), as far as a reply may leave it out.
+	#[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+	pub requested: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A call on an object the provider keeps: a stored response, a conversation or its items, a video job. It names no model, only the
@@ -495,9 +498,12 @@ impl StoredCall {
 		let reads_response = self.protocol == crate::types::Protocol::StoredResponses && self.method == axum::http::Method::GET && self.path.len() == 1;
 		let asked = reads_response
 			&& self.query.as_deref().is_some_and(|query| {
-			let flag = |pair: &str| pair.strip_prefix("stream=").map(str::to_ascii_lowercase);
-			query.split('&').filter_map(flag).any(|value| matches!(value.as_str(), "true" | "1" | "yes" | "on" | "t" | "y"))
-		});
+				let flag = |pair: &str| pair.strip_prefix("stream=").map(str::to_ascii_lowercase);
+				query
+					.split('&')
+					.filter_map(flag)
+					.any(|value| matches!(value.as_str(), "true" | "1" | "yes" | "on" | "t" | "y"))
+			});
 		self.is_video_download() || asked
 	}
 }

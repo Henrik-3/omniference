@@ -10,18 +10,17 @@ use omniference::stream::CostDetails;
 use omniference::types::{ModelCapabilities, ModelOperation, Protocol, ProviderConfig, ProviderEndpoint, ProviderKind, StoredCall, VideoJob};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, mpsc};
 use std::time::SystemTime;
 use tower::ServiceExt;
 
-#[derive(Default)]
-struct RecordingSink(Mutex<Vec<CostRecord>>);
+struct RecordingSink(mpsc::Sender<CostRecord>);
 
 impl CostSink for RecordingSink {
 	fn record(&self, _provider: &str, _model: &str, _cost: &CostDetails, _finalization: CostFinalization) {}
 
 	fn record_with_context(&self, record: &CostRecord) {
-		self.0.lock().unwrap().push(record.clone());
+		self.0.send(record.clone()).unwrap();
 	}
 }
 
@@ -51,13 +50,13 @@ fn provider(kind: ProviderKind, base_url: String, model: &str) -> ProviderConfig
 	}
 }
 
-async fn app(config: ProviderConfig) -> (axum::Router, OmniferenceService, Arc<RecordingSink>) {
-	let sink = Arc::new(RecordingSink::default());
-	let service = OmniferenceService::with_cost_sink(sink.clone());
+async fn app(config: ProviderConfig) -> (axum::Router, OmniferenceService, mpsc::Receiver<CostRecord>) {
+	let (sink, records) = mpsc::channel();
+	let service = OmniferenceService::with_cost_sink(Arc::new(RecordingSink(sink)));
 	service.provider_manager().write().await.register_provider(config);
 	let report = service.discover_models_report().await.unwrap();
 	assert!(report.failures.is_empty(), "{:?}", report.failures);
-	(OmniferenceServer::with_service(service.clone()).app(), service, sink)
+	(OmniferenceServer::with_service(service.clone()).app(), service, records)
 }
 
 async fn call(app: &axum::Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, String, Vec<u8>) {
@@ -71,7 +70,7 @@ async fn call(app: &axum::Router, method: &str, uri: &str, body: Option<Value>) 
 }
 
 fn job(raw: &Value) -> VideoJob {
-	VideoJob { id: raw["id"].as_str().unwrap().to_string(), raw: raw.clone(), provider_cost: None }
+	VideoJob { id: raw["id"].as_str().unwrap().to_string(), raw: raw.clone(), provider_cost: None, requested: Default::default() }
 }
 
 async fn send_form(app: &axum::Router, parts: &[(&str, &str)]) -> (StatusCode, Vec<u8>) {
@@ -193,7 +192,7 @@ async fn a_videos_cost_is_what_the_provider_reports_else_unknown_without_a_lengt
 	let reported = VideoJob { provider_cost: Some(0.7), ..job(&created) };
 	assert!(service.record_video(&vertex, "veo-3.1-generate-001", (&reported, &finished), SystemTime::now(), BTreeMap::new()).await);
 	assert!(service.record_video(&vertex, "veo-3.1-generate-001", (&job(&created), &finished), SystemTime::now(), BTreeMap::new()).await);
-	let records = sink.0.lock().unwrap();
+	let records: Vec<_> = sink.try_iter().collect();
 	assert!((records[0].cost.total - 3.36).abs() < 1e-9);
 	assert_eq!((records.len(), records[1].cost.total), (2, 0.7), "a video of unknown length has no cost");
 }
@@ -243,7 +242,7 @@ async fn openrouter_jobs_read_like_openais() {
 
 	assert!(!service.record_video(&config, "google/veo-3.1", (&job(&created), &created), SystemTime::now(), BTreeMap::new()).await);
 	assert!(service.record_video(&config, "google/veo-3.1", (&job(&created), &finished), SystemTime::now(), BTreeMap::new()).await);
-	let records = sink.0.lock().unwrap();
+	let records: Vec<_> = sink.try_iter().collect();
 	let video = VideoUsage { seconds: 8.0, resolution: Some("720p".into()), audio: Some(false) };
 	assert_eq!((records.len(), records[0].cost.total, &records[0].usage.video), (1, 3.2, &Some(video)));
 	assert!(matches!(records[0].finalization, CostFinalization::ProviderReported));
@@ -252,13 +251,12 @@ async fn openrouter_jobs_read_like_openais() {
 #[tokio::test]
 async fn veo_operations_become_video_jobs() {
 	let operation = "projects/p/locations/us-central1/publishers/google/models/veo-3.1-generate-001/operations/op-1";
-	let done = Arc::new(Mutex::new(json!({"name": operation})));
-	let reply = Arc::clone(&done);
+	let (done, reply) = tokio::sync::watch::channel(json!({"name": operation}));
 	let mut upstream = FakeUpstream::start(move |request| {
 		if request.path.ends_with(":predictLongRunning") {
 			return Reply::json(json!({"name": operation}));
 		}
-		Reply::json(reply.lock().unwrap().clone())
+		Reply::json(reply.borrow().clone())
 	})
 	.await;
 	let config = provider(ProviderKind::Google, upstream.base_url(), "veo-3.1-generate-001");
@@ -282,7 +280,7 @@ async fn veo_operations_become_video_jobs() {
 	assert_eq!(polled[0].json, json!({"operationName": operation}));
 	assert_eq!(call(&app, "GET", &format!("{uri}/content"), None).await.0, StatusCode::BAD_REQUEST);
 
-	*done.lock().unwrap() = json!({"name": operation, "done": true, "response": {"raiMediaFilteredCount": 0, "videos": [{"bytesBase64Encoded": "TVA0", "mimeType": "video/mp4"}]}});
+	done.send_replace(json!({"name": operation, "done": true, "response": {"raiMediaFilteredCount": 0, "videos": [{"bytesBase64Encoded": "TVA0", "mimeType": "video/mp4"}]}}));
 	let finished = json_of(&call(&app, "GET", &uri, None).await);
 	assert_eq!((&finished["status"], &finished["id"]), (&json!("completed"), &json!(id)));
 	assert!(finished.get("bytesBase64Encoded").is_none());
@@ -291,11 +289,11 @@ async fn veo_operations_become_video_jobs() {
 
 	let registered = service.get_provider("up").await.unwrap();
 	assert!(service.record_video(&registered, "veo-3.1-generate-001", (&job(&created), &finished), SystemTime::now(), BTreeMap::new()).await);
-	assert!((sink.0.lock().unwrap()[0].cost.total - 6.0 * 0.2).abs() < 1e-9, "1080p without sound");
+	assert!((sink.recv().unwrap().cost.total - 6.0 * 0.2).abs() < 1e-9, "1080p without sound");
 
-	*done.lock().unwrap() = json!({"name": operation, "done": true, "response": {"raiMediaFilteredCount": 1}});
+	done.send_replace(json!({"name": operation, "done": true, "response": {"raiMediaFilteredCount": 1}}));
 	assert_eq!(json_of(&call(&app, "GET", &uri, None).await)["error"]["code"], "content_filter");
-	*done.lock().unwrap() = json!({"name": operation, "done": true, "error": {"code": 3, "message": "bad prompt"}});
+	done.send_replace(json!({"name": operation, "done": true, "error": {"code": 3, "message": "bad prompt"}}));
 	assert_eq!(json_of(&call(&app, "GET", &uri, None).await)["error"]["message"], "bad prompt");
 
 	assert_eq!(call(&app, "GET", "/v1/videos/video_bm90IGpzb24", None).await.0, StatusCode::BAD_REQUEST);
@@ -305,6 +303,7 @@ async fn veo_operations_become_video_jobs() {
 		json!({"input_reference": {"file_id": "file-1"}}),
 		json!({"size": "1080x1080"}),
 		json!({"size": "1280x720", "aspect_ratio": "9:16"}),
+		json!({"size": "1280x720", "resolution": "4k"}),
 		json!({"generate_audio": 0}),
 	] {
 		let mut body = json!({"model": "up/veo-3.1-generate-001", "prompt": "a cat"});
@@ -313,6 +312,26 @@ async fn veo_operations_become_video_jobs() {
 	}
 	let padded = json!({"model": "up/veo-3.1-generate-001", "prompt": "a cat", "size": "1920x1088"});
 	assert_eq!(json_of(&call(&app, "POST", "/v1/videos", Some(padded)).await)["resolution"], "1080p");
+}
+
+#[tokio::test]
+async fn what_a_reply_leaves_out_is_priced_as_asked_and_its_error_is_redacted() {
+	let mut upstream = FakeUpstream::always(Reply::json(json!({"id": "video_1", "status": "queued", "error": {"message": "refused sk-secret-key"}}))).await;
+	let mut config = provider(ProviderKind::OpenAICompat, upstream.base_url(), "Wan-AI/HappyWan");
+	config.catalog_provider_slug = Some("deepinfra".into());
+	config.endpoint.api_key = Some("sk-secret-key".into());
+	let (app, service, sink) = app(config.clone()).await;
+	let (status, _, body) = call(&app, "POST", "/v1/videos", Some(json!({"model": "up/Wan-AI/HappyWan", "prompt": "a", "seconds": 5, "resolution": "720P"}))).await;
+	assert_eq!(status, StatusCode::OK);
+	let body = String::from_utf8(body).unwrap();
+	assert!(body.contains("refused") && !body.contains("sk-secret-key") && !body.contains("requested"), "{body}");
+	assert_eq!(upstream.requests_to("/v1/videos").len(), 1);
+
+	let model = omniference::skins::SkinContext::with_service(service.clone()).resolve_model_ref("up/Wan-AI/HappyWan").await.unwrap();
+	let request = serde_json::from_value(json!({"model": model, "prompt": "a", "raw_request": {"seconds": "5", "resolution": "720P"}}));
+	let created = service.video(request.unwrap()).await.unwrap();
+	assert!(service.record_video(&config, "Wan-AI/HappyWan", (&created, &json!({"status": "completed"})), SystemTime::now(), BTreeMap::new()).await);
+	assert!((sink.recv().unwrap().cost.total - 5.0 * 0.14).abs() < 1e-9);
 }
 
 #[tokio::test]
@@ -365,6 +384,14 @@ async fn grouped_conditions_in_the_catalog_price_videos_too_and_bad_rates_are_re
 	assert_eq!(pricing.optional.video_second(&video), Some(0.6));
 	pricing.optional.video_rates[0].per_second = -1.0;
 	assert!(pricing.validate().is_err());
+
+	let second = async |model: &str, resolution: Option<&str>, audio: Option<bool>| {
+		let pricing = catalog.lookup(&gateway, model, None).await.unwrap().pricing.unwrap();
+		pricing.optional.video_second(&VideoUsage { seconds: 1.0, resolution: resolution.map(str::to_string), audio }).unwrap()
+	};
+	assert_eq!(second("google/veo-3.1", Some("4k"), None).await, 0.6, "sound nobody mentioned counts as sound");
+	assert_eq!(second("klingai/kling-v3", None, None).await, 0.168);
+	assert_eq!(second("bytedance/seedance-2.0", Some("4k"), None).await, 0.78, "listed for requests without an input video");
 
 	gateway.catalog_provider_slug = Some("deepinfra".into());
 	let pricing = catalog.lookup(&gateway, "Lightricks/LTX-2.3-Pro", None).await.unwrap().pricing.unwrap();

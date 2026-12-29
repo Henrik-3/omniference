@@ -24,6 +24,9 @@ pub fn veo(project: &str, location: &str, mut models: Vec<ConfiguredModel>, auth
 		if model.capabilities.is_empty() {
 			model.capabilities.push(crate::ModelCapabilities::VideoGeneration);
 		}
+		if model.output_modalities.is_empty() {
+			model.output_modalities.push(crate::Modality::Video);
+		}
 	}
 	endpoint.kind = ProviderKind::Google;
 	endpoint.paths = [("/v1/videos".into(), format!("/v1/projects/{project}/locations/{location}/publishers/google/models"))].into();

@@ -3,7 +3,7 @@
 
 use crate::adapters::{
 	AdapterError,
-	common::video::{dimensions, input_url, object, parse_form_fields, resolution, response, take_reference, unsupported_call, video_index},
+	common::video::{dimensions, input_url, object, parse_form_fields, resolution as resolution_of, resolution_name, response, take_reference, unsupported_call, video_index},
 	openai::endpoints::{send_to, video_job},
 };
 use crate::types::{ByteStreamResponse, Protocol, ProviderConfig, StoredCall, VideoJob, VideoRequestIR};
@@ -92,9 +92,12 @@ pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterE
 	}
 	let resolution = match (take("resolution"), &request.size) {
 		(Some(value), _) => value.as_str().unwrap_or_default().to_ascii_lowercase(),
-		(None, Some(size)) => resolution(size).ok_or_else(|| AdapterError::invalid("`size` must be WIDTHxHEIGHT"))?,
+		(None, Some(size)) => resolution_of(size).ok_or_else(|| AdapterError::invalid("`size` must be WIDTHxHEIGHT"))?,
 		(None, None) => "720p".to_string(),
 	};
+	if request.size.as_deref().and_then(resolution_of).is_some_and(|sized| sized != resolution_name(&resolution)) {
+		return Err(AdapterError::invalid("`size` and `resolution` ask for different resolutions"));
+	}
 	let sized = request.size.as_deref().map(aspect_ratio).transpose()?;
 	let ratio = match (take("aspect_ratio"), sized) {
 		(Some(ratio), Some(sized)) if ratio != sized => return Err(AdapterError::invalid("`size` and `aspect_ratio` ask for different shapes")),

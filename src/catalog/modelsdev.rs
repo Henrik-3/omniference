@@ -177,7 +177,7 @@ fn v2_cost(cost: &Value) -> RawCost {
 }
 
 /// Overrides of the price per generated second whose conditions are only resolution and sound.
-// shortcut: overrides by `mode`, `duration` or an input video are skipped, so such requests are priced at the base rate;
+// shortcut: overrides by `mode`, `duration` or with an input video are skipped, so such requests are priced at the base rate;
 // read them when requests of those models carry the same fields.
 fn video_rates(cost: &Value) -> Vec<super::schema::VideoRate> {
 	let overrides = cost
@@ -199,6 +199,8 @@ fn video_rates(cost: &Value) -> Vec<super::schema::VideoRate> {
 						let wanted = condition.get("in").and_then(Value::as_array).cloned().or_else(|| Some(vec![condition.get("equals")?.clone()]))?;
 						resolutions = wanted.iter().map(|value| Some(Some(crate::adapters::common::video::resolution_name(value.as_str()?)))).collect::<Option<_>>()?;
 					}
+					// `/v1/videos` has no field for an input video.
+					"input_video" if condition.get("equals") == Some(&Value::Bool(false)) => {}
 					"generate_audio" => audio = Some(condition.get("equals")?.as_bool()?),
 					_ => return None,
 				}

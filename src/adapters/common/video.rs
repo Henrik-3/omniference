@@ -2,7 +2,7 @@
 
 use crate::adapters::AdapterError;
 use crate::catalog::VideoUsage;
-use crate::types::{ByteStreamEvent, ByteStreamResponse, VideoInput};
+use crate::types::{ByteStreamEvent, ByteStreamResponse, VideoInput, VideoJob};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{Map, Value, json};
 
@@ -20,12 +20,12 @@ pub(crate) fn object(id: &str, status: &str, error: Option<(&str, &str)>, extra:
 	Value::Object(video)
 }
 
-/// A finished job's length, resolution and sound, each from `finished` or else from `created`; `None` without a length.
-pub(crate) fn usage(created: &Value, finished: &Value) -> Option<VideoUsage> {
+/// A finished job's length, resolution and sound, each from `finished`, else from the job as it was `created`, else from
+/// what was asked for; `None` without a length.
+pub(crate) fn usage(created: &VideoJob, finished: &Value) -> Option<VideoUsage> {
 	let field = |pointer: &str| {
-		[finished, created]
-			.into_iter()
-			.find_map(|job| job.pointer(pointer).filter(|value| !value.is_null()))
+		let reported = [finished, &created.raw].into_iter().find_map(|job| job.pointer(pointer).filter(|value| !value.is_null()));
+		reported.or_else(|| created.requested.get(&pointer[1..]).filter(|value| !value.is_null()))
 	};
 	let number = |value: &Value| {
 		let seconds = value.as_f64().or_else(|| value.as_str()?.trim().parse().ok())?;

@@ -403,12 +403,12 @@ impl OmniferenceService {
 		}
 		let usage = crate::catalog::UsageBreakdown {
 			requests: 1,
-			video: crate::adapters::common::video::usage(&created.raw, finished),
+			video: crate::adapters::common::video::usage(created, finished),
 			..Default::default()
 		};
 		let reported = provider.endpoint.reported_cost.as_ref().and_then(|config| config.read_body(finished)).map(|cost| cost.total);
 		let openrouter = || (provider.endpoint.kind == crate::types::ProviderKind::OpenRouter).then(|| crate::adapters::openrouter::usage_cost(finished)).flatten();
-		let mut recorder = self.unit_usage_recorder(provider, model, metadata).await;
+		let mut recorder = self.unit_usage_recorder(provider, model, None, metadata).await;
 		recorder.started_at = started_at;
 		if usage.video.is_none() {
 			recorder.pricing = recorder

@@ -61,6 +61,7 @@ async fn veo_is_signed_and_reached_at_the_projects_publisher_models() {
 	let mut endpoint = veo("project-1", "us-central1", models("veo-3.1-generate-001"), credentials(&tokens)).unwrap();
 	assert_eq!((&endpoint.kind, endpoint.base_url.as_str()), (&ProviderKind::Google, "https://us-central1-aiplatform.googleapis.com"));
 	assert_eq!(endpoint.options.models.as_ref().unwrap()[0].capabilities, [ModelCapabilities::VideoGeneration]);
+	assert_eq!(endpoint.options.models.as_ref().unwrap()[0].output_modalities, [omniference::types::Modality::Video], "no chat model");
 	let path = &endpoint.paths[Protocol::Videos.path()];
 	assert_eq!(path, "/v1/projects/project-1/locations/us-central1/publishers/google/models");
 	assert!(veo("p/q", "us-central1", Vec::new(), credentials(&tokens)).is_err());

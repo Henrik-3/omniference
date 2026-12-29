@@ -77,15 +77,21 @@ pub struct VideoRate {
 
 impl OptionalRates {
 	/// The rate of one generated second of `video`: the rate with the most conditions that all hold, else the base one.
+	/// When nobody said whether it has sound, a resolution's own rate counts, else its rate with sound.
 	#[must_use]
 	pub fn video_second(&self, video: &super::cost::VideoUsage) -> Option<f64> {
 		let matching = self.video_rates.iter().filter_map(|rate| {
 			let resolution = rate.resolution.as_ref().map(|wanted| video.resolution.as_ref().is_some_and(|given| given.eq_ignore_ascii_case(wanted)));
-			let audio = rate.audio.map(|wanted| video.audio == Some(wanted));
+			let audio = match (rate.audio, video.audio) {
+				(Some(wanted), Some(given)) => Some(wanted == given),
+				(Some(sound), None) if !sound || rate.resolution.is_none() => Some(false),
+				_ => None,
+			};
 			let conditions = [resolution, audio];
-			(!conditions.contains(&Some(false))).then(|| (conditions.iter().flatten().count(), rate.per_second))
+			let rank = (conditions.iter().flatten().count(), rate.audio.is_none() || video.audio.is_some());
+			(!conditions.contains(&Some(false))).then_some((rank, rate.per_second))
 		});
-		matching.max_by_key(|(conditions, _)| *conditions).map(|(_, rate)| rate).or(self.per_video_second)
+		matching.max_by_key(|(rank, _)| *rank).map(|(_, rate)| rate).or(self.per_video_second)
 	}
 
 	/// Overwrites any rate in `target` that is `Some` in `self`.

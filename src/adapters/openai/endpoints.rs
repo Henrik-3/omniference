@@ -7,7 +7,7 @@ use crate::adapters::{
 			send_with_timeout, shared_http_client, vendor_headers,
 		},
 		upstream::{EndpointRedactor, is_error_value},
-		video::{reference_url, remove_reference},
+		video::{parse_form_fields, reference_url, remove_reference},
 	},
 };
 use crate::catalog::UsageBreakdown;
@@ -533,7 +533,7 @@ pub(crate) async fn send(
 	body: impl FnOnce(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
 ) -> Result<(Value, Option<f64>), AdapterError> {
 	let (response, header_cost) = open(model, path, body, Wait::Total).await?;
-	let value: Value = read_json_limited(response, "Failed to parse response").await?;
+	let value = read_reply(response, &model.provider.endpoint).await?;
 	let cost = header_cost.or_else(|| body_cost(model, &value));
 	Ok((value, cost))
 }
@@ -541,7 +541,15 @@ pub(crate) async fn send(
 /// Posts JSON to a full `url` of `provider` and reads the JSON reply.
 pub(crate) async fn send_to(provider: &ProviderConfig, url: String, body: &Value) -> Result<Value, AdapterError> {
 	let (response, _) = open_call(provider, shared_http_client().post(url), |call| call.json(body), Wait::Total).await?;
-	read_json_limited(response, "Failed to parse response").await
+	read_reply(response, &provider.endpoint).await
+}
+
+/// The JSON of a successful reply; an error it holds, such as that of a failed job, is redacted.
+async fn read_reply(response: reqwest::Response, endpoint: &ProviderEndpoint) -> Result<Value, AdapterError> {
+	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
+	let mut value: Value = read_json_limited(response, "Failed to parse response").await?;
+	redactor.redact_errors(&mut value);
+	Ok(value)
 }
 
 /// What the endpoint timeout bounds.
@@ -804,6 +812,13 @@ pub(crate) async fn video(request: VideoRequestIR) -> Result<VideoJob, AdapterEr
 		let number = fields.get("seconds").is_some_and(Value::is_number);
 		fields.insert("seconds".into(), if number { json!(seconds) } else { json!(seconds.to_string()) });
 	}
+	let mut requested: Map<String, Value> = ["seconds", "duration", "size", "resolution", "generate_audio"]
+		.into_iter()
+		.filter_map(|name| Some((name.to_string(), fields.get(name)?.clone())))
+		.collect();
+	if form {
+		parse_form_fields(&mut requested, &["generate_audio"]);
+	}
 	let file = match input {
 		Some(VideoInput::File(file)) => Some(file_part(file, "input_reference".to_string())?),
 		Some(VideoInput::Url(url)) => {
@@ -825,13 +840,21 @@ pub(crate) async fn video(request: VideoRequestIR) -> Result<VideoJob, AdapterEr
 	} else {
 		send(&model, path, |call| call.json(&fields)).await?
 	};
-	video_job(raw, provider_cost)
+	Ok(VideoJob {
+		requested,
+		..video_job(raw, provider_cost)?
+	})
 }
 
 pub(crate) fn video_job(raw: Value, provider_cost: Option<f64>) -> Result<VideoJob, AdapterError> {
 	let id = raw.get("id").and_then(Value::as_str).filter(|id| !id.is_empty());
 	let id = id.ok_or_else(|| AdapterError::http("video response did not contain a job id"))?.to_string();
-	Ok(VideoJob { id, raw, provider_cost })
+	Ok(VideoJob {
+		id,
+		raw,
+		provider_cost,
+		requested: Map::new(),
+	})
 }
 
 /// Forwards a call on a stored object below `{base}/v1/responses`, `{base}/v1/conversations` or `{base}/v1/videos`. It
