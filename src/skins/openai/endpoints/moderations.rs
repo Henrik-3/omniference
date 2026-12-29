@@ -1,6 +1,6 @@
 use crate::skins::common::context::{Metadata, SkinContext, request_metadata};
 use crate::skins::common::dispatch_non_chat;
-use crate::types::{ModelOperation, ModelRef, ModerationOperation, ModerationRequestIR};
+use crate::types::{ModelOperation, ModelRef, ModerationOperation, ModerationRequestIR, Protocol};
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value};
@@ -31,7 +31,8 @@ impl OpenAIModerationsSkin {
 		crate::server::SkinAwareJson(mut body): crate::server::SkinAwareJson<Map<String, Value>>,
 	) -> Response {
 		if body.get("model").is_none_or(Value::is_null) {
-			body.insert("model".into(), DEFAULT_MODERATION_MODEL.into());
+			let model = ctx.model_serving(DEFAULT_MODERATION_MODEL, Protocol::Moderations).await;
+			body.insert("model".into(), model.unwrap_or_else(|| DEFAULT_MODERATION_MODEL.to_string()).into());
 		}
 		Self::moderate(ctx, metadata, body, ModerationOperation::Content).await
 	}

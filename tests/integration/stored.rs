@@ -9,21 +9,20 @@ use omniference::stream::CostDetails;
 use omniference::types::{ProviderConfig, ProviderEndpoint, ProviderKind};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, mpsc};
 use tower::ServiceExt;
 
-#[derive(Default)]
-struct RecordingSink(Mutex<Vec<CostRecord>>);
+struct RecordingSink(mpsc::Sender<CostRecord>);
 
 impl CostSink for RecordingSink {
 	fn record(&self, _provider: &str, _model: &str, _cost: &CostDetails, _finalization: CostFinalization) {}
 
 	fn record_with_context(&self, record: &CostRecord) {
-		self.0.lock().unwrap().push(record.clone());
+		self.0.send(record.clone()).unwrap();
 	}
 
 	fn record_usage(&self, record: &CostRecord) {
-		self.0.lock().unwrap().push(record.clone());
+		self.0.send(record.clone()).unwrap();
 	}
 }
 
@@ -62,13 +61,13 @@ async fn upstream() -> FakeUpstream {
 	.await
 }
 
-async fn app(providers: Vec<ProviderConfig>) -> (axum::Router, OmniferenceService, Arc<RecordingSink>) {
-	let sink = Arc::new(RecordingSink::default());
-	let service = OmniferenceService::with_cost_sink(sink.clone());
+async fn app(providers: Vec<ProviderConfig>) -> (axum::Router, OmniferenceService, mpsc::Receiver<CostRecord>) {
+	let (sink, records) = mpsc::channel();
+	let service = OmniferenceService::with_cost_sink(Arc::new(RecordingSink(sink)));
 	for provider in providers {
 		service.provider_manager().write().await.register_provider(provider);
 	}
-	(OmniferenceServer::with_service(service.clone()).app(), service, sink)
+	(OmniferenceServer::with_service(service.clone()).app(), service, records)
 }
 
 async fn call(app: &axum::Router, method: &str, uri: &str, provider: Option<&str>, body: Option<Value>) -> (StatusCode, String) {
@@ -153,17 +152,23 @@ async fn a_resumed_stream_ends_with_its_terminal_event_and_may_be_empty() {
 	let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
 		"/v1/responses/open" => Reply::sse(completed).then(Step::Stall),
 		"/v1/responses/read" => Reply::sse(""),
+		"/v1/responses/partial" => Reply::sse("data: {\"type\":\"response.output_text.del"),
+		"/v1/responses/slow" => Reply::json(json!({})).then(Step::Stall),
 		"/v1/responses/cut" => Reply::sse("data: {\"type\":\"response.output_text.delta\",\"sequence_number\":3}\n\n"),
 		_ => Reply::json(json!({"status": "completed"})),
 	})
 	.await;
-	let (app, ..) = app(vec![provider("openai", ProviderKind::OpenAI, upstream.base_url())]).await;
+	let mut openai = provider("openai", ProviderKind::OpenAI, upstream.base_url());
+	openai.endpoint.timeout = Some(1_000);
+	let (app, ..) = app(vec![openai]).await;
 	for flag in ["true", "True", "1"] {
 		let (_, open) = call(&app, "GET", &format!("/v1/responses/open?stream={flag}"), None, None).await;
 		assert_eq!(open, completed);
 	}
 	assert_eq!(call(&app, "GET", "/v1/responses/read?stream=true&starting_after=9", None, None).await.1, "");
 	assert!(call(&app, "GET", "/v1/responses/read?stream=true", None, None).await.1.contains("event: error"));
+	assert!(call(&app, "GET", "/v1/responses/partial?stream=true&starting_after=7", None, None).await.1.contains("event: error"));
+	assert_eq!(call(&app, "GET", "/v1/responses/slow?stream=true", None, None).await.0, StatusCode::GATEWAY_TIMEOUT);
 	let (_, cut) = call(&app, "GET", "/v1/responses/cut?stream=true", None, None).await;
 	assert!(cut.contains("event: error") && cut.contains("\"sequence_number\":4"), "{cut}");
 	assert_eq!(call(&app, "GET", "/v1/responses/json?stream=true", None, None).await.1, "{\"status\":\"completed\"}");
@@ -229,7 +234,7 @@ async fn a_background_response_is_priced_by_its_reported_cost_and_without_a_sear
 	assert!(service.record_response(&azure, "gpt-5.1-codex", &done, started, BTreeMap::new()).await);
 	openai.endpoint.reported_cost = serde_json::from_value(json!({"source": {"type": "body", "path": "cost"}, "unit": {"type": "usd"}})).unwrap();
 	assert!(service.record_response(&openai, "gpt-5.4", &done, started, BTreeMap::new()).await);
-	let records = sink.0.lock().unwrap();
+	let records: Vec<_> = sink.try_iter().collect();
 	assert_eq!(records[0].usage.searches, 1);
 	assert!(records[0].cost.total > 0.0, "the tokens are priced");
 	assert_eq!(records[1].cost.total, 0.5);
@@ -250,7 +255,7 @@ async fn a_finished_background_response_is_recorded_with_its_tier_when_the_host_
 		"usage": {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 40}, "output_tokens": 20, "output_tokens_details": {"reasoning_tokens": 5}, "total_tokens": 120}
 	});
 	assert!(service.record_response(&openai, "gpt-5.4", &done, started, metadata.clone()).await);
-	let records = sink.0.lock().unwrap();
+	let records: Vec<_> = sink.try_iter().collect();
 	let [record] = records.as_slice() else { panic!("one record: {records:?}") };
 	assert_eq!((record.usage.input_tokens, record.usage.cached_input_tokens, record.usage.output_tokens, record.usage.reasoning_tokens, record.usage.searches), (100, 40, 20, 5, 1));
 	assert_eq!((record.service_tier.as_deref(), &record.metadata, record.started_at), (Some("flex"), &metadata, started));
