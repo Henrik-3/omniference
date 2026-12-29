@@ -1,0 +1,10 @@
+{
+	"model": "rerank-v5.0-pro",
+	"query": "fox",
+	"documents": [
+		{
+			"type": "file",
+			"file_url": "https://a.example/r.pdf"
+		}
+	]
+}

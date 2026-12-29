@@ -142,7 +142,11 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 		None => field("text").map_or_else(|| fields.iter().filter(|(name, value)| !missing(name, value)).collect(), |text| vec![text]),
 	};
 	let whole = rank_fields.is_none() && field("text").is_none();
-	let media = |(name, value): &(&String, &Value)| is_media_field(name, value) || field_holds_media(name, value);
+	let record = whole && has_own_text(fields);
+	let media = |(name, value): &(&String, &Value)| {
+		let metadata = record && value.is_object() && !matches!(name.as_str(), "content" | "parts");
+		is_media_field(name, value) || if metadata { field_holds_media(name, &without_links(value)) } else { field_holds_media(name, value) }
+	};
 	if ranked.iter().any(media) || (whole && is_media_document(fields)) {
 		return Err(only_text());
 	}
@@ -158,8 +162,13 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 fn is_media_document(fields: &Map<String, Value>) -> bool {
 	let mut fields = fields.clone();
 	if has_own_text(&fields) {
-		let word = |name: &str, value: &Value| matches!(name, "data" | "base64") && value.as_str().is_some_and(|text| text.len() <= 100 || !is_base64(text));
+		let word = |name: &str, value: &Value| INLINE_FIELDS.contains(&name) && value.as_str().is_some_and(|text| text.len() <= 100 || !is_base64(text));
 		fields.retain(|name, value| !is_file_link(name, value) && !word(name, value));
+		for (name, value) in &mut fields {
+			if value.is_object() && !matches!(name.as_str(), "content" | "parts") {
+				*value = without_links(value);
+			}
+		}
 	}
 	let document = Value::Object(fields);
 	is_part(&document) || holds_media(&document)
@@ -171,8 +180,8 @@ fn is_file_link(name: &str, value: &Value) -> bool {
 
 /// Whether an object says more than a message part does, whose fields and caption only describe its file.
 fn has_own_text(fields: &Map<String, Value>) -> bool {
-	const PART: [&str; 14] =
-		["type", "id", "text", "filename", "detail", "format", "mime_type", "mimeType", "media_type", "mediaType", "url", "base64", "bytes", "file_data"];
+	const PART: [&str; 15] =
+		["b64_json", "type", "id", "text", "filename", "detail", "format", "mime_type", "mimeType", "media_type", "mediaType", "url", "base64", "bytes", "file_data"];
 	fields.iter().any(|(name, value)| match (name.as_str(), value.as_str().map(str::trim)) {
 		// A title, not a file name.
 		("name", Some(text)) => text.contains(char::is_whitespace) && std::path::Path::new(text).extension().is_none_or(|extension| extension.len() > 5),
@@ -181,8 +190,27 @@ fn has_own_text(fields: &Map<String, Value>) -> bool {
 		("data", None) => false,
 		(name, _) if PART.contains(&name) || is_file_link(name, value) => false,
 		(_, Some(text)) => !text.is_empty(),
-		(_, None) => content_text(value).is_some(),
+		(_, None) => holds_words(value),
 	})
+}
+
+/// Whether a list or an object says something in words, whatever its fields are called.
+fn holds_words(value: &Value) -> bool {
+	match value {
+		Value::String(text) => text.trim().contains(char::is_whitespace),
+		Value::Array(items) => items.iter().any(holds_words),
+		Value::Object(fields) => fields.values().any(holds_words),
+		_ => false,
+	}
+}
+
+/// A field of a record with text of its own, without the links to files it names as metadata.
+fn without_links(value: &Value) -> Value {
+	match value {
+		Value::Object(fields) => Value::Object(fields.iter().filter(|(name, value)| !is_file_link(name, value)).map(|(name, value)| (name.clone(), without_links(value))).collect()),
+		Value::Array(items) => Value::Array(items.iter().map(without_links).collect()),
+		_ => value.clone(),
+	}
 }
 
 fn has_string(value: &Value, text: &str) -> bool {
@@ -200,6 +228,8 @@ fn content_text(value: &Value) -> Option<String> {
 	let text = |part: &Value| part.get("text").filter(|_| part["type"] == "text")?.as_str().map(str::to_string);
 	Some(parts.iter().map(text).collect::<Option<Vec<_>>>()?.join("\n"))
 }
+
+const INLINE_FIELDS: [&str; 4] = ["data", "base64", "bytes", "b64_json"];
 
 const MEDIA_FIELDS: [&str; 7] = ["image", "image_url", "video", "video_url", "audio", "audio_url", "input_audio"];
 
@@ -267,8 +297,8 @@ fn is_media_part(part: &Value) -> bool {
 	let source = &part["source"];
 	let sourced = has_text(source, &["file_id"]) || matches!(source["type"].as_str(), Some("base64" | "url" | "file"));
 	let named = |field: &str| is_link(&part[field]) || is_file(&part[field]);
-	let uploaded = (kind != "document" && has_text(part, &["file_id", "file_data"])) || (kind != name && named(&format!("{kind}_url")));
-	let inline = MEDIA_FIELDS.contains(&kind) && ["data", "base64"].iter().any(|field| part[*field].as_str().is_some_and(|text| text.len() > 100 && is_base64(text)));
+	let uploaded = (kind != "document" && has_text(part, &["file_id", "file_data"])) || (kind != "document" && named(&format!("{kind}_url")));
+	let inline = MEDIA_FIELDS.contains(&kind) && INLINE_FIELDS.iter().any(|field| part[*field].as_str().is_some_and(|text| text.len() > 100 && is_base64(text)));
 	sourced || named(name) || named(kind) || uploaded || inline
 }
 
@@ -279,7 +309,7 @@ fn is_part(value: &Value) -> bool {
 		Value::Object(fields) => {
 			let kind = fields.get("type").and_then(Value::as_str).unwrap_or_default();
 			let typed = MEDIA_FIELDS.contains(&kind) || matches!(kind, "file" | "document");
-			let bytes = ["data", "base64"].iter().filter_map(|name| value[*name].as_str()).filter(|text| is_base64(text)).map(str::len).max().unwrap_or(0);
+			let bytes = INLINE_FIELDS.iter().filter_map(|name| value[*name].as_str()).filter(|text| is_base64(text)).map(str::len).max().unwrap_or(0);
 			let source = &value["document"]["source"];
 			let file = has_text(source, &["bytes"]) || source["s3Location"].is_object() || ["fileData", "file_data"].iter().any(|name| has_text(&value[*name], &["file_uri", "fileUri"]));
 			(typed && (bytes > 100 || (!has_own_text(fields) && (bytes > 0 || has_text(value, &["url"])))))
