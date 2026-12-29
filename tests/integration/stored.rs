@@ -115,7 +115,7 @@ async fn every_stored_route_is_forwarded_unchanged() {
 	let (_, limited) = call(&app, "GET", "/v1/responses/limited?stream=true&starting_after=7", None, None).await;
 	let error = limited.rsplit("event: error\ndata: ").next().unwrap();
 	let error: Value = serde_json::from_str(error.trim()).unwrap();
-	assert_eq!((&error["type"], &error["sequence_number"], &error["code"], &error["message"]), (&json!("error"), &json!(9), &json!("rate_limit_exceeded"), &json!("slow down")));
+	assert_eq!((&error["type"], &error["sequence_number"], &error["code"], &error["message"]), (&json!("error"), &json!(8), &json!("rate_limit_exceeded"), &json!("slow down")));
 	let cancel = &upstream.requests_to("/v1/responses/resp_1/cancel")[0];
 	assert_eq!(cancel.headers.get("content-length").map(|length| length.as_bytes()), Some(b"0".as_slice()));
 	let (status, kept) = call(&app, "DELETE", "/v1/responses/kept", None, None).await;
@@ -158,6 +158,7 @@ async fn the_provider_must_be_clear_and_the_id_cannot_leave_the_route() {
 #[tokio::test]
 async fn a_resumed_stream_ends_with_its_terminal_event_and_may_be_empty() {
 	let completed = "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":9}\n\n";
+	const CANCELLED: &str = "data: {\"type\":\"response.output_text.delta\",\"sequence_number\":3}\n\n";
 	let resumed = std::sync::atomic::AtomicBool::new(false);
 	let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
 		"/v1/responses/dropped" if request.uri.contains("stream=") => Reply::sse(if resumed.swap(true, std::sync::atomic::Ordering::SeqCst) { completed } else { "" }),
@@ -170,6 +171,8 @@ async fn a_resumed_stream_ends_with_its_terminal_event_and_may_be_empty() {
 		"/v1/responses/partial" => Reply::sse("data: {\"type\":\"response.output_text.del"),
 		"/v1/responses/slow" => Reply::json(json!({})).then(Step::Stall),
 		"/v1/responses/cut" => Reply::sse("data: {\"type\":\"response.output_text.delta\",\"sequence_number\":3}\n\n"),
+		"/v1/responses/cancelled" if request.uri.contains("stream=") => Reply::sse(CANCELLED),
+		"/v1/responses/cancelled" => Reply::json(json!({"status": "cancelled"})),
 		"/v1/responses/aborted" => Reply::sse("data: {\"type\":\"response.output_text.delta\",\"sequence_number\":3}\n\ndata: [DONE]\n\n"),
 		_ => Reply::json(json!({"status": "completed"})),
 	})
@@ -187,13 +190,16 @@ async fn a_resumed_stream_ends_with_its_terminal_event_and_may_be_empty() {
 	assert_eq!(versioned, "data: [DONE]\n\n");
 	assert!(call(&app, "GET", "/v1/responses/marked?stream=true&starting_after=9", None, None).await.1.contains("event: error"));
 	let (_, running) = call(&app, "GET", "/v1/responses/running?stream=true&starting_after=7", None, None).await;
-	assert!(running.contains("event: error") && running.contains("\"sequence_number\":8"), "{running}");
+	assert!(running.contains("event: error") && running.contains("\"sequence_number\":7"), "{running}");
 	assert!(call(&app, "GET", "/v1/responses/read?stream=true", None, None).await.1.contains("event: error"));
 	assert!(call(&app, "GET", "/v1/responses/partial?stream=true&starting_after=7", None, None).await.1.contains("event: error"));
 	assert_eq!(call(&app, "GET", "/v1/responses/slow?stream=true", None, None).await.0, StatusCode::GATEWAY_TIMEOUT);
 	let (_, cut) = call(&app, "GET", "/v1/responses/cut?stream=true", None, None).await;
-	assert!(cut.contains("event: error") && cut.contains("\"sequence_number\":4"), "{cut}");
+	assert!(cut.contains("event: error") && cut.contains("\"sequence_number\":3") && !cut.contains("\"sequence_number\":4"), "{cut}");
 	assert!(call(&app, "GET", "/v1/responses/aborted?stream=true", None, None).await.1.contains("event: error"));
+	for uri in ["/v1/responses/cancelled?stream=true", "/v1/responses/cancelled?stream=true&starting_after=2"] {
+		assert_eq!(call(&app, "GET", uri, None, None).await.1.trim_end(), CANCELLED.trim_end());
+	}
 	assert_eq!(call(&app, "GET", "/v1/responses/json?stream=true", None, None).await.1, "{\"status\":\"completed\"}");
 }
 

@@ -55,6 +55,26 @@
 					"image_url": "https://example.com/d.png"
 				}
 			]
+		},
+		{
+			"title": "Report",
+			"body": "text",
+			"mime_type": "application/pdf",
+			"file_uri": "gs://b/r.pdf"
+		},
+		{
+			"title": "Report",
+			"content": "text",
+			"type": "file",
+			"file_id": "f1"
+		},
+		{
+			"title": "Report",
+			"type": "document",
+			"source": {
+				"type": "url",
+				"url": "https://a.example/r.pdf"
+			}
 		}
 	],
 	"rank_fields": []

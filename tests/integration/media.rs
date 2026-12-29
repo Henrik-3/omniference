@@ -1077,6 +1077,27 @@ mod completions {
 	}
 
 	#[tokio::test]
+	async fn a_choice_the_request_did_not_announce_is_not_cut_off() {
+		let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
+			"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "base-7b"}]})),
+			_ => {
+				let second = TEXT.replace("\"index\":0", "\"index\":1");
+				let gap = || Step::Delay(std::time::Duration::from_millis(1_200));
+				let reply = Reply::sse(LAST).then(gap()).then(Step::Bytes(second.clone().into())).then(gap()).then(Step::Bytes(second.into()));
+				reply.then(Step::Bytes(format!("{USAGE}data: [DONE]\n\n").into()))
+			}
+		})
+		.await;
+		let (mut server, sink) = server_for(provider(ProviderKind::OpenAICompat, upstream.base_url()), ServerSecurityConfig::default()).await;
+		let request = post_json("/v1/completions", json!({"model": "up/base-7b", "prompt": "a", "stream": true, "n_cmpl": 2}));
+		let body = axum::body::to_bytes(server.app().oneshot(request).await.unwrap().into_body(), usize::MAX).await.unwrap();
+		let body = String::from_utf8(body.to_vec()).unwrap();
+		assert_eq!(body.matches("\"index\":1").count(), 2, "{body}");
+		assert!(body.ends_with("data: [DONE]\n\n"), "{body}");
+		assert_eq!(sink.records.lock().unwrap()[0].usage.input_tokens, 3);
+	}
+
+	#[tokio::test]
 	async fn a_client_that_reads_slowly_still_gets_the_end_of_a_stream() {
 		let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
 			"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "base-7b"}]})),
