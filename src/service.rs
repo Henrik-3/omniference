@@ -504,7 +504,9 @@ impl OmniferenceService {
 		let Some(models) = &provider.endpoint.options.models else {
 			return native;
 		};
-		models.iter().find(|entry| [model, native].contains(&entry.public_id())).map_or(model, |entry| entry.id.as_str())
+		let public = |name: &str| models.iter().find(|entry| entry.public_id() == name);
+		let entry = public(native).or_else(|| public(model)).or_else(|| models.iter().find(|entry| entry.id == native));
+		entry.map_or(model, |entry| entry.id.as_str())
 	}
 
 	/// The source model discovery found for the native ID `model`, for callers that only have the ID.

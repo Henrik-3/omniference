@@ -151,7 +151,8 @@ async fn a_resumed_stream_ends_with_its_terminal_event_and_may_be_empty() {
 	let completed = "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":9}\n\n";
 	let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
 		"/v1/responses/open" => Reply::sse(completed).then(Step::Stall),
-		"/v1/responses/read" => Reply::sse(""),
+		"/v1/responses/read" | "/v1/responses/running" if request.uri.contains("stream=") => Reply::sse(""),
+		"/v1/responses/running" => Reply::json(json!({"status": "in_progress"})),
 		"/v1/responses/partial" => Reply::sse("data: {\"type\":\"response.output_text.del"),
 		"/v1/responses/slow" => Reply::json(json!({})).then(Step::Stall),
 		"/v1/responses/cut" => Reply::sse("data: {\"type\":\"response.output_text.delta\",\"sequence_number\":3}\n\n"),
@@ -167,6 +168,8 @@ async fn a_resumed_stream_ends_with_its_terminal_event_and_may_be_empty() {
 		assert_eq!(open, completed);
 	}
 	assert_eq!(call(&app, "GET", "/v1/responses/read?stream=true&starting_after=9", None, None).await.1, "");
+	let (_, running) = call(&app, "GET", "/v1/responses/running?stream=true&starting_after=7", None, None).await;
+	assert!(running.contains("event: error") && running.contains("\"sequence_number\":8"), "{running}");
 	assert!(call(&app, "GET", "/v1/responses/read?stream=true", None, None).await.1.contains("event: error"));
 	assert!(call(&app, "GET", "/v1/responses/partial?stream=true&starting_after=7", None, None).await.1.contains("event: error"));
 	assert_eq!(call(&app, "GET", "/v1/responses/slow?stream=true", None, None).await.0, StatusCode::GATEWAY_TIMEOUT);
@@ -274,7 +277,7 @@ async fn a_failed_background_response_is_an_error_priced_by_its_source_model() {
 	openai.endpoint.options.models = serde_json::from_value(json!([{"id": "deployment-1", "alias": "fast", "source_model": "gpt-5.4"}])).unwrap();
 	let (_, service, sink) = app(vec![openai.clone()]).await;
 	let failed = json!({"id": "resp_1", "status": "failed", "usage": {"input_tokens": 1_000_000, "output_tokens": 0, "total_tokens": 1_000_000}});
-	for name in ["deployment-1", "fast", "openai/fast"] {
+	for name in ["deployment-1", "fast", "openai/fast", "openai/deployment-1"] {
 		assert!(service.record_response(&openai, name, &failed, std::time::SystemTime::now(), BTreeMap::new()).await);
 		let record = sink.try_iter().next().unwrap();
 		assert!(record.cost.total > 0.0 && matches!(record.finalization, CostFinalization::Error), "{record:?}");
