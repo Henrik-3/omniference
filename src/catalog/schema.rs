@@ -137,6 +137,7 @@ impl OptionalRates {
 		[self.per_audio_second, self.per_character, self.per_request, self.per_search, self.per_page, self.per_video_second]
 			.iter()
 			.any(Option::is_some)
+			|| !self.video_rates.is_empty()
 	}
 
 	/// Named rate fields for validation.

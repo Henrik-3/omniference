@@ -303,6 +303,7 @@ impl Catalog {
 			]
 				.into_iter()
 				.flatten()
+				.chain(pricing.optional.video_rates.iter().map(|rate| rate.per_second))
 				.chain([pricing.input, pricing.output])
 				.all(|rate| rate <= 0.0),
 			None => false,

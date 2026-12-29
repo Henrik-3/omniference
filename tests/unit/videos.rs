@@ -7,7 +7,7 @@ use omniference::middleware::cost::{CostFinalization, CostRecord, CostSink};
 use omniference::server::OmniferenceServer;
 use omniference::service::OmniferenceService;
 use omniference::stream::CostDetails;
-use omniference::types::{ModelCapabilities, Protocol, ProviderConfig, ProviderEndpoint, ProviderKind, StoredCall};
+use omniference::types::{ModelCapabilities, Protocol, ProviderConfig, ProviderEndpoint, ProviderKind, StoredCall, VideoJob};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -70,6 +70,18 @@ async fn call(app: &axum::Router, method: &str, uri: &str, body: Option<Value>) 
 	(status, content_type, bytes.to_vec())
 }
 
+fn job(raw: &Value) -> VideoJob {
+	VideoJob { id: raw["id"].as_str().unwrap().to_string(), raw: raw.clone(), provider_cost: None }
+}
+
+async fn send_form(app: &axum::Router, parts: &[(&str, &str)]) -> (StatusCode, Vec<u8>) {
+	let part = |(name, value): &(&str, &str)| format!("--B\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n");
+	let form = parts.iter().map(part).collect::<String>() + "--B--\r\n";
+	let request = Request::post("/v1/videos").header("content-type", "multipart/form-data; boundary=B").body(Body::from(form)).unwrap();
+	let response = app.clone().oneshot(request).await.unwrap();
+	(response.status(), axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap().to_vec())
+}
+
 fn json_of(answer: &(StatusCode, String, Vec<u8>)) -> Value {
 	assert_eq!(answer.0, StatusCode::OK, "{}", String::from_utf8_lossy(&answer.2));
 	serde_json::from_slice(&answer.2).unwrap()
@@ -108,6 +120,83 @@ async fn openai_shaped_servers_get_the_request_and_the_calls_unchanged() {
 }
 
 #[tokio::test]
+async fn forms_keep_references_and_repeated_fields_and_refuse_files_they_cannot_name() {
+	let mut upstream = FakeUpstream::always(Reply::json(json!({"id": "video_1", "status": "queued"}))).await;
+	let (app, ..) = app(provider(ProviderKind::OpenAICompat, upstream.base_url(), "wan-2")).await;
+	for reference in ["https://example.com/a.png", "{\"image_url\":\"https://example.com/a.png\"}"] {
+		let (status, _) = send_form(&app, &[("model", "up/wan-2"), ("prompt", "a"), ("input_reference", reference), ("lora", "x"), ("lora", "y")]).await;
+		assert_eq!(status, StatusCode::OK);
+		let sent = upstream.requests_to("/v1/videos").pop().unwrap();
+		let sent = String::from_utf8_lossy(&sent.body).into_owned();
+		assert!(sent.contains(&format!("\r\n\r\n{reference}\r\n")) && sent.contains("\r\n\r\nx\r\n") && sent.contains("\r\n\r\ny\r\n"), "{sent}");
+	}
+	let body = json!({"model": "up/wan-2", "prompt": "a", "input_reference": "https://example.com/a.png"});
+	json_of(&call(&app, "POST", "/v1/videos", Some(body)).await);
+	assert_eq!(upstream.requests_to("/v1/videos").pop().unwrap().json["input_reference"], "https://example.com/a.png");
+
+	let sent = upstream.requests().len();
+	let file = |name: &str| format!("--B\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\nPNG\r\n");
+	for files in [file("reference_video"), file("input_reference") + &file("input_reference")] {
+		let form = format!("--B\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nup/wan-2\r\n{files}--B--\r\n");
+		let request = Request::post("/v1/videos").header("content-type", "multipart/form-data; boundary=B").body(Body::from(form)).unwrap();
+		assert_eq!(app.clone().oneshot(request).await.unwrap().status(), StatusCode::BAD_REQUEST);
+	}
+	assert_eq!(upstream.requests().len(), sent);
+}
+
+#[tokio::test]
+async fn openrouter_gets_typed_form_fields_both_frames_and_the_wanted_video() {
+	let mut upstream = FakeUpstream::start(|request| match request.uri.as_str() {
+		"/v1/videos/gen-1/content?index=1" => Reply::new(StatusCode::OK, "video/mp4", "SECOND"),
+		_ => Reply::json(json!({"id": "gen-1", "status": "pending"})),
+	})
+	.await;
+	let (app, ..) = app(provider(ProviderKind::OpenRouter, upstream.base_url(), "google/veo-3.1")).await;
+	let (status, _) = send_form(&app, &[("model", "up/google/veo-3.1"), ("prompt", "7"), ("generate_audio", "false"), ("seed", "7")]).await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(upstream.requests_to("/v1/videos")[0].json, json!({"model": "google/veo-3.1", "prompt": "7", "generate_audio": false, "seed": 7}));
+
+	let frame = |kind: &str| json!({"type": "image_url", "image_url": {"url": "https://example.com/b.png"}, "frame_type": kind});
+	let body = |kind: &str| json!({"model": "up/google/veo-3.1", "prompt": "a", "input_reference": "https://example.com/a.png", "frame_images": [frame(kind)]});
+	json_of(&call(&app, "POST", "/v1/videos", Some(body("last_frame"))).await);
+	let frames = upstream.requests_to("/v1/videos").pop().unwrap().json["frame_images"].clone();
+	assert_eq!((&frames[0]["frame_type"], &frames[1]["frame_type"]), (&json!("last_frame"), &json!("first_frame")));
+	assert_eq!(call(&app, "POST", "/v1/videos", Some(body("first_frame"))).await.0, StatusCode::BAD_REQUEST);
+
+	assert_eq!(call(&app, "GET", "/v1/videos/gen-1/content?index=1&variant=video", None).await.2, b"SECOND");
+	assert_eq!(call(&app, "GET", "/v1/videos/gen-1/content?quality=low", None).await.0, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_videos_cost_is_what_the_provider_reports_else_unknown_without_a_length() {
+	let openrouter = provider(ProviderKind::OpenRouter, "http://localhost".into(), "google/veo-3.1");
+	let (_, service, sink) = app(openrouter.clone()).await;
+	let created = json!({"id": "gen-1", "status": "queued"});
+	let byok = json!({"status": "completed", "usage": {"cost": 0.16, "is_byok": true, "cost_details": {"upstream_inference_cost": 3.2}}});
+	assert!(service.record_video(&openrouter, "google/veo-3.1", (&job(&created), &byok), SystemTime::now(), BTreeMap::new()).await);
+	let vertex = ProviderConfig { catalog_provider_slug: Some("google-vertex".into()), ..provider(ProviderKind::Google, "http://localhost".into(), "veo") };
+	let finished = json!({"status": "completed"});
+	let reported = VideoJob { provider_cost: Some(0.7), ..job(&created) };
+	assert!(service.record_video(&vertex, "veo-3.1-generate-001", (&reported, &finished), SystemTime::now(), BTreeMap::new()).await);
+	assert!(service.record_video(&vertex, "veo-3.1-generate-001", (&job(&created), &finished), SystemTime::now(), BTreeMap::new()).await);
+	let records = sink.0.lock().unwrap();
+	assert!((records[0].cost.total - 3.36).abs() < 1e-9);
+	assert_eq!((records.len(), records[1].cost.total), (2, 0.7), "a video of unknown length has no cost");
+}
+
+#[tokio::test]
+async fn a_gemini_endpoint_does_not_make_the_video_provider_ambiguous() {
+	let upstream = FakeUpstream::always(Reply::json(json!({"id": "gen-1", "status": "completed"}))).await;
+	let (_, service, _) = app(provider(ProviderKind::OpenRouter, upstream.base_url(), "google/veo-3.1")).await;
+	let mut gemini = provider(ProviderKind::Google, upstream.base_url(), "gemini-3-flash");
+	gemini.name = "gemini".into();
+	gemini.endpoint.paths.clear();
+	service.provider_manager().write().await.register_provider(gemini);
+	let app = OmniferenceServer::with_service(service).app();
+	assert_eq!(json_of(&call(&app, "GET", "/v1/videos/gen-1", None).await)["status"], "completed");
+}
+
+#[tokio::test]
 async fn openrouter_jobs_read_like_openais() {
 	let mut upstream = FakeUpstream::start(|request| match request.uri.as_str() {
 		"/v1/videos" => Reply::json(json!({"id": "gen-vid-1", "polling_url": "https://openrouter.ai/api/v1/videos/gen-vid-1", "status": "pending"})).status(StatusCode::ACCEPTED),
@@ -138,8 +227,8 @@ async fn openrouter_jobs_read_like_openais() {
 	assert_eq!(call(&app, "GET", "/v1/videos/gen-vid-1/content?variant=thumbnail", None).await.0, StatusCode::BAD_REQUEST);
 	assert_eq!(call(&app, "DELETE", "/v1/videos/gen-vid-1", None).await.0, StatusCode::BAD_REQUEST);
 
-	assert!(!service.record_video(&config, "google/veo-3.1", (&created, &created), SystemTime::now(), BTreeMap::new()).await);
-	assert!(service.record_video(&config, "google/veo-3.1", (&created, &finished), SystemTime::now(), BTreeMap::new()).await);
+	assert!(!service.record_video(&config, "google/veo-3.1", (&job(&created), &created), SystemTime::now(), BTreeMap::new()).await);
+	assert!(service.record_video(&config, "google/veo-3.1", (&job(&created), &finished), SystemTime::now(), BTreeMap::new()).await);
 	let records = sink.0.lock().unwrap();
 	let video = VideoUsage { seconds: 8.0, resolution: Some("720p".into()), audio: Some(false) };
 	assert_eq!((records.len(), records[0].cost.total, &records[0].usage.video), (1, 3.2, &Some(video)));
@@ -187,7 +276,7 @@ async fn veo_operations_become_video_jobs() {
 	assert_eq!((content_type.as_str(), bytes.as_slice()), ("video/mp4", b"MP4".as_slice()));
 
 	let registered = service.get_provider("up").await.unwrap();
-	assert!(service.record_video(&registered, "veo-3.1-generate-001", (&created, &finished), SystemTime::now(), BTreeMap::new()).await);
+	assert!(service.record_video(&registered, "veo-3.1-generate-001", (&job(&created), &finished), SystemTime::now(), BTreeMap::new()).await);
 	assert!((sink.0.lock().unwrap()[0].cost.total - 6.0 * 0.2).abs() < 1e-9, "1080p without sound");
 
 	*done.lock().unwrap() = json!({"name": operation, "done": true, "response": {"raiMediaFilteredCount": 1}});
@@ -196,8 +285,19 @@ async fn veo_operations_become_video_jobs() {
 	assert_eq!(json_of(&call(&app, "GET", &uri, None).await)["error"]["message"], "bad prompt");
 
 	assert_eq!(call(&app, "GET", "/v1/videos/video_bm90IGpzb24", None).await.0, StatusCode::BAD_REQUEST);
-	let unknown = json!({"model": "up/veo-3.1-generate-001", "prompt": "a cat", "fps": 60});
-	assert_eq!(call(&app, "POST", "/v1/videos", Some(unknown)).await.0, StatusCode::BAD_REQUEST);
+	assert_eq!(call(&app, "GET", &format!("{uri}/content?index=1"), None).await.0, StatusCode::BAD_REQUEST);
+	for refused in [
+		json!({"fps": 60}),
+		json!({"size": "1080x1080"}),
+		json!({"size": "1280x720", "aspect_ratio": "9:16"}),
+		json!({"generate_audio": 0}),
+	] {
+		let mut body = json!({"model": "up/veo-3.1-generate-001", "prompt": "a cat"});
+		body.as_object_mut().unwrap().extend(refused.as_object().unwrap().clone());
+		assert_eq!(call(&app, "POST", "/v1/videos", Some(body)).await.0, StatusCode::BAD_REQUEST, "{refused}");
+	}
+	let padded = json!({"model": "up/veo-3.1-generate-001", "prompt": "a cat", "size": "1920x1088"});
+	assert_eq!(json_of(&call(&app, "POST", "/v1/videos", Some(padded)).await)["resolution"], "1080p");
 }
 
 #[tokio::test]
@@ -236,4 +336,16 @@ async fn the_catalog_prices_videos_by_resolution_and_sound() {
 	let mut unpriced = pricing.clone();
 	(unpriced.optional.per_video_second, unpriced.optional.video_rates) = (None, Vec::new());
 	assert!(compute_cost(Some(&unpriced), &usage, SystemTime::now(), None).is_err(), "a video without a rate is not free");
+}
+
+#[tokio::test]
+async fn grouped_conditions_in_the_catalog_price_videos_too_and_bad_rates_are_refused() {
+	let catalog = Catalog::from_env().unwrap();
+	let mut gateway = provider(ProviderKind::OpenAICompat, "https://example.com".into(), "google/veo-3.1");
+	gateway.catalog_provider_slug = Some("cloudflare-ai-gateway".into());
+	let mut pricing = catalog.lookup(&gateway, "google/veo-3.1", None).await.unwrap().pricing.unwrap();
+	let video = VideoUsage { seconds: 1.0, resolution: Some("4k".into()), audio: Some(true) };
+	assert_eq!(pricing.optional.video_second(&video), Some(0.6));
+	pricing.optional.video_rates[0].per_second = -1.0;
+	assert!(pricing.validate().is_err());
 }

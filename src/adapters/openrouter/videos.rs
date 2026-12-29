@@ -2,7 +2,7 @@
 
 use crate::adapters::{
 	AdapterError,
-	common::video::{input_url, object, require_video_variant, response, unsupported_call},
+	common::video::{input_url, object, parse_form_fields, response, unsupported_call, video_index},
 	openai::endpoints::{send, stored, video_job},
 };
 use crate::types::{ByteStreamResponse, Protocol, ProviderConfig, StoredCall, VideoJob, VideoRequestIR};
@@ -14,6 +14,9 @@ use serde_json::{Map, Value, json};
 pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterError> {
 	let mut body = request.raw_request.unwrap_or_default();
 	crate::adapters::common::extra_body::strip_other_models(&mut body);
+	if request.form {
+		parse_form_fields(&mut body, &["generate_audio", "seed", "duration", "provider", "frame_images", "input_references"]);
+	}
 	body.remove("seconds");
 	body.remove("input_reference");
 	body.insert("model".into(), json!(request.model.model_id));
@@ -26,9 +29,17 @@ pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterE
 	}
 	if let Some(input) = request.input {
 		let frame = json!({"type": "image_url", "image_url": {"url": input_url(input)}, "frame_type": "first_frame"});
-		body.insert("frame_images".into(), json!([frame]));
+		let frames = body.entry("frame_images").or_insert(Value::Null);
+		if frames.is_null() {
+			*frames = json!([]);
+		}
+		let frames = frames.as_array_mut().ok_or_else(|| AdapterError::invalid("`frame_images` must be a list"))?;
+		if frames.iter().any(|frame| frame["frame_type"] == "first_frame") {
+			return Err(AdapterError::invalid("`input_reference` and `frame_images` both set the first frame"));
+		}
+		frames.push(frame);
 	}
-	let (reply, _) = send(&request.model, Protocol::Videos.path(), |call| call.json(&body)).await?;
+	let (reply, provider_cost) = send(&request.model, Protocol::Videos.path(), |call| call.json(&body)).await?;
 	let mut asked = Map::new();
 	for (name, field) in [
 		("model", "model"),
@@ -45,16 +56,17 @@ pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterE
 		asked.insert("seconds".into(), json!(duration.to_string()));
 	}
 	asked.insert("created_at".into(), json!(chrono::Utc::now().timestamp()));
-	video_job(video(&reply, asked))
+	video_job(video(&reply, asked), provider_cost)
 }
 
 pub(super) async fn call(provider: &ProviderConfig, call: StoredCall) -> Result<ByteStreamResponse, AdapterError> {
 	if call.method != Method::GET || !(call.path.len() == 1 || call.is_video_download()) {
 		return Err(unsupported_call());
 	}
-	require_video_variant(call.query.as_deref())?;
+	let index = video_index(call.query.as_deref())?;
 	let download = call.is_video_download();
-	let reply = stored(provider, StoredCall { query: None, ..call }).await?;
+	let query = (download && index > 0).then(|| format!("index={index}"));
+	let reply = stored(provider, StoredCall { query, ..call }).await?;
 	if download {
 		return Ok(reply);
 	}

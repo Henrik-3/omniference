@@ -7,6 +7,7 @@ use crate::adapters::{
 			send_with_timeout, shared_http_client, vendor_headers,
 		},
 		upstream::{EndpointRedactor, is_error_value},
+		video::reference_url,
 	},
 };
 use crate::catalog::UsageBreakdown;
@@ -786,13 +787,15 @@ pub(crate) async fn video(request: VideoRequestIR) -> Result<VideoJob, AdapterEr
 	let file = match input {
 		Some(VideoInput::File(file)) => Some(file_part(file, "input_reference".to_string())?),
 		Some(VideoInput::Url(url)) => {
-			fields.insert("input_reference".into(), json!({"image_url": url}));
+			if fields.get("input_reference").and_then(reference_url).as_ref() != Some(&url) {
+				fields.insert("input_reference".into(), json!({"image_url": url}));
+			}
 			None
 		}
 		None => None,
 	};
 	let path = Protocol::Videos.path();
-	let (raw, _) = if form || file.is_some() {
+	let (raw, provider_cost) = if form || file.is_some() {
 		let mut body = text_form(fields);
 		if let Some(file) = file {
 			body = body.part("input_reference", file);
@@ -801,13 +804,13 @@ pub(crate) async fn video(request: VideoRequestIR) -> Result<VideoJob, AdapterEr
 	} else {
 		send(&model, path, |call| call.json(&fields)).await?
 	};
-	video_job(raw)
+	video_job(raw, provider_cost)
 }
 
-pub(crate) fn video_job(raw: Value) -> Result<VideoJob, AdapterError> {
+pub(crate) fn video_job(raw: Value, provider_cost: Option<f64>) -> Result<VideoJob, AdapterError> {
 	let id = raw.get("id").and_then(Value::as_str).filter(|id| !id.is_empty());
 	let id = id.ok_or_else(|| AdapterError::http("video response did not contain a job id"))?.to_string();
-	Ok(VideoJob { id, raw })
+	Ok(VideoJob { id, raw, provider_cost })
 }
 
 /// Forwards a call on a stored object below `{base}/v1/responses`, `{base}/v1/conversations` or `{base}/v1/videos`. It

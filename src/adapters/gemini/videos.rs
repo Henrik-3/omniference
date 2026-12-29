@@ -3,7 +3,7 @@
 
 use crate::adapters::{
 	AdapterError,
-	common::video::{dimensions, input_url, object, require_video_variant, resolution, response, unsupported_call},
+	common::video::{dimensions, input_url, object, parse_form_fields, resolution, response, unsupported_call, video_index},
 	openai::endpoints::{send_to, video_job},
 };
 use crate::types::{ByteStreamResponse, Protocol, ProviderConfig, StoredCall, VideoJob, VideoRequestIR};
@@ -63,6 +63,17 @@ fn url(provider: &ProviderConfig, path: &str) -> String {
 	format!("{}/{}", provider.endpoint.base_url.trim_end_matches('/'), path.trim_start_matches('/'))
 }
 
+/// The shape of `size`, which has to be one Veo makes, give or take the padding to a codec's pixel grid.
+fn aspect_ratio(size: &str) -> Result<&'static str, AdapterError> {
+	let (width, height) = dimensions(size).ok_or_else(|| AdapterError::invalid("`size` must be WIDTHxHEIGHT"))?;
+	let is = |ratio: f64| (f64::from(width) / f64::from(height) / ratio - 1.0).abs() < 0.03;
+	match () {
+		() if is(16.0 / 9.0) => Ok("16:9"),
+		() if is(9.0 / 16.0) => Ok("9:16"),
+		() => Err(AdapterError::invalid("Veo makes videos in 16:9 and 9:16 only")),
+	}
+}
+
 pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterError> {
 	let provider = &request.model.provider;
 	let models = models_path(provider)?;
@@ -71,6 +82,9 @@ pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterE
 		return Err(AdapterError::invalid(format!("invalid Veo model `{model}`")));
 	}
 	let mut fields = request.raw_request.unwrap_or_default();
+	if request.form {
+		parse_form_fields(&mut fields, &["seed", "generate_audio"]);
+	}
 	let mut take = |name: &str| fields.remove(name).filter(|value| !value.is_null());
 	for known in ["model", "prompt", "seconds", "size", "input_reference", "user"] {
 		take(known);
@@ -80,9 +94,15 @@ pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterE
 		(None, Some(size)) => resolution(size).ok_or_else(|| AdapterError::invalid("`size` must be WIDTHxHEIGHT"))?,
 		(None, None) => "720p".to_string(),
 	};
-	let portrait = request.size.as_deref().and_then(dimensions).map(|(width, height)| height > width);
-	let ratio = take("aspect_ratio").or_else(|| portrait.map(|portrait| json!(if portrait { "9:16" } else { "16:9" })));
-	let audio = take("generate_audio").and_then(|value| value.as_bool().or_else(|| value.as_str()?.parse().ok())).unwrap_or(true);
+	let sized = request.size.as_deref().map(aspect_ratio).transpose()?;
+	let ratio = match (take("aspect_ratio"), sized) {
+		(Some(ratio), Some(sized)) if ratio != sized => return Err(AdapterError::invalid("`size` and `aspect_ratio` ask for different shapes")),
+		(ratio, sized) => ratio.or_else(|| sized.map(Value::from)),
+	};
+	let audio = match take("generate_audio") {
+		None => true,
+		Some(value) => value.as_bool().ok_or_else(|| AdapterError::invalid("`generate_audio` must be true or false"))?,
+	};
 	let seconds = request.seconds.unwrap_or(DEFAULT_SECONDS);
 	let mut parameters = json!({"durationSeconds": seconds, "resolution": resolution, "generateAudio": audio, "sampleCount": 1});
 	for (name, value) in [("aspectRatio", ratio), ("negativePrompt", take("negative_prompt")), ("seed", take("seed"))] {
@@ -115,14 +135,16 @@ pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterE
 	let mut extra = job.describe();
 	extra.insert("prompt".into(), json!(request.prompt));
 	extra.insert("created_at".into(), json!(chrono::Utc::now().timestamp()));
-	video_job(object(&job.id()?, "queued", None, extra))
+	video_job(object(&job.id()?, "queued", None, extra), None)
 }
 
 pub(super) async fn call(provider: &ProviderConfig, call: StoredCall) -> Result<ByteStreamResponse, AdapterError> {
 	if call.method != Method::GET || !(call.path.len() == 1 || call.is_video_download()) {
 		return Err(unsupported_call());
 	}
-	require_video_variant(call.query.as_deref())?;
+	if video_index(call.query.as_deref())? != 0 {
+		return Err(AdapterError::invalid("a Veo job has one video"));
+	}
 	let id = call.path.first().map(String::as_str).unwrap_or_default();
 	let job = Job::of(id)?;
 	let model_path = format!("{}/{}", models_path(provider)?, job.model);

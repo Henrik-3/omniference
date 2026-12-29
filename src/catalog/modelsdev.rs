@@ -188,21 +188,24 @@ fn video_rates(cost: &Value) -> Vec<super::schema::VideoRate> {
 		.into_iter()
 		.flatten()
 		.filter_map(|over| {
-			let mut rate = super::schema::VideoRate {
-				resolution: None,
-				audio: None,
-				per_second: over.get("price")?.as_f64()?,
-			};
-			for (name, condition) in over.get("when")?.as_object()? {
-				let equals = condition.get("equals")?;
+			let per_second = over.get("price")?.as_f64()?;
+			let (mut resolutions, mut audio) = (vec![None], None);
+			// The conditions are fields of `when`, or of the items of its `all`.
+			let when = over.get("when")?;
+			let groups = when.get("all").and_then(Value::as_array).map_or(std::slice::from_ref(when), Vec::as_slice);
+			for (name, condition) in groups.iter().filter_map(Value::as_object).flatten() {
 				match name.as_str() {
-					"resolution" => rate.resolution = Some(equals.as_str()?.to_ascii_lowercase()),
-					"generate_audio" => rate.audio = Some(equals.as_bool()?),
+					"resolution" => {
+						let wanted = condition.get("in").and_then(Value::as_array).cloned().or_else(|| Some(vec![condition.get("equals")?.clone()]))?;
+						resolutions = wanted.iter().map(|value| Some(Some(value.as_str()?.to_ascii_lowercase()))).collect::<Option<_>>()?;
+					}
+					"generate_audio" => audio = Some(condition.get("equals")?.as_bool()?),
 					_ => return None,
 				}
 			}
-			Some(rate)
+			Some(resolutions.into_iter().map(move |resolution| super::schema::VideoRate { resolution, audio, per_second }))
 		})
+		.flatten()
 		.collect()
 }
 

@@ -462,6 +462,9 @@ pub struct VideoRequestIR {
 pub struct VideoJob {
 	pub id: String,
 	pub raw: serde_json::Value,
+	/// The cost the provider reported when it took the job, for [`crate::service::OmniferenceService::record_video`].
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub provider_cost: Option<f64>,
 }
 
 /// A call on an object the provider keeps: a stored response, a conversation or its items, a video job. It names no model, only the

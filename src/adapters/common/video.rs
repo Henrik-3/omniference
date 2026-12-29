@@ -45,20 +45,46 @@ pub(crate) fn usage(created: &Value, finished: &Value) -> Option<VideoUsage> {
 
 fn normalized(resolution: &str) -> String {
 	match resolution.to_ascii_lowercase().as_str() {
+		"1440p" => "2k".to_string(),
 		"2160p" => "4k".to_string(),
 		other => other.to_string(),
 	}
 }
 
-/// `720p`, `1080p` or `4k` for `WIDTHxHEIGHT`.
+const STANDARD_SIDES: [u32; 6] = [360, 540, 720, 1080, 1440, 2160];
+
+/// `720p`, `1080p`, `2k` or `4k` for `WIDTHxHEIGHT`. A short side padded to the codec's grid of 16 pixels (1088) counts as
+/// the standard one below it.
 pub(crate) fn resolution(size: &str) -> Option<String> {
 	let (width, height) = dimensions(size)?;
-	Some(normalized(&format!("{}p", width.min(height))))
+	let side = width.min(height);
+	let side = STANDARD_SIDES.into_iter().find(|standard| (*standard..standard + 16).contains(&side)).unwrap_or(side);
+	Some(normalized(&format!("{side}p")))
 }
 
 pub(crate) fn dimensions(size: &str) -> Option<(u32, u32)> {
 	let (width, height) = size.split_once(['x', 'X'])?;
 	Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
+}
+
+/// The URL in an `input_reference`: a URL, an object with an `image_url`, or that object as a form's text.
+pub(crate) fn reference_url(reference: &Value) -> Option<String> {
+	let object = |value: &Value| Some(value.get("image_url")?.as_str()?.to_string());
+	match reference {
+		Value::String(text) => serde_json::from_str(text).ok().as_ref().and_then(object).or_else(|| Some(text.clone())),
+		reference => object(reference),
+	}
+}
+
+/// Turns the text a form carries for `names` back into JSON, for providers that take only that.
+pub(crate) fn parse_form_fields(fields: &mut Map<String, Value>, names: &[&str]) {
+	for name in names {
+		if let Some(value) = fields.get_mut(*name) {
+			if let Some(parsed) = value.as_str().and_then(|text| serde_json::from_str(text).ok()) {
+				*value = parsed;
+			}
+		}
+	}
 }
 
 /// The image as a URL.
@@ -77,13 +103,19 @@ pub(crate) fn response(content_type: &str, body: impl Into<bytes::Bytes>) -> Byt
 	}
 }
 
-/// Refuses a thumbnail or spritesheet from a provider that only has the video.
-pub(crate) fn require_video_variant(query: Option<&str>) -> Result<(), AdapterError> {
-	let mut variants = query.into_iter().flat_map(|query| query.split('&')).filter_map(|pair| pair.strip_prefix("variant="));
-	if variants.any(|variant| variant != "video") {
-		return Err(AdapterError::invalid("this provider only has the `video` variant"));
+/// The `index` of the wanted video in the query of a call. Refuses other parameters, and with them a thumbnail or
+/// spritesheet, for providers that only have the videos.
+pub(crate) fn video_index(query: Option<&str>) -> Result<u32, AdapterError> {
+	let mut index = 0;
+	for pair in query.into_iter().flat_map(|query| query.split('&')).filter(|pair| !pair.is_empty()) {
+		match pair.split_once('=') {
+			Some(("variant", "video")) => {}
+			Some(("variant", _)) => return Err(AdapterError::invalid("this provider only has the `video` variant")),
+			Some(("index", value)) => index = value.parse().map_err(|_| AdapterError::invalid("`index` must be a number"))?,
+			_ => return Err(AdapterError::invalid(format!("this provider does not support the query parameter `{pair}`"))),
+		}
 	}
-	Ok(())
+	Ok(index)
 }
 
 pub(crate) fn unsupported_call() -> AdapterError {

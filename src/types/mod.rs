@@ -343,7 +343,13 @@ impl ProviderConfig {
 	/// How a request arriving in `inbound` reaches the provider; `None` when the provider does not serve it.
 	#[must_use]
 	pub fn route(&self, inbound: Protocol) -> Option<crate::router::Route> {
-		crate::router::Route::of(&self.endpoint.kind, self.vendor_slug(), &self.listed_protocols(), self.endpoint.main_chat_protocol(), inbound)
+		let listed = self.listed_protocols();
+		// Only Vertex serves Veo, and an endpoint of it names the path of its models; the Gemini API has no videos.
+		let without_videos = self.endpoint.kind == ProviderKind::Google && self.endpoint.custom_path(Protocol::Videos.path()).is_none();
+		if inbound == Protocol::Videos && without_videos && !listed.contains(&inbound) {
+			return None;
+		}
+		crate::router::Route::of(&self.endpoint.kind, self.vendor_slug(), &listed, self.endpoint.main_chat_protocol(), inbound)
 	}
 
 	/// The protocol a decision request goes out in: its own when the provider serves it, else the first one it

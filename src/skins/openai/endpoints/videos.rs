@@ -1,10 +1,11 @@
+use super::audio::insert_text;
 use super::media::number_or_string;
 use crate::skins::common::context::{Metadata, SkinContext, request_metadata};
 use crate::skins::common::{SkinInputError, dispatch_non_chat};
 use crate::skins::openai::errors::invalid_body;
 use crate::types::{ImageInput, ModelOperation, ModelRef, VideoInput, VideoRequestIR};
 use axum::extract::{FromRequest, Request, State, multipart::Multipart};
-use axum::http::header::CONTENT_TYPE;
+use axum::http::{StatusCode, header::CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -33,9 +34,9 @@ impl OpenAIVideosSkin {
 		let url = match &fields.input_reference {
 			None | Some(Value::Null) => None,
 			Some(reference) => {
-				let url = reference.as_str().or_else(|| reference.get("image_url")?.as_str());
+				let url = crate::adapters::common::video::reference_url(reference);
 				let url = url.ok_or_else(|| SkinInputError::Invalid("Invalid 'input_reference': expected an uploaded image or an 'image_url'.".into()))?;
-				Some(VideoInput::Url(url.to_string()))
+				Some(VideoInput::Url(url))
 			}
 		};
 		let is_form = form.is_some();
@@ -95,10 +96,14 @@ async fn read_form(request: Request) -> Result<(Map<String, Value>, Option<Image
 		let upload = field.file_name().is_some().then(|| field.content_type().unwrap_or("image/png").to_string());
 		let bytes = field.bytes().await.map_err(|error| invalid_body(error.status(), error.body_text()))?;
 		match upload {
-			Some(media_type) if name == "input_reference" => file = Some(ImageInput { bytes: bytes.into(), media_type }),
-			_ => {
-				fields.insert(name, Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+			Some(media_type) if name == "input_reference" && file.is_none() => file = Some(ImageInput { bytes: bytes.into(), media_type }),
+			Some(_) => {
+				return Err(invalid_body(
+					StatusCode::BAD_REQUEST,
+					format!("unexpected file `{name}`: a video takes one file, `input_reference`"),
+				));
 			}
+			None => insert_text(&mut fields, name, &bytes),
 		}
 	}
 	Ok((fields, file))

@@ -392,11 +392,12 @@ impl OmniferenceService {
 	/// Records a completed video job. `finished` is the job as the provider reports it last; what it leaves out
 	/// (OpenRouter repeats neither length nor size) is read from `created`, the job as it was started. The host calls this
 	/// once per job, since every later poll reports the same. Returns `false`, recording nothing, unless the job completed.
+	/// A video of unknown length is recorded without a cost, unless its model has a price per request alone.
 	pub async fn record_video(
 		&self,
 		provider: &ProviderConfig,
 		model: &str,
-		(created, finished): (&serde_json::Value, &serde_json::Value),
+		(created, finished): (&crate::types::VideoJob, &serde_json::Value),
 		started_at: std::time::SystemTime,
 		metadata: std::collections::BTreeMap<String, String>,
 	) -> bool {
@@ -405,18 +406,20 @@ impl OmniferenceService {
 		}
 		let usage = crate::catalog::UsageBreakdown {
 			requests: 1,
-			video: crate::adapters::common::video::usage(created, finished),
+			video: crate::adapters::common::video::usage(&created.raw, finished),
 			..Default::default()
 		};
 		let reported = provider.endpoint.reported_cost.as_ref().and_then(|config| config.read_body(finished)).map(|cost| cost.total);
-		let openrouter = finished.pointer("/usage/cost").filter(|_| provider.endpoint.kind == crate::types::ProviderKind::OpenRouter);
+		let openrouter = || (provider.endpoint.kind == crate::types::ProviderKind::OpenRouter).then(|| crate::adapters::openrouter::usage_cost(finished)).flatten();
 		let mut recorder = self.unit_usage_recorder(provider, model, metadata).await;
 		recorder.started_at = started_at;
-		recorder.record(
-			usage,
-			reported.or_else(|| openrouter?.as_f64()),
-			crate::middleware::cost::CostFinalization::Done,
-		);
+		if usage.video.is_none() {
+			recorder.pricing = recorder
+				.pricing
+				.filter(|pricing| pricing.optional.per_request.is_some() && pricing.optional.per_video_second.is_none() && pricing.optional.video_rates.is_empty());
+		}
+		let cost = reported.or_else(openrouter).or(created.provider_cost);
+		recorder.record(usage, cost, crate::middleware::cost::CostFinalization::Done);
 		true
 	}
 

@@ -41,7 +41,7 @@ fn attributed(endpoint: &ProviderEndpoint) -> ProviderEndpoint {
 /// decision (System One), transcription and speech models itself. Image models come from `/v1/images/models` instead.
 const DISCOVERED_MODALITIES: &str = "text,embeddings,rerank,decisions,transcription,speech,video";
 
-fn usage_cost(value: &Value) -> Option<f64> {
+pub(crate) fn usage_cost(value: &Value) -> Option<f64> {
 	value.get("usage").and_then(|usage| OpenRouterDialect.usage_cost(usage)).map(|cost| cost.total)
 }
 

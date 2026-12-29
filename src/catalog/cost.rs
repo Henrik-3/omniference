@@ -305,6 +305,9 @@ impl OptionalRates {
 				return Err(PricingError::InvalidRate(name));
 			}
 		}
+		if self.video_rates.iter().any(|rate| !rate.per_second.is_finite() || rate.per_second < 0.0) {
+			return Err(PricingError::InvalidRate("video_rates"));
+		}
 		Ok(())
 	}
 }
