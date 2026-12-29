@@ -128,7 +128,7 @@ impl ChatAdapter for OpenRouterAdapter {
 
 	/// OpenRouter drops a `suffix` without a word and completes the prompt alone, so it is refused.
 	async fn execute_completion(&self, mut request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, AdapterError> {
-		if request.suffix.is_some() {
+		if request.suffix.as_deref().is_some_and(|suffix| !suffix.is_empty()) {
 			return Err(AdapterError::invalid("OpenRouter ignores `suffix`; use a provider that fills in the middle"));
 		}
 		add_attribution(&mut request.model.provider.endpoint.extra_headers, None);

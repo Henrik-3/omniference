@@ -488,10 +488,15 @@ impl StoredCall {
 		self.protocol == crate::types::Protocol::Videos && matches!(self.path.as_slice(), [_, content] if content == "content")
 	}
 
-	/// Whether the reply is relayed as it arrives: a background response resumed with `?stream=true`, or a video.
+	/// Whether the reply is relayed as it arrives: a background response resumed with `?stream=true`, in any spelling
+	/// that servers built on FastAPI take, or a video.
 	#[must_use]
 	pub fn streams(&self) -> bool {
-		self.is_video_download() || self.query.as_deref().is_some_and(|query| query.split('&').any(|pair| pair == "stream=true"))
+		let asked = self.query.as_deref().is_some_and(|query| {
+			let flag = |pair: &str| pair.strip_prefix("stream=").map(str::to_ascii_lowercase);
+			query.split('&').filter_map(flag).any(|value| matches!(value.as_str(), "true" | "1" | "yes" | "on" | "t" | "y"))
+		});
+		self.is_video_download() || asked
 	}
 }
 

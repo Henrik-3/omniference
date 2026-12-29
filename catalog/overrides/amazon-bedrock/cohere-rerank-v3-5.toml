@@ -1,0 +1,8 @@
+provider = "amazon-bedrock"
+id = "cohere.rerank-v3-5:0"
+# models.dev does not list Bedrock's rerank models.
+type = "reranking"
+
+# USD per query of up to 100 document chunks: https://aws.amazon.com/bedrock/pricing/
+[cost]
+per_search = 0.002

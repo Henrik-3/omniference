@@ -788,9 +788,14 @@ async fn completions_hide_the_usage_chunk_the_client_did_not_ask_for_and_record_
 mod completions {
 	use super::*;
 	use crate::common::upstream::Step;
+	use futures_util::StreamExt;
 	use omniference::middleware::cost::CostFinalization;
 
 	async fn complete(reply: Reply, stream: bool, reported_cost: Value) -> (StatusCode, String, Arc<RecordingSink>) {
+		complete_with(reply, json!({"prompt": "a", "stream": stream}), reported_cost).await
+	}
+
+	async fn complete_with(reply: Reply, mut body: Value, reported_cost: Value) -> (StatusCode, String, Arc<RecordingSink>) {
 		let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
 			"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "base-7b"}]})),
 			_ => reply.clone(),
@@ -799,7 +804,8 @@ mod completions {
 		let mut provider = provider(ProviderKind::OpenAICompat, upstream.base_url());
 		provider.endpoint.reported_cost = serde_json::from_value(reported_cost).unwrap();
 		let (mut server, sink) = server_for(provider, ServerSecurityConfig::default()).await;
-		let request = post_json("/v1/completions", json!({"model": "up/base-7b", "prompt": "a", "stream": stream}));
+		body["model"] = json!("up/base-7b");
+		let request = post_json("/v1/completions", body);
 		let response = server.app().oneshot(request).await.unwrap();
 		let status = response.status();
 		let read = axum::body::to_bytes(response.into_body(), usize::MAX);
@@ -840,6 +846,71 @@ mod completions {
 
 		let (_, text, _) = complete(Reply::sse(LAST), true, Value::Null).await;
 		assert!(!text.contains("\"error\""), "{text}");
+	}
+
+	#[tokio::test]
+	async fn a_streamed_request_answered_without_an_event_stream_is_checked_too() {
+		let error = json!({"error": {"code": 429, "message": "Rate limit exceeded"}});
+		let (status, body, _) = complete(Reply::json(error), true, Value::Null).await;
+		assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+
+		let whole = json!({"choices": [{"index": 0, "text": "b", "finish_reason": "stop"}], "usage": {"prompt_tokens": 3, "completion_tokens": 1}});
+		let (status, body, sink) = complete(Reply::json(whole.clone()), true, Value::Null).await;
+		assert_eq!((status, serde_json::from_str::<Value>(&body).unwrap()), (StatusCode::OK, whole));
+		assert_eq!(sink.records.lock().unwrap()[0].usage.input_tokens, 3);
+
+		let (_, text, _) = complete(Reply::new(StatusCode::OK, "text/plain", TEXT), true, Value::Null).await;
+		assert!(text.contains("\"error\""), "{text}");
+	}
+
+	#[tokio::test]
+	async fn an_aborted_completion_is_an_error() {
+		for reason in ["abort", "error"] {
+			let whole = json!({"choices": [{"index": 0, "text": "b", "finish_reason": reason}]});
+			let (status, ..) = complete(Reply::json(whole.clone()), false, Value::Null).await;
+			assert_eq!(status, StatusCode::BAD_GATEWAY);
+			let (_, text, sink) = complete(Reply::sse(format!("{TEXT}data: {whole}\n\ndata: [DONE]\n\n")), true, Value::Null).await;
+			assert!(text.contains("\"error\":{"), "{text}");
+			assert!(matches!(sink.records.lock().unwrap()[0].finalization, CostFinalization::Error));
+		}
+	}
+
+	#[tokio::test]
+	async fn a_stream_is_complete_once_every_completion_asked_for_has_ended() {
+		let second = LAST.replace("\"index\":0", "\"index\":1");
+		for body in [json!({"prompt": ["a", "b"], "stream": true}), json!({"prompt": "a", "n": 2, "stream": true})] {
+			let (_, text, _) = complete_with(Reply::sse(LAST), body.clone(), Value::Null).await;
+			assert!(text.contains("\"error\""), "{text}");
+			let (_, text, _) = complete_with(Reply::sse(format!("{LAST}{second}")), body, Value::Null).await;
+			assert!(!text.contains("\"error\""), "{text}");
+		}
+	}
+
+	#[tokio::test]
+	async fn a_quiet_stream_is_kept_alive_and_an_unread_reply_keeps_its_usage() {
+		let whole = json!({"choices": [{"index": 0, "text": "b", "finish_reason": "stop"}], "usage": {"prompt_tokens": 3, "completion_tokens": 1}});
+		let upstream = FakeUpstream::start(move |request| match request.json["stream"].as_bool() {
+			_ if request.path == "/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "base-7b"}]})),
+			Some(true) => Reply::sse(TEXT).then(Step::Stall),
+			_ => Reply::json(whole.clone()),
+		})
+		.await;
+		let mut provider = provider(ProviderKind::OpenAICompat, upstream.base_url());
+		provider.endpoint.timeout = Some(60_000);
+		let (mut server, sink) = server_for(provider, ServerSecurityConfig::default()).await;
+		let app = server.app();
+		let request = post_json("/v1/completions", json!({"model": "up/base-7b", "prompt": "a", "stream": true}));
+		let response = app.clone().oneshot(request).await.unwrap();
+		let mut body = response.into_body().into_data_stream();
+		assert_eq!(body.next().await.unwrap().unwrap(), TEXT);
+		tokio::time::pause();
+		assert_eq!(body.next().await.unwrap().unwrap(), ":\n\n");
+		tokio::time::resume();
+		drop(body);
+
+		let request = post_json("/v1/completions", json!({"model": "up/base-7b", "prompt": "a"}));
+		drop(app.oneshot(request).await.unwrap());
+		assert_eq!(sink.records.lock().unwrap().last().unwrap().usage.input_tokens, 3);
 	}
 
 	#[tokio::test]

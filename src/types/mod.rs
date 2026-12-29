@@ -241,7 +241,7 @@ impl ProviderEndpoint {
 		format!("{}/{}", self.base_url.trim_end_matches('/'), path)
 	}
 
-	fn custom_path(&self, path: &str) -> Option<&String> {
+	pub(crate) fn custom_path(&self, path: &str) -> Option<&String> {
 		self.paths.get(path).or_else(|| self.options.vendor_paths.get(path))
 	}
 

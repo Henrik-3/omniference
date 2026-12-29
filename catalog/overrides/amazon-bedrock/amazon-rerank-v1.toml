@@ -1,0 +1,8 @@
+provider = "amazon-bedrock"
+id = "amazon.rerank-v1:0"
+# models.dev does not list Bedrock's rerank models.
+type = "reranking"
+
+# USD per query of up to 100 document chunks: https://openrouter.ai/amazon/rerank-v1
+[cost]
+per_search = 0.001

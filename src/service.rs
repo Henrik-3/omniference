@@ -1014,7 +1014,7 @@ fn account_byte_stream(
 ) -> crate::types::ByteStreamResponse {
 	use crate::middleware::cost::CostFinalization;
 	use crate::types::ByteStreamEvent;
-	use futures_util::StreamExt;
+	use futures_util::{FutureExt, StreamExt};
 	let usage = crate::catalog::UsageBreakdown { requests: 1, ..base.clone() };
 	let mut accounting = ByteStreamAccounting {
 		recorder: Some(recorder),
@@ -1023,6 +1023,12 @@ fn account_byte_stream(
 		provider_cost: response.provider_cost,
 	};
 	let mut body = response.body;
+	// A reply already read as a whole has its usage at hand, which counts even if the caller never reads the body.
+	let first = body.next().now_or_never().flatten();
+	if let Some(ByteStreamEvent::Usage(reported)) = &first {
+		accounting.observe(reported);
+	}
+	let mut body = futures_util::stream::iter(first).chain(body);
 	let body = async_stream::stream! {
 		while let Some(event) = body.next().await {
 			match &event {
