@@ -16,7 +16,11 @@ input_file: tests/cases/openai_rerank/cohere_v2/metadata_fields/client_request.j
           "source: {\"type\":\"url\",\"url\":\"https://a.example/r.pdf\"}\ntitle: Report\ntype: document",
           "data: holiday\ntitle: Clip\ntype: video",
           "Washington, D.C.",
-          ""
+          "",
+          "parts: [{\"title\":\"Intro\",\"type\":\"video\",\"url\":\"https://a.example/v\"}]\ntitle: Album",
+          "name: Q3 report\ntype: document\nurl: https://a.example/r",
+          "data: The quarterly report says profit rose.\nmime_type: application/pdf\nname: r.txt",
+          "Washington, D.C."
         ],
         "model": "rerank-v5.0-pro",
         "query": "What is the capital of the United States?"
