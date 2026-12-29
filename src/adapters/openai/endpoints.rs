@@ -138,7 +138,7 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 		None => field("text").map_or_else(|| fields.iter().filter(|(name, value)| !missing(name, value)).collect(), |text| vec![text]),
 	};
 	let whole = rank_fields.is_none() && field("text").is_none();
-	let media = |(name, value): &(&String, &Value)| is_media_field(name, value) || holds_media(value);
+	let media = |(name, value): &(&String, &Value)| is_media_field(name, value) || field_holds_media(name, value);
 	if ranked.iter().any(media) || (whole && holds_media(document)) {
 		return Err(only_text());
 	}
@@ -178,7 +178,16 @@ fn is_blank(value: &Value) -> bool {
 }
 
 fn is_binary(mime: &str) -> bool {
-	["image/", "video/", "audio/", "application/pdf", "application/octet-stream"].iter().any(|kind| mime.starts_with(kind))
+	const TEXT: [&str; 7] = ["json", "xml", "yaml", "x-yaml", "javascript", "sql", "x-ndjson"];
+	let mime = mime.split(';').next().unwrap_or_default().trim();
+	let Some((kind, name)) = mime.split_once('/') else { return false };
+	kind != "text" && !TEXT.contains(&name.rsplit('+').next().unwrap_or(name))
+}
+
+/// A `data:` URL whose content is not readable text.
+fn is_data_url(text: &str) -> bool {
+	let header = text.strip_prefix("data:").and_then(|rest| rest.split_once(',')).map_or("", |(header, _)| header);
+	!header.contains(char::is_whitespace) && (header.ends_with(";base64") || is_binary(header))
 }
 
 fn has_text(value: &Value, names: &[&str]) -> bool {
@@ -220,19 +229,32 @@ fn is_media_part(part: &Value) -> bool {
 	sourced || named(name) || named(kind) || uploaded
 }
 
-/// Whether a value holds an image, video, sound or file, such as `{"type": "image_url", "image_url": …}` or, in a list,
-/// `{"image": …}`. A `type` or a link elsewhere is only data about a document.
+/// [`holds_media`] for a field; one that holds the parts of a message may also name media without a `type`, such as
+/// `{"image": …}`.
+fn field_holds_media(name: &str, value: &Value) -> bool {
+	fn untyped(value: &Value) -> bool {
+		match value {
+			Value::Object(fields) => fields.iter().any(|(name, value)| is_media_field(name, value)),
+			Value::Array(items) => items.iter().any(untyped),
+			_ => false,
+		}
+	}
+	holds_media(value) || (matches!(name, "content" | "parts") && untyped(value))
+}
+
+/// Whether a value holds an image, video, sound or file, such as `{"type": "image_url", "image_url": …}`. A `type` or a
+/// link elsewhere is only data about a document.
 fn holds_media(value: &Value) -> bool {
 	match value {
-		Value::String(text) => text.strip_prefix("data:").is_some_and(is_binary),
+		Value::String(text) => is_data_url(text),
 		Value::Object(fields) => {
 			let mime = ["mime_type", "mimeType", "media_type"].into_iter().find_map(|name| fields.get(name)?.as_str());
-			let inline = mime.is_some_and(|mime| (is_binary(mime) && has_text(value, &["data"])) || has_text(value, &["file_uri", "fileUri"]));
-			inline || is_media_part(value) || fields.iter().any(|(name, value)| (MEDIA_FIELDS.contains(&name.as_str()) && is_file(value)) || holds_media(value))
+			let inline = mime.is_some_and(is_binary) && has_text(value, &["data", "file_uri", "fileUri"]);
+			inline || is_media_part(value) || fields.iter().any(|(name, value)| field_holds_media(name, value))
 		}
 		Value::Array(items) => items.iter().any(|item| {
-			let untyped = |fields: &Map<String, Value>| fields.iter().any(|(name, value)| is_media_field(name, value));
-			item.as_object().is_some_and(untyped) || holds_media(item)
+			let only_media = |fields: &Map<String, Value>| !fields.is_empty() && fields.iter().all(|(name, value)| is_media_field(name, value));
+			item.as_object().is_some_and(only_media) || holds_media(item)
 		}),
 		_ => false,
 	}
