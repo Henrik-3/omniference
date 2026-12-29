@@ -171,16 +171,15 @@ fn holds_media(value: &Value) -> bool {
 			let has = |name: &str| fields.get(name).is_some_and(|value| !value.is_null());
 			let kind = fields.get("type").and_then(Value::as_str).filter(|kind| MEDIA_FIELDS.contains(kind));
 			let mime = ["mime_type", "mimeType", "media_type"].into_iter().find_map(|name| fields.get(name)?.as_str());
-			let text = mime.is_some_and(|mime| mime.starts_with("text/") || mime.starts_with("application/json"));
-			let inline = mime.is_some() && ((has("data") && !text) || has("file_uri") || has("fileUri"));
+			let binary = |mime: &str| ["image/", "video/", "audio/", "application/pdf", "application/octet-stream"].iter().any(|kind| mime.starts_with(kind));
+			let inline = mime.is_some_and(|mime| binary(mime) && fields.get("data").is_some_and(Value::is_string) || has("file_uri") || has("fileUri"));
+			let by_id = has("file_id") && fields.get("type").and_then(Value::as_str).is_some_and(|kind| MEDIA_FIELDS.contains(&kind.strip_prefix("input_").unwrap_or(kind)));
 			let typed = kind.is_some_and(|kind| has(kind) || fields.get("source").is_some_and(Value::is_object));
-			inline || typed || fields.iter().any(|(name, value)| (MEDIA_FIELDS.contains(&name.as_str()) && is_file(value)) || holds_media(value))
+			inline || typed || by_id || fields.iter().any(|(name, value)| (MEDIA_FIELDS.contains(&name.as_str()) && is_file(value)) || holds_media(value))
 		}
 		Value::Array(items) => items.iter().any(|item| {
 			let untyped = |fields: &Map<String, Value>| fields.iter().any(|(name, value)| is_media_field(name, value));
-			let kind = item["type"].as_str().map(|kind| kind.strip_prefix("input_").unwrap_or(kind));
-			let by_id = kind.is_some_and(|kind| MEDIA_FIELDS.contains(&kind)) && item["file_id"].is_string();
-			by_id || item.as_object().is_some_and(untyped) || holds_media(item)
+			item.as_object().is_some_and(untyped) || holds_media(item)
 		}),
 		_ => false,
 	}
@@ -908,12 +907,16 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 		below.push_str(&crate::adapters::bedrock::path_segment(segment));
 	}
 	let root = if call.protocol == Protocol::StoredResponses { Protocol::Responses } else { call.protocol };
-	let mut url = if below.is_empty() { endpoint.url(root.path()) } else { endpoint.url_below(root.path(), &below) };
-	let object_url = url.clone();
-	if let Some(query) = call.query.as_deref().filter(|query| !query.is_empty()) {
-		url.push(if url.contains('?') { '&' } else { '?' });
-		url.push_str(query);
-	}
+	let url = if below.is_empty() { endpoint.url(root.path()) } else { endpoint.url_below(root.path(), &below) };
+	let with_query = |url: &str, query: &str| match query {
+		"" => url.to_string(),
+		query => format!("{url}{}{query}", if url.contains('?') { '&' } else { '?' }),
+	};
+	let query = call.query.as_deref().unwrap_or_default();
+	let of_the_stream = |pair: &&str| ["stream=", "starting_after=", "include_obfuscation="].iter().any(|name| pair.starts_with(name));
+	let object_query: Vec<&str> = query.split('&').filter(|pair| !of_the_stream(pair)).collect();
+	let object_url = with_query(&url, &object_query.join("&"));
+	let url = with_query(&url, query);
 	let streaming = call.streams();
 	let mut builder = shared_http_client().request(call.method.clone(), &url);
 	if call.method == Method::POST && call.body.is_none() {
@@ -971,6 +974,9 @@ fn finished_if_empty(
 	Box::pin(async_stream::stream! {
 		let mut empty = true;
 		while let Some(event) = events.next().await {
+			if empty && matches!(&event, ByteStreamEvent::Data(data) if data.as_ref() == b"data: [DONE]\n\n") {
+				continue;
+			}
 			empty = false;
 			yield event;
 		}
@@ -1284,7 +1290,12 @@ fn relay(
 fn reported_error(data: &Value, redactor: &EndpointRedactor) -> InferenceError {
 	let error = data.get("error").filter(|error| is_error_value(error)).unwrap_or(data);
 	let code = error.get("code").and_then(crate::types::providers::openai::error_code_text);
+	// OpenAI calls a refused key or an empty account an `invalid_request_error` too, which is not the client's to know.
+	let not_the_clients = |code: &String| {
+		code.parse::<u16>().is_ok() || matches!(code.as_str(), "invalid_api_key" | "insufficient_quota" | "billing_hard_limit_reached" | "account_deactivated" | "server_error" | "internal_error")
+	};
 	let kind = error.get("type").and_then(Value::as_str).map(str::to_string);
+	let kind = kind.filter(|_| !code.as_ref().is_some_and(not_the_clients));
 	let message = redactor.redact(error.get("message").or(Some(error)).and_then(Value::as_str).unwrap_or("upstream stream error"));
 	[code, kind]
 		.into_iter()
@@ -1306,7 +1317,8 @@ fn reported_error(data: &Value, redactor: &EndpointRedactor) -> InferenceError {
 }
 
 fn is_error_event(data: &Value) -> bool {
-	data.get("error").is_some_and(is_error_value) || data.get("type").and_then(Value::as_str) == Some("error")
+	// Older vLLM versions send `{"object": "error", "message": …}`.
+	data.get("error").is_some_and(is_error_value) || data["type"] == "error" || data["object"] == "error"
 }
 
 fn sse_frame(event: &crate::adapters::common::sse::SseEvent) -> bytes::Bytes {

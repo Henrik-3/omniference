@@ -154,7 +154,10 @@ async fn a_resumed_stream_ends_with_its_terminal_event_and_may_be_empty() {
 		"/v1/responses/dropped" if request.uri.contains("stream=") => Reply::sse(if resumed.swap(true, std::sync::atomic::Ordering::SeqCst) { completed } else { "" }),
 		"/v1/responses/open" => Reply::sse(completed).then(Step::Stall),
 		"/v1/responses/read" | "/v1/responses/running" if request.uri.contains("stream=") => Reply::sse(""),
-		"/v1/responses/running" => Reply::json(json!({"status": "in_progress"})),
+		"/v1/responses/marked" if request.uri.contains("stream=") => Reply::sse("data: [DONE]\n\n"),
+		"/v1/responses/versioned" if !request.uri.contains("?api-version=preview") => Reply::json(json!({})).status(StatusCode::NOT_FOUND),
+		"/v1/responses/versioned" if request.uri.contains("stream=") => Reply::sse("data: [DONE]\n\n"),
+		"/v1/responses/running" | "/v1/responses/marked" => Reply::json(json!({"status": "in_progress"})),
 		"/v1/responses/partial" => Reply::sse("data: {\"type\":\"response.output_text.del"),
 		"/v1/responses/slow" => Reply::json(json!({})).then(Step::Stall),
 		"/v1/responses/cut" => Reply::sse("data: {\"type\":\"response.output_text.delta\",\"sequence_number\":3}\n\n"),
@@ -171,6 +174,9 @@ async fn a_resumed_stream_ends_with_its_terminal_event_and_may_be_empty() {
 	}
 	assert_eq!(call(&app, "GET", "/v1/responses/read?stream=true&starting_after=9", None, None).await.1, "");
 	assert_eq!(call(&app, "GET", "/v1/responses/dropped?stream=true&starting_after=8", None, None).await.1, completed);
+	let (_, versioned) = call(&app, "GET", "/v1/responses/versioned?api-version=preview&stream=true&starting_after=9", None, None).await;
+	assert_eq!(versioned, "data: [DONE]\n\n");
+	assert!(call(&app, "GET", "/v1/responses/marked?stream=true&starting_after=9", None, None).await.1.contains("event: error"));
 	let (_, running) = call(&app, "GET", "/v1/responses/running?stream=true&starting_after=7", None, None).await;
 	assert!(running.contains("event: error") && running.contains("\"sequence_number\":8"), "{running}");
 	assert!(call(&app, "GET", "/v1/responses/read?stream=true", None, None).await.1.contains("event: error"));
