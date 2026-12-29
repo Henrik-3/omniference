@@ -1,0 +1,9 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_rerank/cohere_v2/content_image
+input_file: tests/cases/openai_rerank/cohere_v2/content_image/client_request.json
+---
+{
+  "failed_at": "execute",
+  "message": "invalid request: this rerank provider takes only text documents"
+}

@@ -9,7 +9,7 @@ use omniference::{
 	},
 	stream::StreamEvent,
 	types::{
-		ChatRequestIR, ContentPart, ImageOperation, ImageOptions, ImageOutput, ImageRequestIR, ImageSupport, Message, Modality, ModelRef, ProviderConfig, ProviderEndpoint, ProviderKind, ProviderRouting, ReasoningBlock, ReasoningConfig, Role,
+		ChatRequestIR, CompletionOperation, CompletionRequestIR, ContentPart, EmbeddingInput, ImageOperation, ImageOptions, ImageOutput, ImageRequestIR, ImageSupport, Message, Modality, ModelRef, ProviderConfig, ProviderEndpoint, ProviderKind, ProviderRouting, ReasoningBlock, ReasoningConfig, Role,
 		ToolSpec,
 	},
 };
@@ -737,4 +737,26 @@ async fn openrouter_images_leave_the_format_to_the_model_and_keep_svg_media_type
 	assert_eq!((&sent[0].json["n"], &sent[0].json["resolution"]), (&json!(2), &json!("2K")));
 	assert!(sent[0].json.get("output_format").is_none(), "vector models refuse a raster format");
 	assert_eq!(sent[0].json["provider"], json!({"only": ["recraft"]}), "a multipart text field is read as the object it holds");
+}
+
+#[tokio::test]
+async fn completions_leave_attribution_to_the_vendor_profile() {
+	let mut upstream = FakeUpstream::always(Reply::json(json!({"choices": [{"index": 0, "text": "b", "finish_reason": "stop"}]}))).await;
+	let mut model = ir(&upstream.base_url(), vec![]).model;
+	model.provider.profile = Some(serde_json::from_value(json!({"headers": {"X-Title": "My App"}})).unwrap());
+	model.provider = omniference::catalog::providers::resolve_provider(model.provider).unwrap();
+	let request = |raw: serde_json::Value| CompletionRequestIR {
+		model: model.clone(),
+		operation: CompletionOperation::Complete,
+		prompt: Some(EmbeddingInput::Text("a".into())),
+		suffix: None,
+		stream: false,
+		raw_request: raw.as_object().cloned(),
+		metadata: BTreeMap::new(),
+	};
+	OpenRouterAdapter.execute_completion(request(json!({}))).await.expect("executes");
+	let sent = &upstream.requests_to("/v1/completions")[0];
+	assert_eq!(sent.headers.get_all("x-title").iter().collect::<Vec<_>>(), vec!["My App"]);
+	assert_eq!(sent.header("http-referer"), Some("https://github.com/Henrik-3/omniference"));
+	assert!(OpenRouterAdapter.execute_completion(request(json!({"suffix": "b"}))).await.is_err());
 }

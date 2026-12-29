@@ -15,7 +15,10 @@
 		{
 			"text": null,
 			"title": "Saipan",
-			"image": null
+			"image": "",
+			"mime_type": "text/plain",
+			"data": "An island"
 		}
-	]
+	],
+	"rank_fields": []
 }

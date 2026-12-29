@@ -10,7 +10,7 @@ input_file: tests/cases/openai_rerank/cohere_v2/metadata_fields/client_request.j
         "documents": [
           "Carson City",
           "Washington, D.C.",
-          "Saipan"
+          "data: An island\nmime_type: text/plain\ntitle: Saipan"
         ],
         "model": "rerank-v5.0-pro",
         "query": "What is the capital of the United States?"

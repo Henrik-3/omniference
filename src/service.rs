@@ -1069,8 +1069,10 @@ fn account_byte_stream(
 	let mut body = response.body.fuse();
 	// A reply already read as a whole has its usage at hand, which counts even if the caller never reads the body.
 	let first = body.next().now_or_never().flatten();
-	if let Some(ByteStreamEvent::Usage(reported)) = &first {
-		accounting.observe(reported);
+	match &first {
+		Some(ByteStreamEvent::Usage(reported)) => accounting.observe(reported),
+		Some(ByteStreamEvent::Cost(cost)) => accounting.provider_cost = Some(*cost),
+		_ => {}
 	}
 	let mut body = futures_util::stream::iter(first).chain(body);
 	let body = async_stream::stream! {

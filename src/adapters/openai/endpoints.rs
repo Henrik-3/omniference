@@ -101,7 +101,7 @@ pub(crate) fn rerank_v2_body(request: &RerankRequestIR) -> Result<Map<String, Va
 	body.remove("model");
 	body.remove("return_documents");
 	let rank_fields = body.remove("rank_fields").map(Option::<Vec<String>>::deserialize).transpose();
-	let rank_fields = rank_fields.map_err(|_| AdapterError::invalid("`rank_fields` must be a list of field names"))?.flatten();
+	let rank_fields = rank_fields.map_err(|_| AdapterError::invalid("`rank_fields` must be a list of field names"))?.flatten().filter(|names| !names.is_empty());
 	if body.contains_key("max_chunks_per_doc") {
 		return Err(AdapterError::invalid("this rerank provider takes `max_tokens_per_doc` instead of `max_chunks_per_doc`"));
 	}
@@ -125,10 +125,12 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 		_ => return Err(AdapterError::invalid("rerank documents must be strings or objects")),
 	};
 	let plain = |value: &Value| content_text(value).or_else(|| value.as_str().map(str::to_string)).unwrap_or_else(|| value.to_string());
-	let field = |name: &str| fields.get_key_value(name).filter(|(_, value)| !value.is_null());
+	// A record without a picture may hold an empty `image`.
+	let missing = |name: &str, value: &Value| value.is_null() || (name == "image" && [json!(""), json!([]), json!({})].contains(value));
+	let field = |name: &str| fields.get_key_value(name).filter(|(name, value)| !missing(name, value));
 	let ranked: Vec<(&String, &Value)> = match rank_fields {
 		Some(names) => names.iter().filter_map(|name| field(name)).collect(),
-		None => field("text").map_or_else(|| fields.iter().filter(|(_, value)| !value.is_null()).collect(), |text| vec![text]),
+		None => field("text").map_or_else(|| fields.iter().filter(|(name, value)| !missing(name, value)).collect(), |text| vec![text]),
 	};
 	let whole = rank_fields.is_none() && field("text").is_none();
 	let media = |(name, value): &(&String, &Value)| name.as_str() == "image" || is_media_field(name, value) || holds_media(value);
@@ -168,13 +170,17 @@ fn holds_media(value: &Value) -> bool {
 		Value::Object(fields) => {
 			let has = |name: &str| fields.get(name).is_some_and(|value| !value.is_null());
 			let kind = fields.get("type").and_then(Value::as_str).filter(|kind| MEDIA_FIELDS.contains(kind));
-			let inline = ["mime_type", "mimeType", "media_type"].into_iter().any(has) && ["data", "file_uri", "fileUri"].into_iter().any(has);
+			let mime = ["mime_type", "mimeType", "media_type"].into_iter().find_map(|name| fields.get(name)?.as_str());
+			let text = mime.is_some_and(|mime| mime.starts_with("text/") || mime.starts_with("application/json"));
+			let inline = mime.is_some() && ((has("data") && !text) || has("file_uri") || has("fileUri"));
 			let typed = kind.is_some_and(|kind| has(kind) || fields.get("source").is_some_and(Value::is_object));
 			inline || typed || fields.iter().any(|(name, value)| (MEDIA_FIELDS.contains(&name.as_str()) && is_file(value)) || holds_media(value))
 		}
 		Value::Array(items) => items.iter().any(|item| {
 			let untyped = |fields: &Map<String, Value>| fields.iter().any(|(name, value)| is_media_field(name, value));
-			item.as_object().is_some_and(untyped) || holds_media(item)
+			let kind = item["type"].as_str().map(|kind| kind.strip_prefix("input_").unwrap_or(kind));
+			let by_id = kind.is_some_and(|kind| MEDIA_FIELDS.contains(&kind)) && item["file_id"].is_string();
+			by_id || item.as_object().is_some_and(untyped) || holds_media(item)
 		}),
 		_ => false,
 	}
@@ -741,14 +747,14 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 		raw_request,
 		..
 	} = request;
-	if !dialect.completes_suffix() && suffix.as_deref().is_some_and(|suffix| !suffix.is_empty()) {
-		return Err(AdapterError::invalid(format!("{} ignores `suffix`; use a provider that fills in the middle", model.provider.name)));
-	}
 	let mut body = raw_request.unwrap_or_default();
 	strip_other_models(&mut body);
 	let expected_choices = completion_choices(prompt.as_ref(), &body);
 	set_if_some(&mut body, "prompt", prompt.map(|prompt| json!(prompt)));
 	set_if_some(&mut body, "suffix", suffix.map(Value::from));
+	if !dialect.completes_suffix() && body.get("suffix").is_some_and(|suffix| !suffix.is_null() && suffix != "") {
+		return Err(AdapterError::invalid(format!("{} ignores `suffix`; use a provider that fills in the middle", model.provider.name)));
+	}
 	if stream || body.contains_key("stream") {
 		body.insert("stream".into(), json!(stream));
 	}
@@ -780,6 +786,8 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 		let redactor = EndpointRedactor::from_endpoint(&endpoint, &response);
 		let bytes = read_body_within(response, MAX_RESPONSE_BODY_BYTES, endpoint_timeout(&endpoint)).await?;
 		let value: Value = serde_json::from_slice(&bytes).map_err(|error| AdapterError::http(format!("invalid completion response: {error}")))?;
+		// Whatever its label, this body is one JSON document.
+		let content_type = "application/json".to_string();
 		let (usage, provider_cost) = (completion_usage(&value), header_cost.or_else(|| cost(&value)));
 		let error = if is_error_event(&value) { Some(reported_error(&value, &redactor)) } else { failed_choice(&value).map(Into::into) };
 		if let Some(error) = error {
@@ -807,7 +815,7 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 			}
 			SseReading {
 				cost: cost(data),
-				hidden: hide_usage && usage.is_some() && choices.is_some_and(Vec::is_empty),
+				hidden: hide_usage && usage.is_some() && !choices.is_some_and(|choices| !choices.is_empty()),
 				finished: finished_choices.len() as u64 >= expected_choices,
 				failed: failed_choice(data),
 				usage,
@@ -907,7 +915,7 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 		url.push_str(query);
 	}
 	let streaming = call.streams();
-	let mut builder = shared_http_client().request(call.method.clone(), url);
+	let mut builder = shared_http_client().request(call.method.clone(), &url);
 	if call.method == Method::POST && call.body.is_none() {
 		// hyper leaves the length out over HTTP/1.1, which some servers answer with 411.
 		builder = builder.header(reqwest::header::CONTENT_LENGTH, 0);
@@ -925,17 +933,11 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 	}
 	if streaming && content_type.starts_with("text/event-stream") {
 		let may_be_empty = call.query.as_deref().is_some_and(|query| query.split('&').any(|pair| pair.starts_with("starting_after=")));
-		let events = relay(response, endpoint, StreamEnd::Resumed { may_be_empty }, |data| SseReading {
-			finished: matches!(
-				data.get("type").and_then(Value::as_str),
-				Some("response.completed" | "response.failed" | "response.incomplete" | "response.cancelled")
-			),
-			..SseReading::default()
-		});
+		let events = resumed_events(response, endpoint, may_be_empty);
 		return Ok(ByteStreamResponse {
 			content_type,
 			provider_cost: None,
-			body: if may_be_empty { finished_if_empty(events, provider.clone(), object_url) } else { events },
+			body: if may_be_empty { finished_if_empty(events, provider.clone(), object_url, url) } else { events },
 		});
 	}
 	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
@@ -948,8 +950,24 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 	Ok(whole_body(bytes, content_type, None, None))
 }
 
-/// A resumed stream without events is complete only when the response has ended, which its object at `url` tells.
-fn finished_if_empty(mut events: BoxStream<'static, ByteStreamEvent>, provider: ProviderConfig, url: String) -> BoxStream<'static, ByteStreamEvent> {
+fn resumed_events(response: reqwest::Response, endpoint: &ProviderEndpoint, may_be_empty: bool) -> BoxStream<'static, ByteStreamEvent> {
+	relay(response, endpoint, StreamEnd::Resumed { may_be_empty }, |data| SseReading {
+		finished: matches!(
+			data.get("type").and_then(Value::as_str),
+			Some("response.completed" | "response.failed" | "response.incomplete" | "response.cancelled")
+		),
+		..SseReading::default()
+	})
+}
+
+/// A resumed stream without events is complete only when the response has ended, which its object tells. It may have
+/// ended after the stream was cut off, so the stream is then read again: no more events can follow.
+fn finished_if_empty(
+	mut events: BoxStream<'static, ByteStreamEvent>,
+	provider: ProviderConfig,
+	object_url: String,
+	resume_url: String,
+) -> BoxStream<'static, ByteStreamEvent> {
 	Box::pin(async_stream::stream! {
 		let mut empty = true;
 		while let Some(event) = events.next().await {
@@ -959,12 +977,22 @@ fn finished_if_empty(mut events: BoxStream<'static, ByteStreamEvent>, provider: 
 		if !empty {
 			return;
 		}
-		let object = match open_call(&provider, shared_http_client().get(url), |call| call, Wait::Total).await {
+		let object = match open_call(&provider, shared_http_client().get(object_url), |call| call, Wait::Total).await {
 			Ok((response, _)) => read_json_limited::<Value>(response, "Failed to parse response").await,
 			Err(error) => Err(error),
 		};
 		match object {
-			Ok(object) if matches!(object["status"].as_str(), Some("completed" | "failed" | "incomplete" | "cancelled")) => {}
+			Ok(object) if matches!(object["status"].as_str(), Some("completed" | "failed" | "incomplete" | "cancelled")) => {
+				match open_call(&provider, shared_http_client().get(resume_url), |call| call, Wait::Idle).await {
+					Ok((response, _)) => {
+						let mut rest = resumed_events(response, &provider.endpoint, true);
+						while let Some(event) = rest.next().await {
+							yield event;
+						}
+					}
+					Err(error) => yield ByteStreamEvent::Error(error.into()),
+				}
+			}
 			Ok(_) => yield ByteStreamEvent::Error(AdapterError::http("upstream stream ended before the reply was complete").into()),
 			Err(error) => yield ByteStreamEvent::Error(error.into()),
 		}
@@ -1137,6 +1165,9 @@ enum StreamEnd {
 	Resumed { may_be_empty: bool },
 }
 
+/// How long a failed completion waits for usage in a later event before the client learns of the failure.
+const LATE_USAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Relays the body under the idle-gap timeout. Non-SSE bodies pass through chunk by chunk, but a
 /// [`StreamEnd::Marked`] body is always read as SSE, whatever its label. SSE
 /// bodies are relayed one complete event at a time, so a failure never lands inside a forwarded
@@ -1159,8 +1190,10 @@ fn relay(
 		let mut body_ended = false;
 		// The failure of a completion, held back because its usage may come in a later event.
 		let mut failed: Option<AdapterError> = None;
+		let mut late_usage_until = None;
 		while !body_ended {
-			let chunk = match next_chunk(&mut response, timeout).await {
+			let late_usage = late_usage_until.map(|until: tokio::time::Instant| until.saturating_duration_since(tokio::time::Instant::now()));
+			let chunk = match next_chunk(&mut response, late_usage.or(timeout)).await {
 				Ok(Some(chunk)) => chunk,
 				Ok(None) if sse => {
 					body_ended = true;
@@ -1225,6 +1258,7 @@ fn relay(
 						return;
 					}
 					failed = Some(error);
+					late_usage_until.get_or_insert_with(|| tokio::time::Instant::now() + LATE_USAGE_TIMEOUT);
 					continue;
 				}
 				if !reading.hidden {
@@ -1255,8 +1289,19 @@ fn reported_error(data: &Value, redactor: &EndpointRedactor) -> InferenceError {
 	[code, kind]
 		.into_iter()
 		.flatten()
-		.map(|code| InferenceError::from_stream_error(redactor.redact(&code), message.clone()))
-		.find(|error| error.client_upstream_error().is_some() || matches!(error, InferenceError::InvalidRequest(_) | InferenceError::Timeout))
+		.map(|code| match InferenceError::from_stream_error(redactor.redact(&code), message.clone()) {
+			// Our own code for a bad request hides the message, but the provider's should reach the client.
+			InferenceError::InvalidRequest(message) => InferenceError::Provider {
+				code,
+				message: crate::upstream::scrub_message(&message),
+				http_status: Some(400),
+				error_type: None,
+				param: None,
+				hints: Box::default(),
+			},
+			error => error,
+		})
+		.find(|error| error.client_upstream_error().is_some() || matches!(error, InferenceError::Timeout))
 		.unwrap_or_else(|| InferenceError::Upstream("provider reported an error in its reply".into()))
 }
 

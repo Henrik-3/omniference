@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use tokio_util::sync::CancellationToken;
 
 /// OpenRouter app attribution, sent on every OpenRouter call. A header of the same name in the endpoint
-/// `extra_headers` or, for chat, the vendor profile `[headers]` replaces it.
+/// `extra_headers` or, except for images, the vendor profile `[headers]` replaces it.
 const ATTRIBUTION: [(&str, &str); 2] = [("HTTP-Referer", env!("CARGO_PKG_REPOSITORY")), ("X-Title", "Omniference")];
 
 fn add_attribution(headers: &mut BTreeMap<String, String>, profile_headers: Option<&BTreeMap<String, String>>) {
@@ -29,6 +29,11 @@ fn add_attribution(headers: &mut BTreeMap<String, String>, profile_headers: Opti
 			headers.insert(name.to_string(), value.to_string());
 		}
 	}
+}
+
+fn attribute(provider: &mut ProviderConfig) {
+	let profile_headers = provider.resolved_profile.as_deref().map(|vendor| &vendor.profile.headers);
+	add_attribution(&mut provider.endpoint.extra_headers, profile_headers);
 }
 
 fn attributed(endpoint: &ProviderEndpoint) -> ProviderEndpoint {
@@ -92,26 +97,26 @@ impl ChatAdapter for OpenRouterAdapter {
 	}
 
 	async fn execute_embeddings(&self, mut request: EmbeddingRequestIR) -> Result<EmbeddingResponse, AdapterError> {
-		add_attribution(&mut request.model.provider.endpoint.extra_headers, None);
+		attribute(&mut request.model.provider);
 		let mut response = crate::adapters::openai::endpoints::embeddings(request).await?;
 		response.provider_cost = response.provider_cost.or_else(|| usage_cost(&response.raw));
 		Ok(response)
 	}
 
 	async fn execute_rerank(&self, mut request: RerankRequestIR) -> Result<RerankResponse, AdapterError> {
-		add_attribution(&mut request.model.provider.endpoint.extra_headers, None);
+		attribute(&mut request.model.provider);
 		let mut response = crate::adapters::openai::endpoints::rerank(request).await?;
 		response.provider_cost = response.provider_cost.or_else(|| usage_cost(&response.raw));
 		Ok(response)
 	}
 
 	async fn execute_transcription(&self, mut request: crate::types::TranscriptionRequestIR) -> Result<crate::types::ByteStreamResponse, AdapterError> {
-		add_attribution(&mut request.model.provider.endpoint.extra_headers, None);
+		attribute(&mut request.model.provider);
 		crate::adapters::openai::endpoints::transcription(request).await
 	}
 
 	async fn execute_speech(&self, mut request: crate::types::SpeechRequestIR) -> Result<crate::types::ByteStreamResponse, AdapterError> {
-		add_attribution(&mut request.model.provider.endpoint.extra_headers, None);
+		attribute(&mut request.model.provider);
 		crate::adapters::openai::endpoints::speech(request).await
 	}
 
@@ -130,7 +135,7 @@ impl ChatAdapter for OpenRouterAdapter {
 	}
 
 	async fn execute_completion(&self, mut request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, AdapterError> {
-		add_attribution(&mut request.model.provider.endpoint.extra_headers, None);
+		attribute(&mut request.model.provider);
 		crate::adapters::openai::endpoints::completion(request, &OpenRouterDialect).await
 	}
 
@@ -245,11 +250,7 @@ impl ChatAdapter for OpenRouterAdapter {
 	/// vendor profile names a dialect with a Responses part.
 	async fn execute_chat(&self, ir: ChatRequestIR, cancel: CancellationToken) -> Result<Box<dyn futures_util::Stream<Item = StreamEvent> + Send + Unpin>, AdapterError> {
 		let mut ir = ir;
-		let provider = &mut ir.model.provider;
-		add_attribution(
-			&mut provider.endpoint.extra_headers,
-			provider.resolved_profile.as_deref().map(|vendor| &vendor.profile.headers),
-		);
+		attribute(&mut ir.model.provider);
 		let dialect = ir
 			.model
 			.provider
