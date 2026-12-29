@@ -247,13 +247,15 @@ impl SkinContext {
 				return None;
 			}
 			let rank = if registry.for_provider(&provider.name).is_some() {
-				3
+				4
 			} else {
 				provider.route(protocol)?;
+				let host = reqwest::Url::parse(&provider.endpoint.base_url).ok().and_then(|url| url.host_str().map(str::to_string));
 				match (&provider.endpoint.kind, provider.vendor_slug()) {
-					(crate::types::ProviderKind::OpenAI, Some("openai")) => 0,
-					(crate::types::ProviderKind::OpenAI, None) => 1,
-					_ => 2,
+					_ if host.is_some_and(|host| host == "openai.com" || host.ends_with(".openai.com")) => 0,
+					(crate::types::ProviderKind::OpenAI, Some("openai")) => 1,
+					(crate::types::ProviderKind::OpenAI, None) => 2,
+					_ => 3,
 				}
 			};
 			Some((rank, model.id.clone()))
