@@ -250,7 +250,14 @@ impl ProviderEndpoint {
 	#[must_use]
 	pub fn url_below(&self, parent: &str, rest: &str) -> String {
 		let path = format!("{parent}{rest}");
-		if self.custom_path(&path).is_some() { self.url(&path) } else { format!("{}{rest}", self.url(parent)) }
+		if self.custom_path(&path).is_some() {
+			return self.url(&path);
+		}
+		let parent = self.url(parent);
+		match parent.split_once('?') {
+			Some((parent, query)) => format!("{parent}{rest}?{query}"),
+			None => format!("{parent}{rest}"),
+		}
 	}
 
 	/// The chat protocol chat requests are converted to: [`Self::chat_protocol`] when set, else the kind's.

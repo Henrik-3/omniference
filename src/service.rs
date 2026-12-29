@@ -390,7 +390,8 @@ impl OmniferenceService {
 		let provider = self
 			.get_provider(provider_name)
 			.await
-			.ok_or_else(|| crate::adapters::InferenceError::InvalidRequest(format!("unknown provider `{provider_name}`")))?;
+			.filter(|provider| provider.enabled)
+			.ok_or_else(|| crate::adapters::InferenceError::InvalidRequest(format!("unknown or disabled provider `{provider_name}`")))?;
 		self.router
 			.route_stored(&provider, call)
 			.await
@@ -399,7 +400,8 @@ impl OmniferenceService {
 
 	/// Records the usage of a finished Responses object that was not relayed when it ran, which is how a `background`
 	/// response ends. Reading it again reports the same usage again, so the host calls this once per response. Returns
-	/// `false`, recording nothing, while the response has no usage yet.
+	/// `false`, recording nothing, while the response has no usage yet. Web searches of a model without a search price are
+	/// counted but not charged, so that the tokens still are.
 	pub async fn record_response(
 		&self,
 		provider: &ProviderConfig,
@@ -414,7 +416,11 @@ impl OmniferenceService {
 		let mut recorder = self.unit_usage_recorder(provider, model, metadata).await;
 		recorder.started_at = started_at;
 		recorder.service_tier = response.get("service_tier").and_then(serde_json::Value::as_str).map(str::to_string);
-		recorder.record(usage, None, crate::middleware::cost::CostFinalization::Done);
+		if let Some(pricing) = &mut recorder.pricing {
+			pricing.optional.per_search.get_or_insert(0.0);
+		}
+		let cost = crate::adapters::openai::responses::response_cost(provider, response);
+		recorder.record(usage, cost, crate::middleware::cost::CostFinalization::Done);
 		true
 	}
 

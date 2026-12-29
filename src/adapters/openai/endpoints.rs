@@ -4,7 +4,7 @@ use crate::adapters::{
 		extra_body::strip_other_models,
 		http::{
 			MAX_RESPONSE_BODY_BYTES, endpoint_timeout, next_chunk, provider_headers, provider_request, read_body_limited, read_json_limited,
-			send_with_timeout, shared_http_client,
+			send_with_timeout, shared_http_client, vendor_headers,
 		},
 		upstream::{EndpointRedactor, is_error_value},
 	},
@@ -16,6 +16,7 @@ use crate::types::{
 	DecisionQuestionKind, DecisionRequestIR, DecisionResponse, Embedding, EmbeddingRequestIR, EmbeddingResponse, EmbeddingVector, ImageInput, ImageOperation,
 	ImageRequestIR, ImageResponse, ModelRef, ModerationOperation, ModerationRequestIR, ModerationResponse, ModerationResult, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, Protocol, ProviderConfig, ProviderEndpoint, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, StoredCall, TranscriptionOperation, TranscriptionRequestIR,
 };
+use axum::http::Method;
 use futures_util::stream::BoxStream;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -773,15 +774,26 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 		url.push_str(query);
 	}
 	let streaming = call.streams();
-	let builder = shared_http_client().request(call.method, url);
-	let body = call.body;
-	let (response, _) = open_call(provider, builder, |request| if let Some(body) = &body { request.json(body) } else { request }, if streaming { Wait::Idle } else { Wait::Total }).await?;
+	let mut builder = shared_http_client().request(call.method.clone(), url);
+	if call.method == Method::POST && call.body.is_none() {
+		// hyper leaves the length out over HTTP/1.1, which some servers answer with 411.
+		builder = builder.header(reqwest::header::CONTENT_LENGTH, 0);
+	}
+	let body = |request: reqwest::RequestBuilder| if let Some(body) = &call.body { request.json(body) } else { request };
+	let wait = if streaming { Wait::Idle } else { Wait::Total };
+	let (response, _) = open_call(provider, vendor_headers(builder, provider), body, wait).await?;
 	let content_type = content_type(&response);
 	if streaming {
 		return Ok(ByteStreamResponse {
 			content_type,
 			provider_cost: None,
-			body: relay(response, endpoint, StreamEnd::Body, |_| SseReading::default()),
+			body: relay(response, endpoint, StreamEnd::Marked, |data| SseReading {
+				finished: matches!(
+					data.get("type").and_then(Value::as_str),
+					Some("response.completed" | "response.failed" | "response.incomplete" | "response.cancelled")
+				),
+				..SseReading::default()
+			}),
 		});
 	}
 	Ok(whole_body(read_body_limited(response, MAX_RESPONSE_BODY_BYTES).await?, content_type, None, None))
@@ -976,7 +988,7 @@ fn relay(
 			}
 		}
 		if end == StreamEnd::Marked && !finished {
-			yield ByteStreamEvent::Error(AdapterError::http("upstream stream ended before a finish_reason or [DONE]").into());
+			yield ByteStreamEvent::Error(AdapterError::http("upstream stream ended before the reply was complete").into());
 		}
 	})
 }

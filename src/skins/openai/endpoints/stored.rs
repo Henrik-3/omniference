@@ -1,6 +1,6 @@
-use super::audio::relay;
+use super::audio::{relay, relay_with};
 use crate::skins::common::context::SkinContext;
-use crate::skins::openai::errors::invalid_body;
+use crate::skins::openai::errors::{invalid_body, responses_stream_error_frame};
 use crate::types::{Protocol, StoredCall};
 use axum::extract::State;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
@@ -37,7 +37,13 @@ impl OpenAIStoredSkin {
 
 	/// Sends `call` to `provider` and relays its answer.
 	pub async fn send(ctx: &SkinContext, provider: &str, call: StoredCall) -> Response {
+		let responses = call.protocol == Protocol::StoredResponses;
+		let resumed_after = call.query.as_deref().and_then(|query| query.split('&').find_map(|pair| pair.strip_prefix("starting_after=")?.parse().ok()));
 		match ctx.stored(provider, call).await {
+			Ok(response) if responses => relay_with(response, move |error, last| {
+				let after = sequence_number(last).or(resumed_after);
+				responses_stream_error_frame(error, after.map_or(0, |number: i64| number + 1))
+			}),
 			Ok(response) => relay(response),
 			Err(error) => ctx.handle_inference_error(&error),
 		}
@@ -48,7 +54,10 @@ impl OpenAIStoredSkin {
 		let Some(call) = Self::call(method, &uri, &body) else {
 			return invalid("the request body is not valid JSON".to_string());
 		};
-		if let Some(provider) = headers.get(PROVIDER_HEADER).and_then(|name| name.to_str().ok()) {
+		if let Some(provider) = headers.get(PROVIDER_HEADER) {
+			let Ok(provider) = std::str::from_utf8(provider.as_bytes()) else {
+				return invalid(format!("`{PROVIDER_HEADER}` is not valid UTF-8"));
+			};
 			return Self::send(&ctx, provider, call).await;
 		}
 		match ctx.providers_serving(call.protocol).await.as_slice() {
@@ -57,4 +66,10 @@ impl OpenAIStoredSkin {
 			several => invalid(format!("several providers store such objects; name one in `{PROVIDER_HEADER}`: {}", several.join(", "))),
 		}
 	}
+}
+
+/// The `sequence_number` of a relayed SSE event.
+fn sequence_number(event: &[u8]) -> Option<i64> {
+	let data = std::str::from_utf8(event).ok()?.lines().find_map(|line| line.strip_prefix("data: "))?;
+	serde_json::from_str::<serde_json::Value>(data).ok()?.get("sequence_number")?.as_i64()
 }

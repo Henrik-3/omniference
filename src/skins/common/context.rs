@@ -162,10 +162,12 @@ impl SkinContext {
 		}
 	}
 
-	/// Sends a call on a stored object to `provider_name`, which has to be registered.
+	/// Sends a call on a stored object to `provider_name`, which has to be registered and enabled.
 	pub async fn stored(&self, provider_name: &str, call: crate::types::StoredCall) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
 		let provider = self.provider_manager.read().await.get_provider(provider_name).cloned();
-		let provider = provider.ok_or_else(|| crate::adapters::InferenceError::InvalidRequest(format!("unknown provider `{provider_name}`")))?;
+		let provider = provider
+			.filter(|provider| provider.enabled)
+			.ok_or_else(|| crate::adapters::InferenceError::InvalidRequest(format!("unknown or disabled provider `{provider_name}`")))?;
 		match &self.operations {
 			Operations::Service(service) => service.stored(&provider.name, call).await,
 			Operations::Router(router) => router.route_stored(&provider, call).await.map_err(crate::adapters::InferenceError::from_handler_error),
