@@ -648,7 +648,7 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 		let (usage, provider_cost) = (completion_usage(&value), header_cost.or_else(|| cost(&value)));
 		let error = if is_error_event(&value) {
 			Some(reported_error(&value, &redactor))
-		} else if value["choices"].is_array() {
+		} else if value["choices"].as_array().is_some_and(|choices| !choices.is_empty()) {
 			failed_choice(&value, &redactor)
 		} else {
 			Some(AdapterError::http("completion response did not contain choices").into())
@@ -837,7 +837,10 @@ fn relay(
 		let mut late_usage_until = None;
 		while !body_ended {
 			let late_usage = late_usage_until.map(|until: tokio::time::Instant| until.saturating_duration_since(tokio::time::Instant::now()));
-			let chunk = match next_chunk(&mut response, late_usage.or(timeout)).await {
+			if late_usage.is_some_and(|left| left.is_zero()) {
+				break;
+			}
+			let chunk = match next_chunk(&mut response, [late_usage, timeout].into_iter().flatten().min()).await {
 				Ok(Some(chunk)) => chunk,
 				Ok(None) if sse => {
 					body_ended = true;
