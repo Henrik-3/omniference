@@ -604,14 +604,14 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 		raw_request,
 		..
 	} = request;
-	if !dialect.completes_suffix() && suffix.as_deref().is_some_and(|suffix| !suffix.is_empty()) {
-		return Err(AdapterError::invalid(format!("{} ignores `suffix`; use a provider that fills in the middle", model.provider.name)));
-	}
 	let mut body = raw_request.unwrap_or_default();
 	strip_other_models(&mut body);
 	let expected_choices = completion_choices(prompt.as_ref(), &body);
 	set_if_some(&mut body, "prompt", prompt.map(|prompt| json!(prompt)));
 	set_if_some(&mut body, "suffix", suffix.map(Value::from));
+	if !dialect.completes_suffix() && body.get("suffix").is_some_and(|suffix| !suffix.is_null() && suffix != "") {
+		return Err(AdapterError::invalid(format!("{} ignores `suffix`; use a provider that fills in the middle", model.provider.name)));
+	}
 	if stream || body.contains_key("stream") {
 		body.insert("stream".into(), json!(stream));
 	}
@@ -643,6 +643,8 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 		let redactor = EndpointRedactor::from_endpoint(&endpoint, &response);
 		let bytes = read_body_within(response, MAX_RESPONSE_BODY_BYTES, endpoint_timeout(&endpoint)).await?;
 		let value: Value = serde_json::from_slice(&bytes).map_err(|error| AdapterError::http(format!("invalid completion response: {error}")))?;
+		// Whatever its label, this body is one JSON document.
+		let content_type = "application/json".to_string();
 		let (usage, provider_cost) = (completion_usage(&value), header_cost.or_else(|| cost(&value)));
 		let error = if is_error_event(&value) { Some(reported_error(&value, &redactor)) } else { failed_choice(&value).map(Into::into) };
 		if let Some(error) = error {
@@ -670,7 +672,7 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 			}
 			SseReading {
 				cost: cost(data),
-				hidden: hide_usage && usage.is_some() && choices.is_some_and(Vec::is_empty),
+				hidden: hide_usage && usage.is_some() && !choices.is_some_and(|choices| !choices.is_empty()),
 				finished: finished_choices.len() as u64 >= expected_choices,
 				failed: failed_choice(data),
 				usage,
@@ -842,6 +844,9 @@ enum StreamEnd {
 	Marked,
 }
 
+/// How long a failed completion waits for usage in a later event before the client learns of the failure.
+const LATE_USAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Relays the body under the idle-gap timeout. Non-SSE bodies pass through chunk by chunk, but a
 /// [`StreamEnd::Marked`] body is always read as SSE, whatever its label. SSE
 /// bodies are relayed one complete event at a time, so a failure never lands inside a forwarded
@@ -863,8 +868,10 @@ fn relay(
 		let mut body_ended = false;
 		// The failure of a completion, held back because its usage may come in a later event.
 		let mut failed: Option<AdapterError> = None;
+		let mut late_usage_until = None;
 		while !body_ended {
-			let chunk = match next_chunk(&mut response, timeout).await {
+			let late_usage = late_usage_until.map(|until: tokio::time::Instant| until.saturating_duration_since(tokio::time::Instant::now()));
+			let chunk = match next_chunk(&mut response, late_usage.or(timeout)).await {
 				Ok(Some(chunk)) => chunk,
 				Ok(None) if sse => {
 					body_ended = true;
@@ -921,6 +928,7 @@ fn relay(
 						return;
 					}
 					failed = Some(error);
+					late_usage_until.get_or_insert_with(|| tokio::time::Instant::now() + LATE_USAGE_TIMEOUT);
 					continue;
 				}
 				if !reading.hidden {
@@ -948,8 +956,19 @@ fn reported_error(data: &Value, redactor: &EndpointRedactor) -> InferenceError {
 	[code, kind]
 		.into_iter()
 		.flatten()
-		.map(|code| InferenceError::from_stream_error(redactor.redact(&code), message.clone()))
-		.find(|error| error.client_upstream_error().is_some() || matches!(error, InferenceError::InvalidRequest(_) | InferenceError::Timeout))
+		.map(|code| match InferenceError::from_stream_error(redactor.redact(&code), message.clone()) {
+			// Our own code for a bad request hides the message, but the provider's should reach the client.
+			InferenceError::InvalidRequest(message) => InferenceError::Provider {
+				code,
+				message: crate::upstream::scrub_message(&message),
+				http_status: Some(400),
+				error_type: None,
+				param: None,
+				hints: Box::default(),
+			},
+			error => error,
+		})
+		.find(|error| error.client_upstream_error().is_some() || matches!(error, InferenceError::Timeout))
 		.unwrap_or_else(|| InferenceError::Upstream("provider reported an error in its reply".into()))
 }
 
