@@ -824,7 +824,10 @@ mod completions {
 		let vendors_code = json!({"error": {"type": "rate_limit_error", "code": "tokens_per_minute", "message": "Slow down"}});
 		assert_eq!(complete(Reply::json(vendors_code), false, Value::Null).await.0, StatusCode::TOO_MANY_REQUESTS);
 		let invalid = json!({"error": {"code": "invalid_request", "message": "prompt is too long"}});
-		assert_eq!(complete(Reply::json(invalid), false, Value::Null).await.0, StatusCode::BAD_REQUEST);
+		for reply in [Reply::json(invalid.clone()), Reply::new(StatusCode::OK, "text/event-stream", invalid.to_string())] {
+			let (status, body, _) = complete(reply, false, Value::Null).await;
+			assert!(status == StatusCode::BAD_REQUEST && body.contains("prompt is too long"), "{status} {body}");
+		}
 		let record = sink.records.lock().unwrap().pop().unwrap();
 		assert!(record.usage.input_tokens == 3 && matches!(record.finalization, CostFinalization::Error));
 		let (_, text, sink) = complete(Reply::sse(format!("{TEXT}data: {failed}\n\n")), true, Value::Null).await;
@@ -900,6 +903,11 @@ mod completions {
 		assert!(!text.contains("\"error\""), "{text}");
 		assert!(sink.records.lock().unwrap().is_empty(), "unknown usage is not a free request");
 
+		for choices in ["\"choices\":null,", ""] {
+			let (_, text, _) = complete(Reply::sse(format!("{LAST}{}", USAGE.replace("\"choices\":[],", choices))), true, Value::Null).await;
+			assert!(!text.contains("usage") && !text.contains("\"error\""), "{text}");
+		}
+
 		let (_, text, _) = complete(Reply::sse(TEXT.replace("null", "\"\"")), true, Value::Null).await;
 		assert!(text.contains("\"error\""), "{text}");
 	}
@@ -939,6 +947,23 @@ mod completions {
 			assert!(record.usage.input_tokens == 3 && matches!(record.finalization, CostFinalization::Error));
 			assert!(matches!(sink.records.lock().unwrap()[0].finalization, CostFinalization::Error));
 		}
+	}
+
+	#[tokio::test]
+	async fn an_aborted_stream_that_goes_quiet_reports_the_failure() {
+		let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
+			"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "base-7b"}]})),
+			_ => Reply::sse(LAST.replace("stop", "abort")).then(Step::Stall),
+		})
+		.await;
+		let mut provider = provider(ProviderKind::OpenAICompat, upstream.base_url());
+		provider.endpoint.timeout = None;
+		let (mut server, _) = server_for(provider, ServerSecurityConfig::default()).await;
+		let request = post_json("/v1/completions", json!({"model": "up/base-7b", "prompt": "a", "stream": true}));
+		let response = server.app().oneshot(request).await.unwrap();
+		let read = axum::body::to_bytes(response.into_body(), usize::MAX);
+		let body = tokio::time::timeout(std::time::Duration::from_secs(10), read).await.expect("the reply ends").unwrap();
+		assert!(String::from_utf8_lossy(&body).contains("\"error\""));
 	}
 
 	#[tokio::test]
