@@ -3,7 +3,7 @@
 use crate::adapters::{
 	AdapterError,
 	common::video::{input_url, object, parse_form_fields, response, take_reference, unsupported_call, video_index},
-	openai::endpoints::{start_video, stored, video_job},
+	openai::endpoints::{adapter_error, start_video, stored, video_job},
 };
 use crate::types::{ByteStreamResponse, ProviderConfig, StoredCall, VideoJob, VideoRequestIR};
 use axum::http::Method;
@@ -78,7 +78,7 @@ pub(super) async fn call(provider: &ProviderConfig, call: StoredCall) -> Result<
 	if download {
 		return Ok(reply);
 	}
-	let body = reply.into_bytes().await.map_err(|error| AdapterError::http(error.to_string()))?;
+	let body = reply.into_bytes().await.map_err(adapter_error)?;
 	let job: Value = serde_json::from_slice(&body).map_err(|error| AdapterError::http(format!("Failed to parse video job: {error}")))?;
 	if !(job["id"].is_string() && job["status"].is_string()) {
 		return Err(AdapterError::http("OpenRouter did not return a video job"));

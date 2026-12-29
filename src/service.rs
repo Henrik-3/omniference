@@ -410,8 +410,12 @@ impl OmniferenceService {
 		};
 		let reported = provider.endpoint.reported_cost.as_ref().and_then(|config| config.read_body(finished)).map(|cost| cost.total);
 		let openrouter = || (provider.endpoint.kind == crate::types::ProviderKind::OpenRouter).then(|| crate::adapters::openrouter::usage_cost(finished)).flatten();
-		let mut recorder = self.unit_usage_recorder(provider, Self::upstream_id(provider, model), None, metadata).await;
+		let mut recorder = self.native_usage_recorder(provider, Self::upstream_id(provider, model), None, metadata).await;
 		recorder.started_at = started_at;
+		recorder.service_tier = [finished, &created.raw]
+			.into_iter()
+			.find_map(|job| job["service_tier"].as_str())
+			.map(str::to_string);
 		if usage.video.is_none() {
 			recorder.pricing = recorder
 				.pricing

@@ -52,10 +52,14 @@ fn is_segment(value: &str) -> bool {
 	!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-._".contains(&byte)) && !value.starts_with('.')
 }
 
+/// Where the name of a Google resource begins in a path.
+const PROJECTS: &str = "projects/";
+
 /// The path of the project's publisher models, `/v1/projects/P/locations/L/publishers/google/models`.
 fn models_path(provider: &ProviderConfig) -> Result<&str, AdapterError> {
 	let path = provider.endpoint.custom_path(Protocol::Videos.path());
-	path.map(|path| path.trim_end_matches('/'))
+	path.filter(|path| path.contains(PROJECTS))
+		.map(|path| path.trim_end_matches('/'))
 		.ok_or_else(|| AdapterError::invalid("Veo is only served by Vertex AI: set the endpoint's `/v1/videos` path to its publisher models"))
 }
 
@@ -152,13 +156,10 @@ pub(super) async fn call(provider: &ProviderConfig, call: StoredCall) -> Result<
 	let id = call.path.first().map(String::as_str).unwrap_or_default();
 	let job = Job::of(id)?;
 	let model_path = format!("{}/{}", models_path(provider)?, job.model);
-	let name = model_path.trim_start_matches('/').split_once('/').map_or("", |(_, resource)| resource);
+	let name = model_path.find(PROJECTS).map_or("", |start| &model_path[start..]);
 	let body = json!({"operationName": format!("{name}/operations/{}", job.operation)});
 	let operation = send_to(provider, url(provider, &job.model, "fetchPredictOperation"), &body).await?;
 	let video = operation.pointer("/response/videos/0");
-	if call.is_video_download() {
-		return download(video);
-	}
 	let failure = operation.get("error").filter(|error| !error.is_null());
 	let failure = failure.map(|error| error["message"].as_str().unwrap_or("the provider failed without a reason"));
 	let (status, error) = match (operation["done"] == true, failure, video) {
@@ -167,6 +168,19 @@ pub(super) async fn call(provider: &ProviderConfig, call: StoredCall) -> Result<
 		(true, None, Some(_)) => ("completed", None),
 		(true, None, None) => ("failed", Some(("content_filter", "the video was filtered by the provider"))),
 	};
+	if call.is_video_download() {
+		return match error {
+			Some((_, message)) => Err(AdapterError::Provider {
+				code: "video_failed".into(),
+				message: message.into(),
+				http_status: Some(404),
+				error_type: None,
+				param: None,
+				hints: Box::default(),
+			}),
+			None => download(video),
+		};
+	}
 	Ok(response("application/json", object(id, status, error, job.describe()).to_string()))
 }
 

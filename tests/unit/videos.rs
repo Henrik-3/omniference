@@ -157,11 +157,12 @@ async fn forms_keep_references_and_repeated_fields_and_refuse_files_they_cannot_
 #[tokio::test]
 async fn errors_in_successful_replies_are_errors_and_keep_no_secret() {
 	let upstream = FakeUpstream::always(Reply::json(json!({"error": {"code": 502, "message": "failed for sk-secret-key"}}))).await;
-	let limited = FakeUpstream::always(Reply::json(json!({"error": {"code": 429, "message": "Slow down"}}))).await;
+	let limited = FakeUpstream::always(Reply::json(json!({"id": null, "error": {"code": 429, "message": "Slow down"}}))).await;
 	for kind in [ProviderKind::OpenAICompat, ProviderKind::OpenRouter] {
 		let (starts, ..) = self::app(provider(kind.clone(), limited.base_url(), "wan-2")).await;
 		let (status, _, body) = call(&starts, "POST", "/v1/videos", Some(json!({"model": "up/wan-2", "prompt": "a"}))).await;
 		assert!(status == StatusCode::TOO_MANY_REQUESTS && String::from_utf8_lossy(&body).contains("Slow down"));
+		assert_eq!(call(&starts, "GET", "/v1/videos/video_1", None).await.0, StatusCode::TOO_MANY_REQUESTS);
 		let mut config = provider(kind.clone(), upstream.base_url(), "wan-2");
 		config.endpoint.api_key = Some("sk-secret-key".into());
 		let (app, ..) = app(config).await;
@@ -357,6 +358,8 @@ async fn veo_operations_become_video_jobs() {
 	assert_eq!(json_of(&call(&app, "GET", &uri, None).await)["error"]["code"], "content_filter");
 	done.send_replace(json!({"name": operation, "done": true, "error": {"code": 3, "message": "bad prompt"}}));
 	assert_eq!(json_of(&call(&app, "GET", &uri, None).await)["error"]["message"], "bad prompt");
+	let (status, _, body) = call(&app, "GET", &format!("{uri}/content"), None).await;
+	assert!(status == StatusCode::NOT_FOUND && String::from_utf8_lossy(&body).contains("bad prompt"));
 	done.send_replace(json!({"name": operation, "done": true, "error": {"code": 13}}));
 	assert_eq!(json_of(&call(&app, "GET", &uri, None).await)["error"]["code"], "provider_error");
 
@@ -403,6 +406,8 @@ async fn what_a_reply_leaves_out_is_priced_as_asked_and_its_error_is_redacted() 
 	assert!(service.record_video(&config, "Wan-AI/HappyWan", (&created, &json!({"status": "completed"})), SystemTime::now(), BTreeMap::new()).await);
 	assert!(!service.record_video(&config, "Wan-AI/HappyWan", (&created, &json!({"id": "video_other", "status": "completed"})), SystemTime::now(), BTreeMap::new()).await);
 	assert!((sink.recv().unwrap().cost.total - 5.0 * 0.14).abs() < 1e-9);
+	assert!(service.record_video(&config, "Wan-AI/HappyWan", (&created, &json!({"status": "completed", "service_tier": "flex"})), SystemTime::now(), BTreeMap::new()).await);
+	assert_eq!(sink.recv().unwrap().service_tier.as_deref(), Some("flex"));
 }
 
 #[tokio::test]
@@ -410,6 +415,13 @@ async fn the_gemini_api_no_longer_serves_veo() {
 	let mut upstream = FakeUpstream::always(Reply::json(json!({}))).await;
 	let mut config = provider(ProviderKind::Google, upstream.base_url(), "veo-3.1-generate-001");
 	config.endpoint.paths.clear();
+	let mut versioned = config.clone();
+	versioned.endpoint.base_url.push_str("/v1");
+	versioned.endpoint.paths.insert("/v1/videos".into(), VEO_MODELS.trim_start_matches("/v1").into());
+	let id = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, json!({"model": "veo", "operation": "op-1", "seconds": 4, "resolution": "720p", "audio": true}).to_string());
+	call(&self::app(versioned).await.0, "GET", &format!("/v1/videos/video_{id}"), None).await;
+	let polled = upstream.requests_to(&format!("{VEO_MODELS}/veo:fetchPredictOperation"));
+	assert_eq!(polled[0].json["operationName"], format!("{}/veo/operations/op-1", VEO_MODELS.trim_start_matches("/v1/")));
 	let mut profiled = config.clone();
 	profiled.endpoint.base_url.push_str("/v1");
 	profiled.profile = Some(serde_json::from_value(json!({"paths": {"/v1/videos": VEO_MODELS}, "headers": {"x-route": "eu"}})).unwrap());

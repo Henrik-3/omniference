@@ -945,6 +945,19 @@ pub(crate) async fn video(request: VideoRequestIR) -> Result<VideoJob, AdapterEr
 	})
 }
 
+pub(crate) fn adapter_error(error: InferenceError) -> AdapterError {
+	match error {
+		InferenceError::Provider { code, message, http_status, error_type, param, hints } => AdapterError::Provider { code, message, http_status, error_type, param, hints },
+		InferenceError::Timeout => AdapterError::Timeout,
+		error => AdapterError::http(error.to_string()),
+	}
+}
+
+/// Whether a reply is an error instead of a video job, which may hold the `error` it failed with.
+fn is_refusal(reply: &Value) -> bool {
+	reply["id"].as_str().is_none_or(str::is_empty) && is_error_event(reply)
+}
+
 /// Posts to `{base}/v1/videos`. A reply that holds an error instead of a job is that error.
 pub(crate) async fn start_video(
 	model: &ModelRef,
@@ -954,12 +967,8 @@ pub(crate) async fn start_video(
 	let (response, header_cost) = open(model, Protocol::Videos.path(), body, Wait::Total).await?;
 	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
 	let value = read_reply(response, endpoint).await?;
-	if value.get("id").is_none() && is_error_event(&value) {
-		return Err(match reported_error(&value, &redactor) {
-			InferenceError::Provider { code, message, http_status, error_type, param, hints } => AdapterError::Provider { code, message, http_status, error_type, param, hints },
-			InferenceError::Timeout => AdapterError::Timeout,
-			error => AdapterError::http(error.to_string()),
-		});
+	if is_refusal(&value) {
+		return Err(adapter_error(reported_error(&value, &redactor)));
 	}
 	let cost = header_cost.or_else(|| body_cost(model, &value));
 	Ok((value, cost))
@@ -1029,7 +1038,7 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
 	let mut bytes = read_body_within(response, MAX_RESPONSE_BODY_BYTES, endpoint_timeout(endpoint)).await?;
 	if let Ok(mut object) = serde_json::from_slice::<Value>(&bytes) {
-		if call.is_video_download() && is_error_event(&object) {
+		if call.protocol == Protocol::Videos && is_refusal(&object) {
 			return Ok(ByteStreamResponse {
 				content_type,
 				provider_cost: None,
