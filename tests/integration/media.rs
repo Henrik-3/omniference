@@ -876,6 +876,8 @@ mod completions {
 		let failed = json!({"error": {"type": "rate_limit_exceeded", "code": null, "message": "Slow down"}, "usage": {"prompt_tokens": 3, "completion_tokens": 1}});
 		let (status, body, sink) = complete(Reply::json(failed.clone()), false, Value::Null).await;
 		assert!(status == StatusCode::TOO_MANY_REQUESTS && body.contains("Slow down"), "{status} {body}");
+		let vendors_code = json!({"error": {"type": "rate_limit_error", "code": "tokens_per_minute", "message": "Slow down"}});
+		assert_eq!(complete(Reply::json(vendors_code), false, Value::Null).await.0, StatusCode::TOO_MANY_REQUESTS);
 		let record = sink.records.lock().unwrap().pop().unwrap();
 		assert!(record.usage.input_tokens == 3 && matches!(record.finalization, CostFinalization::Error));
 		let (_, text, sink) = complete(Reply::sse(format!("{TEXT}data: {failed}\n\n")), true, Value::Null).await;
@@ -888,6 +890,8 @@ mod completions {
 	async fn a_request_without_a_prompt_is_passed_on() {
 		let (status, body, _) = complete_with(Reply::sse(LAST), json!({"prompt": null, "prompt_embeds": "AAAA", "stream": true}), Value::Null).await;
 		assert!(status == StatusCode::OK && !body.contains("\"error\""), "{status} {body}");
+		let (_, body, _) = complete_with(Reply::sse(LAST), json!({"prompt": null, "prompt_embeds": ["AAAA", "BBBB"], "stream": true}), Value::Null).await;
+		assert!(body.contains("\"error\""), "one of two completions is missing: {body}");
 	}
 
 	#[tokio::test]

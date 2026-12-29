@@ -51,6 +51,7 @@ fn a_vendors_paths_apply_unless_the_endpoint_sets_its_own() {
 	let url = |config: ProviderConfig| resolve_provider(config).expect("resolves").endpoint.url("/v1/completions");
 	let deepseek = provider("https://api.deepseek.com", None, None);
 	assert_eq!(url(deepseek.clone()), "https://api.deepseek.com/beta/completions");
+	assert_eq!(url(provider("http://localhost:8000", Some("deepseek"), None)), "http://localhost:8000/v1/completions");
 	assert_eq!(url(provider("https://api.deepseek.com/beta", None, None)), "https://api.deepseek.com/beta/completions");
 	let mut custom = deepseek;
 	custom.endpoint.paths.insert("/v1/completions".into(), "/v2/completions".into());
