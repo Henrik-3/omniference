@@ -167,9 +167,9 @@ fn holds_media(value: &Value) -> bool {
 		Value::Object(fields) => {
 			let has = |name: &str| fields.get(name).is_some_and(|value| !value.is_null());
 			let kind = fields.get("type").and_then(Value::as_str).filter(|kind| MEDIA_FIELDS.contains(kind));
-			let inline = ["mime_type", "mimeType", "media_type"].into_iter().any(has) && has("data");
-			let typed = kind.is_some_and(|kind| has(kind) || inline || fields.get("source").is_some_and(is_file));
-			typed || fields.iter().any(|(name, value)| (MEDIA_FIELDS.contains(&name.as_str()) && is_file(value)) || holds_media(value))
+			let inline = ["mime_type", "mimeType", "media_type"].into_iter().any(has) && ["data", "file_uri", "fileUri"].into_iter().any(has);
+			let typed = kind.is_some_and(|kind| has(kind) || fields.get("source").is_some_and(Value::is_object));
+			inline || typed || fields.iter().any(|(name, value)| (MEDIA_FIELDS.contains(&name.as_str()) && is_file(value)) || holds_media(value))
 		}
 		Value::Array(items) => items.iter().any(|item| {
 			let untyped = |fields: &Map<String, Value>| fields.iter().any(|(name, value)| is_media_field(name, value));
@@ -606,6 +606,7 @@ async fn open_call(
 	wait: Wait,
 ) -> Result<(reqwest::Response, Option<f64>), AdapterError> {
 	let endpoint = &provider.endpoint;
+	let builder = vendor_headers(builder, provider);
 	let mut call = match wait {
 		Wait::Total => provider_request(builder, endpoint)?,
 		Wait::Configured | Wait::Idle => provider_headers(builder, endpoint)?,
@@ -827,7 +828,7 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 	}
 	let body = |request: reqwest::RequestBuilder| if let Some(body) = &call.body { request.json(body) } else { request };
 	let wait = if streaming { Wait::Idle } else { Wait::Total };
-	let (response, _) = open_call(provider, vendor_headers(builder, provider), body, wait).await?;
+	let (response, _) = open_call(provider, builder, body, wait).await?;
 	let content_type = content_type(&response);
 	if streaming && content_type.starts_with("text/event-stream") {
 		let may_be_empty = call.query.as_deref().is_some_and(|query| query.split('&').any(|pair| pair.starts_with("starting_after=")));
@@ -1039,6 +1040,8 @@ fn relay(
 		let resumed = matches!(end, StreamEnd::Resumed { .. });
 		let mut finished = end == StreamEnd::Resumed { may_be_empty: true };
 		let mut body_ended = false;
+		// The failure of a completion, held back because its usage may come in a later event.
+		let mut failed: Option<AdapterError> = None;
 		while !body_ended {
 			let chunk = match next_chunk(&mut response, timeout).await {
 				Ok(Some(chunk)) => chunk,
@@ -1048,7 +1051,7 @@ fn relay(
 				}
 				Ok(None) => return,
 				Err(error) => {
-					yield ByteStreamEvent::Error(error.into());
+					yield ByteStreamEvent::Error(failed.unwrap_or(error).into());
 					return;
 				}
 			};
@@ -1059,12 +1062,16 @@ fn relay(
 			let events = match parser.try_feed(&chunk) {
 				Ok(events) => events,
 				Err(error) => {
-					yield ByteStreamEvent::Error(AdapterError::http(error.to_string()).into());
+					yield ByteStreamEvent::Error(failed.unwrap_or_else(|| AdapterError::http(error.to_string())).into());
 					return;
 				}
 			};
 			for mut event in events {
 				if event.data == "[DONE]" {
+					if let Some(error) = failed {
+						yield ByteStreamEvent::Error(error.into());
+						return;
+					}
 					if resumed && !finished {
 						yield ByteStreamEvent::Error(AdapterError::http("upstream stream ended before the reply was complete").into());
 						return;
@@ -1083,6 +1090,7 @@ fn relay(
 				if let Some(data) = data.as_mut().and_then(|data| redactor.redact_errors(data).then_some(data)) {
 					event.data = data.to_string();
 				}
+				let counted = reading.usage.is_some();
 				if let Some(usage) = reading.usage {
 					yield ByteStreamEvent::Usage(usage);
 				}
@@ -1093,9 +1101,14 @@ fn relay(
 					yield ByteStreamEvent::Error(reported_error(error, &redactor));
 					return;
 				}
-				if let Some(error) = reading.failed {
-					yield ByteStreamEvent::Error(error.into());
-					return;
+				failed = failed.or(reading.failed);
+				if let Some(error) = failed.take() {
+					if counted {
+						yield ByteStreamEvent::Error(error.into());
+						return;
+					}
+					failed = Some(error);
+					continue;
 				}
 				if !reading.hidden {
 					yield ByteStreamEvent::Data(sse_frame(&event));
@@ -1104,6 +1117,10 @@ fn relay(
 					return;
 				}
 			}
+		}
+		if let Some(error) = failed {
+			yield ByteStreamEvent::Error(error.into());
+			return;
 		}
 		if end != StreamEnd::Body && !finished {
 			yield ByteStreamEvent::Error(AdapterError::http("upstream stream ended before the reply was complete").into());

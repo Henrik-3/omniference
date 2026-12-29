@@ -273,7 +273,8 @@ impl SkinContext {
 		let served = manager.list_models().into_iter().filter_map(|model| {
 			let (_, resolved) = manager.resolve_model(&model.id)?;
 			let provider = &resolved.provider;
-			let same = resolved.model_id == native_id || resolved.model_id.rsplit_once('/').is_some_and(|(_, name)| name == native_id);
+			let public = model.id.split_once('/').map(|(_, name)| name);
+			let same = resolved.model_id == native_id || public == Some(native_id) || resolved.model_id.rsplit_once('/').is_some_and(|(_, name)| name == native_id);
 			if !same || !provider.enabled {
 				return None;
 			}

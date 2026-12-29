@@ -797,7 +797,7 @@ async fn the_default_moderation_model_is_openais_when_several_providers_have_it(
 
 #[tokio::test]
 async fn the_default_moderation_model_is_found_under_an_alias_or_a_publisher() {
-	for (id, alias) in [("openai/omni-moderation-latest", None), ("omni-moderation-latest", Some("moderation"))] {
+	for (id, alias) in [("openai/omni-moderation-latest", None), ("omni-moderation-latest", Some("moderation")), ("omni-moderation-2024-09-26", Some("omni-moderation-latest"))] {
 		let mut upstream = FakeUpstream::start(|_| Reply::json(json!({"results": [{"flagged": false}]}))).await;
 		let mut gateway = provider(ProviderKind::OpenAICompat, upstream.base_url());
 		gateway.endpoint.options.models = Some(vec![serde_json::from_value(json!({"id": id, "alias": alias})).unwrap()]);
@@ -936,19 +936,22 @@ mod completions {
 	#[tokio::test]
 	async fn an_openrouter_profile_on_a_compatible_provider_reports_its_cost_and_refuses_a_suffix() {
 		let whole = json!({"choices": [{"index": 0, "text": "b", "finish_reason": "stop"}], "usage": {"prompt_tokens": 3, "completion_tokens": 1, "cost": 0.25}});
-		let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
+		let mut upstream = FakeUpstream::start(move |request| match request.path.as_str() {
 			"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "base-7b"}]})),
 			_ => Reply::json(whole.clone()),
 		})
 		.await;
 		let mut provider = provider(ProviderKind::OpenAICompat, upstream.base_url());
 		provider.catalog_provider_slug = Some("openrouter".into());
+		provider.profile = Some(serde_json::from_value(json!({"headers": {"x-route": "eu"}})).unwrap());
 		let provider = omniference::catalog::providers::resolve_provider(provider).unwrap();
 		let (mut server, sink) = server_for(provider, ServerSecurityConfig::default()).await;
 		let app = server.app();
 		let request = |suffix: &str| post_json("/v1/completions", json!({"model": "up/base-7b", "prompt": "a", "suffix": suffix}));
 		assert_eq!(app.clone().oneshot(request("b")).await.unwrap().status(), StatusCode::BAD_REQUEST);
 		assert_eq!(app.oneshot(request("")).await.unwrap().status(), StatusCode::OK);
+		let sent = upstream.requests_to("/v1/completions").pop().unwrap();
+		assert_eq!(sent.headers.get("x-route").map(|route| route.as_bytes()), Some(b"eu".as_slice()));
 		assert_eq!(sink.records.lock().unwrap()[0].cost.total, 0.25);
 	}
 
@@ -998,6 +1001,11 @@ mod completions {
 			assert!(record.usage.input_tokens == 3 && matches!(record.finalization, CostFinalization::Error));
 			let (_, text, sink) = complete(Reply::sse(format!("{TEXT}data: {whole}\n\ndata: [DONE]\n\n")), true, Value::Null).await;
 			assert!(text.contains("\"error\":{"), "{text}");
+			let apart = format!("{TEXT}{}{USAGE}data: [DONE]\n\n", LAST.replace("stop", reason));
+			let (_, text, late) = complete(Reply::sse(apart), true, Value::Null).await;
+			assert!(text.contains("\"error\":{") && !text.contains("[DONE]"), "{text}");
+			let record = late.records.lock().unwrap().pop().unwrap();
+			assert!(record.usage.input_tokens == 3 && matches!(record.finalization, CostFinalization::Error));
 			assert!(matches!(sink.records.lock().unwrap()[0].finalization, CostFinalization::Error));
 		}
 	}
