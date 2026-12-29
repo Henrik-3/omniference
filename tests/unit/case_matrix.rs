@@ -162,7 +162,7 @@ pub(super) const INBOUNDS: [Inbound; 18] = [
 		name: "openai_completions",
 		route: "/api/openai/v1/completions",
 		providers: &["openai_compat", "openrouter"],
-		scenarios: &["text", "suffix", "stream", "stream_with_usage", "upstream_error"],
+		scenarios: &["text", "suffix", "empty_suffix", "stream", "stream_with_usage", "upstream_error"],
 	},
 	Inbound {
 		name: "mistral_fim",

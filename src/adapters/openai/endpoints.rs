@@ -13,13 +13,14 @@ use crate::catalog::UsageBreakdown;
 use crate::catalog::providers::{ImageApi, image_api};
 use crate::types::{
 	ByteStreamEvent, ByteStreamResponse, CompletionOperation, CompletionRequestIR, DecisionAnswer, DecisionAnswerKind, DecisionInput, DecisionPart, DecisionProbability, DecisionProtocol, DecisionQuestion,
-	DecisionQuestionKind, DecisionRequestIR, DecisionResponse, Embedding, EmbeddingRequestIR, EmbeddingResponse, EmbeddingVector, ImageInput, ImageOperation,
+	DecisionQuestionKind, DecisionRequestIR, DecisionResponse, Embedding, EmbeddingInput, EmbeddingRequestIR, EmbeddingResponse, EmbeddingVector, ImageInput, ImageOperation,
 	ImageRequestIR, ImageResponse, ModelRef, ModerationOperation, ModerationRequestIR, ModerationResponse, ModerationResult, OcrDocument, OcrPage, OcrRequestIR, OcrResponse, Protocol, ProviderConfig, ProviderEndpoint, RerankRequestIR, RerankResponse, RerankResult, SpeechRequestIR, StoredCall, TranscriptionOperation, TranscriptionRequestIR,
 };
 use axum::http::Method;
 use futures_util::stream::BoxStream;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 
 /// Shared by the OpenAI and openai_compat adapters: the OpenAI REST endpoints beyond chat.
 /// The client's raw fields are forwarded with the set typed IR fields written over them, so hosts
@@ -94,11 +95,12 @@ pub(crate) async fn rerank(request: RerankRequestIR) -> Result<RerankResponse, A
 pub(crate) fn rerank_v2_body(request: &RerankRequestIR) -> Result<Map<String, Value>, AdapterError> {
 	let mut body = request.raw_request.clone().unwrap_or_default();
 	strip_other_models(&mut body);
+	body.retain(|_, value| !value.is_null());
 	body.remove("model");
 	body.remove("return_documents");
 	let rank_fields = body.remove("rank_fields").map(Option::<Vec<String>>::deserialize).transpose();
 	let rank_fields = rank_fields.map_err(|_| AdapterError::invalid("`rank_fields` must be a list of field names"))?.flatten();
-	if body.remove("max_chunks_per_doc").is_some_and(|value| !value.is_null()) {
+	if body.contains_key("max_chunks_per_doc") {
 		return Err(AdapterError::invalid("this rerank provider takes `max_tokens_per_doc` instead of `max_chunks_per_doc`"));
 	}
 	let documents = request
@@ -684,6 +686,7 @@ pub(crate) async fn completion(request: CompletionRequestIR, usage_cost: fn(&Val
 	} = request;
 	let mut body = raw_request.unwrap_or_default();
 	strip_other_models(&mut body);
+	let expected_choices = completion_choices(&prompt, body.get("n"));
 	body.insert("prompt".into(), json!(prompt));
 	set_if_some(&mut body, "suffix", suffix.map(Value::from));
 	if stream || body.contains_key("stream") {
@@ -713,7 +716,7 @@ pub(crate) async fn completion(request: CompletionRequestIR, usage_cost: fn(&Val
 		}
 		body_cost(&model, value).or_else(|| usage_cost(value))
 	};
-	if !stream {
+	if !stream || content_type.starts_with("application/json") {
 		let redactor = EndpointRedactor::from_endpoint(&endpoint, &response);
 		let bytes = read_body_limited(response, MAX_RESPONSE_BODY_BYTES).await?;
 		let value: Value = serde_json::from_slice(&bytes).map_err(|error| AdapterError::http(format!("invalid completion response: {error}")))?;
@@ -737,18 +740,28 @@ pub(crate) async fn completion(request: CompletionRequestIR, usage_cost: fn(&Val
 				error => AdapterError::http(error.to_string()),
 			});
 		}
+		if let Some(error) = failed_choice(&value) {
+			return Err(error);
+		}
 		return Ok(whole_body(bytes, content_type, completion_usage(&value), header_cost.or_else(|| cost(&value))));
 	}
+	let mut finished_choices = BTreeSet::new();
 	Ok(ByteStreamResponse {
-		content_type,
+		content_type: "text/event-stream".into(),
 		provider_cost: header_cost,
 		body: relay(response, &endpoint, StreamEnd::Marked, move |data| {
 			let usage = completion_usage(data);
 			let choices = data.get("choices").and_then(Value::as_array);
+			for choice in choices.into_iter().flatten() {
+				if choice.get("finish_reason").is_some_and(|reason| !reason.is_null()) {
+					finished_choices.insert(choice.get("index").and_then(Value::as_u64).unwrap_or(0));
+				}
+			}
 			SseReading {
 				cost: cost(data),
 				hidden: hide_usage && usage.is_some() && choices.is_some_and(Vec::is_empty),
-				finished: choices.is_some_and(|choices| choices.iter().any(|choice| choice.get("finish_reason").is_some_and(|reason| !reason.is_null()))),
+				finished: finished_choices.len() as u64 >= expected_choices,
+				failed: failed_choice(data),
 				usage,
 			}
 		}),
@@ -839,6 +852,26 @@ pub(crate) async fn moderation(request: ModerationRequestIR) -> Result<Moderatio
 	})
 }
 
+/// How many completions a request asks for: `n` for each prompt.
+fn completion_choices(prompt: &EmbeddingInput, n: Option<&Value>) -> u64 {
+	let prompts = match prompt {
+		EmbeddingInput::Text(_) | EmbeddingInput::Tokens(_) => 1,
+		EmbeddingInput::Texts(texts) => texts.len(),
+		EmbeddingInput::TokenBatches(batches) => batches.len(),
+	};
+	(prompts as u64).saturating_mul(n.and_then(Value::as_u64).unwrap_or(1)).max(1)
+}
+
+/// The error of a completion the server aborted or failed, which chat reports the same way.
+fn failed_choice(value: &Value) -> Option<AdapterError> {
+	let choices = value.get("choices").and_then(Value::as_array)?;
+	let reason = choices
+		.iter()
+		.filter_map(|choice| choice.get("finish_reason").and_then(Value::as_str))
+		.find(|reason| matches!(*reason, "error" | "abort"))?;
+	Some(AdapterError::http(format!("provider ended the response with finish_reason `{reason}`")))
+}
+
 /// Text completion usage; DeepSeek names cached tokens `prompt_cache_hit_tokens`.
 fn completion_usage(value: &Value) -> Option<UsageBreakdown> {
 	let usage = value.get("usage").filter(|usage| usage.is_object())?;
@@ -901,6 +934,8 @@ struct SseReading {
 	hidden: bool,
 	/// The reply is complete, even if the body ends without `[DONE]`.
 	finished: bool,
+	/// The event reports a failed generation, which ends the stream in its place.
+	failed: Option<AdapterError>,
 }
 
 impl SseReading {
@@ -918,7 +953,8 @@ enum StreamEnd {
 	Marked,
 }
 
-/// Relays the body under the idle-gap timeout. Non-SSE bodies pass through chunk by chunk. SSE
+/// Relays the body under the idle-gap timeout. Non-SSE bodies pass through chunk by chunk, but a
+/// [`StreamEnd::Marked`] body is always read as SSE, whatever its label. SSE
 /// bodies are relayed one complete event at a time, so a failure never lands inside a forwarded
 /// event; usage is emitted before the event that carries it, and an in-band provider error event
 /// ends the stream as an error instead of being relayed raw. `[DONE]` ends the stream, as a server may
@@ -927,9 +963,9 @@ fn relay(
 	mut response: reqwest::Response,
 	endpoint: &ProviderEndpoint,
 	end: StreamEnd,
-	read: impl Fn(&Value) -> SseReading + Send + Sync + 'static,
+	mut read: impl FnMut(&Value) -> SseReading + Send + 'static,
 ) -> BoxStream<'static, ByteStreamEvent> {
-	let sse = content_type(&response).starts_with("text/event-stream");
+	let sse = end == StreamEnd::Marked || content_type(&response).starts_with("text/event-stream");
 	let timeout = endpoint_timeout(endpoint);
 	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
 	Box::pin(async_stream::stream! {
@@ -974,13 +1010,17 @@ fn relay(
 					yield ByteStreamEvent::Error(reported_error(error, &redactor));
 					return;
 				}
-				let reading = data.as_ref().map(&read).unwrap_or_default();
+				let reading = data.as_ref().map(&mut read).unwrap_or_default();
 				finished |= reading.finished;
 				if let Some(usage) = reading.usage {
 					yield ByteStreamEvent::Usage(usage);
 				}
 				if let Some(cost) = reading.cost {
 					yield ByteStreamEvent::Cost(cost);
+				}
+				if let Some(error) = reading.failed {
+					yield ByteStreamEvent::Error(error.into());
+					return;
 				}
 				if !reading.hidden {
 					yield ByteStreamEvent::Data(sse_frame(&event));

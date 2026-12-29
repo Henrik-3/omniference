@@ -1,0 +1,30 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_completions/openai_compat/empty_suffix
+input_file: tests/cases/openai_completions/openai_compat/empty_suffix/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "echo": true,
+        "logprobs": 2,
+        "max_tokens": 16,
+        "model": "codellama-7b",
+        "prompt": [
+          "Once upon a time",
+          "def add(a, b):"
+        ],
+        "suffix": "",
+        "vendor_field": 1
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/completions"
+    }
+  ]
+}
