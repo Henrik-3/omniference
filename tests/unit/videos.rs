@@ -405,11 +405,13 @@ async fn the_gemini_api_no_longer_serves_veo() {
 	let mut config = provider(ProviderKind::Google, upstream.base_url(), "veo-3.1-generate-001");
 	config.endpoint.paths.clear();
 	let mut profiled = config.clone();
+	profiled.endpoint.base_url.push_str("/v1");
 	profiled.profile = Some(serde_json::from_value(json!({"paths": {"/v1/videos": VEO_MODELS}, "headers": {"x-route": "eu"}})).unwrap());
 	let (vertex, ..) = self::app(omniference::catalog::providers::resolve_provider(profiled).unwrap()).await;
-	call(&vertex, "POST", "/v1/videos", Some(json!({"model": "up/veo-3.1-generate-001", "prompt": "a cat"}))).await;
+	call(&vertex, "POST", "/v1/videos", Some(json!({"model": "up/veo-3.1-generate-001", "prompt": "a cat", "size": "3840x2160", "resolution": "2160p"}))).await;
 	let sent = upstream.requests_to(&format!("{VEO_MODELS}/veo-3.1-generate-001:predictLongRunning"));
 	assert_eq!((sent.len(), sent[0].headers.get("x-route").map(|route| route.as_bytes())), (1, Some(b"eu".as_slice())));
+	assert_eq!(sent[0].json["parameters"]["resolution"], "4k");
 	let seen = upstream.requests().len();
 	let (app, service, _) = app(config).await;
 	let (status, ..) = call(&app, "POST", "/v1/videos", Some(json!({"model": "up/veo-3.1-generate-001", "prompt": "a cat"}))).await;

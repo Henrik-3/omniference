@@ -59,8 +59,8 @@ fn models_path(provider: &ProviderConfig) -> Result<&str, AdapterError> {
 		.ok_or_else(|| AdapterError::invalid("Veo is only served by Vertex AI: set the endpoint's `/v1/videos` path to its publisher models"))
 }
 
-fn url(provider: &ProviderConfig, path: &str) -> String {
-	format!("{}/{}", provider.endpoint.base_url.trim_end_matches('/'), path.trim_start_matches('/'))
+fn url(provider: &ProviderConfig, model: &str, method: &str) -> String {
+	format!("{}/{model}:{method}", provider.endpoint.url(Protocol::Videos.path()).trim_end_matches('/'))
 }
 
 /// The shape of `size`, which has to be one Veo makes, give or take the padding to a codec's pixel grid.
@@ -76,7 +76,7 @@ fn aspect_ratio(size: &str) -> Result<&'static str, AdapterError> {
 
 pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterError> {
 	let provider = &request.model.provider;
-	let models = models_path(provider)?;
+	models_path(provider)?;
 	let model = request.model.model_id.clone();
 	if !is_segment(&model) {
 		return Err(AdapterError::invalid(format!("invalid Veo model `{model}`")));
@@ -91,11 +91,11 @@ pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterE
 		take(known);
 	}
 	let resolution = match (take("resolution"), &request.size) {
-		(Some(value), _) => value.as_str().ok_or_else(|| AdapterError::invalid("`resolution` must be a string"))?.to_ascii_lowercase(),
+		(Some(value), _) => resolution_name(value.as_str().ok_or_else(|| AdapterError::invalid("`resolution` must be a string"))?),
 		(None, Some(size)) => resolution_of(size).ok_or_else(|| AdapterError::invalid("`size` must be WIDTHxHEIGHT"))?,
 		(None, None) => "720p".to_string(),
 	};
-	if request.size.as_deref().and_then(resolution_of).is_some_and(|sized| sized != resolution_name(&resolution)) {
+	if request.size.as_deref().and_then(resolution_of).is_some_and(|sized| sized != resolution) {
 		return Err(AdapterError::invalid("`size` and `resolution` ask for different resolutions"));
 	}
 	let sized = request.size.as_deref().map(aspect_ratio).transpose()?;
@@ -127,7 +127,7 @@ pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterE
 		};
 	}
 	let body = json!({"instances": [instance], "parameters": parameters});
-	let reply = send_to(provider, url(provider, &format!("{models}/{model}:predictLongRunning")), &body).await?;
+	let reply = send_to(provider, url(provider, &model, "predictLongRunning"), &body).await?;
 	let operation = reply["name"].as_str().and_then(|name| name.rsplit('/').next()).filter(|operation| is_segment(operation));
 	let job = Job {
 		model,
@@ -154,7 +154,7 @@ pub(super) async fn call(provider: &ProviderConfig, call: StoredCall) -> Result<
 	let model_path = format!("{}/{}", models_path(provider)?, job.model);
 	let name = model_path.trim_start_matches('/').split_once('/').map_or("", |(_, resource)| resource);
 	let body = json!({"operationName": format!("{name}/operations/{}", job.operation)});
-	let operation = send_to(provider, url(provider, &format!("{model_path}:fetchPredictOperation")), &body).await?;
+	let operation = send_to(provider, url(provider, &job.model, "fetchPredictOperation"), &body).await?;
 	let video = operation.pointer("/response/videos/0");
 	if call.is_video_download() {
 		return download(video);

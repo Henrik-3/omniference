@@ -121,13 +121,13 @@ impl ChatAdapter for OpenRouterAdapter {
 	}
 
 	async fn execute_video(&self, mut request: crate::types::VideoRequestIR) -> Result<crate::types::VideoJob, AdapterError> {
-		add_attribution(&mut request.model.provider.endpoint.extra_headers, None);
+		attribute(&mut request.model.provider);
 		videos::create(request).await
 	}
 
 	async fn execute_stored(&self, provider: &crate::types::ProviderConfig, call: crate::types::StoredCall) -> Result<crate::types::ByteStreamResponse, AdapterError> {
 		let mut provider = provider.clone();
-		add_attribution(&mut provider.endpoint.extra_headers, None);
+		attribute(&mut provider);
 		match call.protocol {
 			crate::types::Protocol::Videos => videos::call(&provider, call).await,
 			_ => crate::adapters::openai::endpoints::stored(&provider, call).await,
