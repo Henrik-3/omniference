@@ -1077,6 +1077,23 @@ mod completions {
 	}
 
 	#[tokio::test]
+	async fn a_client_that_reads_slowly_still_gets_the_end_of_a_stream() {
+		let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
+			"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "base-7b"}]})),
+			_ => Reply::sse(LAST).then(Step::Delay(std::time::Duration::from_millis(50))).then(Step::Bytes(format!("{USAGE}data: [DONE]\n\n").into())),
+		})
+		.await;
+		let (mut server, sink) = server_for(provider(ProviderKind::OpenAICompat, upstream.base_url()), ServerSecurityConfig::default()).await;
+		let request = post_json("/v1/completions", json!({"model": "up/base-7b", "prompt": "a", "stream": true}));
+		let mut body = server.app().oneshot(request).await.unwrap().into_body().into_data_stream();
+		body.next().await.unwrap().unwrap();
+		tokio::time::sleep(std::time::Duration::from_millis(2_200)).await;
+		let rest: Vec<_> = body.map(|chunk| chunk.unwrap()).collect().await;
+		assert_eq!(rest.concat(), b"data: [DONE]\n\n");
+		assert_eq!(sink.records.lock().unwrap()[0].usage.input_tokens, 3);
+	}
+
+	#[tokio::test]
 	async fn a_stream_is_complete_once_every_completion_asked_for_has_ended() {
 		let second = LAST.replace("\"index\":0", "\"index\":1");
 		for body in [json!({"prompt": ["a", "b"], "stream": true}), json!({"prompt": "a", "n": 2, "stream": true})] {
