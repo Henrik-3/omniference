@@ -194,8 +194,10 @@ fn has_text(value: &Value, names: &[&str]) -> bool {
 	names.iter().any(|name| value[*name].as_str().is_some_and(|text| !text.is_empty()))
 }
 
+/// A link of any scheme, such as `https://`, `gs://` or `s3://`.
 fn is_link(value: &Value) -> bool {
-	value.as_str().is_some_and(|text| text.starts_with("http://") || text.starts_with("https://"))
+	let scheme = value.as_str().and_then(|text| text.split_once("://")).map_or("", |(scheme, _)| scheme);
+	!scheme.is_empty() && scheme.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+.-".contains(&byte))
 }
 
 /// A file: `{"url": …}`, `{"data": …}`, `{"file_id": …}` or a `data:` URL.
@@ -230,16 +232,24 @@ fn is_media_part(part: &Value) -> bool {
 }
 
 /// [`holds_media`] for a field; one that holds the parts of a message may also name media without a `type`, such as
-/// `{"image": …}`.
+/// `{"image": …}`, or with a file next to it, such as `{"type": "image", "url": …}`. An item with other fields is a
+/// record, whose links are metadata.
 fn field_holds_media(name: &str, value: &Value) -> bool {
-	fn untyped(value: &Value) -> bool {
+	fn is_part(value: &Value) -> bool {
+		const ABOUT: [&str; 7] = ["type", "text", "detail", "format", "mime_type", "mimeType", "media_type"];
 		match value {
-			Value::Object(fields) => fields.iter().any(|(name, value)| is_media_field(name, value)),
-			Value::Array(items) => items.iter().any(untyped),
+			Value::Object(fields) => {
+				let kind = fields.get("type").and_then(Value::as_str).unwrap_or_default();
+				let typed = MEDIA_FIELDS.contains(&kind) || matches!(kind, "file" | "document");
+				(typed && has_text(value, &["url", "data", "base64"]))
+					|| (fields.keys().all(|name| MEDIA_FIELDS.contains(&name.as_str()) || ABOUT.contains(&name.as_str())) && fields.iter().any(|(name, value)| is_media_field(name, value)))
+			}
+			Value::Array(items) => items.iter().any(is_part),
 			_ => false,
 		}
 	}
-	holds_media(value) || (matches!(name, "content" | "parts") && untyped(value))
+	let inline = matches!(name, "inline_data" | "inlineData") && has_text(value, &["data"]);
+	inline || holds_media(value) || (matches!(name, "content" | "parts") && is_part(value))
 }
 
 /// Whether a value holds an image, video, sound or file, such as `{"type": "image_url", "image_url": …}`. A `type` or a
@@ -252,10 +262,7 @@ fn holds_media(value: &Value) -> bool {
 			let inline = mime.is_some_and(is_binary) && has_text(value, &["data", "file_uri", "fileUri"]);
 			inline || is_media_part(value) || fields.iter().any(|(name, value)| field_holds_media(name, value))
 		}
-		Value::Array(items) => items.iter().any(|item| {
-			let only_media = |fields: &Map<String, Value>| !fields.is_empty() && fields.iter().all(|(name, value)| is_media_field(name, value));
-			item.as_object().is_some_and(only_media) || holds_media(item)
-		}),
+		Value::Array(items) => items.iter().any(holds_media),
 		_ => false,
 	}
 }
@@ -278,19 +285,18 @@ pub(crate) fn rerank_response(value: Value, provider_cost: Option<f64>) -> Resul
 	let results = value.get("results").ok_or_else(|| AdapterError::http("rerank response did not contain results"))?;
 	let results = Vec::<RerankResult>::deserialize(results).map_err(|error| AdapterError::http(format!("invalid rerank response: {error}")))?;
 	let usage = value.get("usage");
-	let billed_tokens = usage
+	let input_tokens = usage
 		.and_then(|usage| usage.get("total_tokens").or_else(|| usage.get("prompt_tokens")))
 		.or_else(|| value.pointer("/meta/billed_units/total_tokens"))
 		.or_else(|| value.pointer("/meta/billed_units/input_tokens"))
-		.and_then(Value::as_u64);
-	let input_tokens = billed_tokens.or_else(|| value.pointer("/meta/tokens/input_tokens")?.as_u64()).unwrap_or(0);
+		.or_else(|| value.pointer("/meta/tokens/input_tokens"))
+		.and_then(Value::as_u64)
+		.unwrap_or(0);
 	let searches = usage
 		.and_then(|usage| usage.get("search_units"))
 		.or_else(|| value.pointer("/meta/billed_units/search_units"))
 		.and_then(Value::as_u64)
 		.unwrap_or(0);
-	// Cohere bills the searches; the tokens next to them only say how much was read.
-	let input_tokens = if billed_tokens.is_none() && searches > 0 { 0 } else { input_tokens };
 	Ok(RerankResponse {
 		results,
 		usage: UsageBreakdown {

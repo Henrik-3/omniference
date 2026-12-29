@@ -17,7 +17,7 @@ input_file: tests/cases/openai_rerank/cohere_v2/ranked/client_request.json
     "input_audio_seconds": 0.0,
     "input_audio_tokens": 0,
     "input_characters": 0,
-    "input_tokens": 0,
+    "input_tokens": 30,
     "output_audio_tokens": 0,
     "output_tokens": 0,
     "reasoning_tokens": 0,
