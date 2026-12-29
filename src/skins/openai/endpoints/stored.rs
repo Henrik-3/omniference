@@ -1,8 +1,11 @@
 use super::audio::{relay, relay_with};
 use crate::skins::common::context::SkinContext;
-use crate::skins::openai::errors::{invalid_body, responses_stream_error_frame};
+use crate::skins::SkinErrorHandler;
+use crate::skins::openai::errors::{OpenAIErrorHandler, invalid_body, responses_stream_error_frame};
 use crate::types::{Protocol, StoredCall};
+use axum::body::Bytes;
 use axum::extract::State;
+use axum::extract::rejection::BytesRejection;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::Response;
 
@@ -47,14 +50,19 @@ impl OpenAIStoredSkin {
 		match ctx.stored(provider, call).await {
 			Ok(response) if responses => relay_with(response, move |error, last| {
 				let after = sequence_number(last).or(resumed_after);
-				responses_stream_error_frame(error, after.map_or(0, |number: i64| number + 1))
+				responses_stream_error_frame(error, after.map_or(0, |number: i64| number.saturating_add(1)))
 			}),
 			Ok(response) => relay(response),
 			Err(error) => ctx.handle_inference_error(&error),
 		}
 	}
 
-	pub async fn handle(State(ctx): State<SkinContext>, method: Method, uri: Uri, headers: HeaderMap, body: axum::body::Bytes) -> Response {
+	pub async fn handle(State(ctx): State<SkinContext>, method: Method, uri: Uri, headers: HeaderMap, body: Result<Bytes, BytesRejection>) -> Response {
+		let body = match body {
+			Ok(body) => body,
+			Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => return OpenAIErrorHandler.handle_payload_too_large(),
+			Err(rejection) => return invalid_body(rejection.status(), rejection.body_text()),
+		};
 		let invalid = |message: String| invalid_body(StatusCode::BAD_REQUEST, message);
 		let Some(call) = Self::call(method, &uri, &body) else {
 			return invalid("the request body is not valid JSON".to_string());

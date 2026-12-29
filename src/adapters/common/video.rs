@@ -23,24 +23,21 @@ pub(crate) fn object(id: &str, status: &str, error: Option<(&str, &str)>, extra:
 /// A finished job's length, resolution and sound, each from `finished`, else from the job as it was `created`, else from
 /// what was asked for; `None` without a length.
 pub(crate) fn usage(created: &VideoJob, finished: &Value) -> Option<VideoUsage> {
-	let field = |pointer: &str| {
-		let reported = [finished, &created.raw].into_iter().find_map(|job| job.pointer(pointer).filter(|value| !value.is_null()));
-		reported.or_else(|| created.requested.get(&pointer[1..]).filter(|value| !value.is_null()))
-	};
+	let requested = Value::Object(created.requested.clone());
+	let sources = [finished, &created.raw, &requested];
 	let number = |value: &Value| {
 		let seconds = value.as_f64().or_else(|| value.as_str()?.trim().parse().ok())?;
 		(seconds.is_finite() && seconds > 0.0).then_some(seconds)
 	};
-	let seconds = ["/usage/duration_seconds", "/seconds", "/duration"].into_iter().find_map(|pointer| number(field(pointer)?))?;
-	let resolution = field("/resolution")
-		.and_then(Value::as_str)
-		.map(resolution_name)
-		.or_else(|| resolution(field("/size")?.as_str()?));
-	Some(VideoUsage {
-		seconds,
-		resolution,
-		audio: field("/generate_audio").and_then(Value::as_bool),
-	})
+	let seconds = |job: &Value| ["/usage/duration_seconds", "/seconds", "/duration"].into_iter().find_map(|pointer| number(job.pointer(pointer)?));
+	let resolution = |job: &Value| {
+		let named = job.get("resolution").and_then(Value::as_str).map(resolution_name);
+		named.or_else(|| resolution(job.get("size")?.as_str()?))
+	};
+	let seconds = sources.into_iter().find_map(seconds)?;
+	let resolution = sources.into_iter().find_map(resolution);
+	let audio = sources.into_iter().find_map(|job| job.get("generate_audio")?.as_bool());
+	Some(VideoUsage { seconds, resolution, audio })
 }
 
 /// The name a resolution is priced under, from any name or `WIDTHxHEIGHT`.

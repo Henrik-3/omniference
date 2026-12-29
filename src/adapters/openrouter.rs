@@ -78,9 +78,12 @@ impl ChatAdapter for OpenRouterAdapter {
 				discovered.capabilities = capabilities.capabilities;
 				discovered.context_length = capabilities.context_length;
 				discovered.max_tokens = capabilities.max_tokens;
-				// A video's token prices are listed as 0, which would make it free; the catalog has its price per second.
+				// The token prices of a model that only makes videos are listed as 0, which would make it free; the catalog
+				// has its price per second.
 				let video = discovered.capabilities.contains(&ModelCapabilities::VideoGeneration);
-				discovered.pricing = if video { None } else { self.live_pricing(&model.pricing) };
+				let live = self.live_pricing(&model.pricing);
+				let writes = discovered.output_modalities.contains(&Modality::Text);
+				discovered.pricing = live.filter(|live| !video || (writes && (live.input > 0.0 || live.output > 0.0)));
 				discovered
 			})
 			.collect();
@@ -126,13 +129,9 @@ impl ChatAdapter for OpenRouterAdapter {
 		}
 	}
 
-	/// OpenRouter drops a `suffix` without a word and completes the prompt alone, so it is refused.
 	async fn execute_completion(&self, mut request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, AdapterError> {
-		if request.suffix.as_deref().is_some_and(|suffix| !suffix.is_empty()) {
-			return Err(AdapterError::invalid("OpenRouter ignores `suffix`; use a provider that fills in the middle"));
-		}
 		add_attribution(&mut request.model.provider.endpoint.extra_headers, None);
-		crate::adapters::openai::endpoints::completion(request, usage_cost).await
+		crate::adapters::openai::endpoints::completion(request, &OpenRouterDialect).await
 	}
 
 	async fn execute_image(&self, mut request: ImageRequestIR) -> Result<ImageResponse, AdapterError> {

@@ -10,6 +10,7 @@ use crate::adapters::{
 		video::{parse_form_fields, reference_url, remove_reference},
 	},
 };
+use crate::adapters::vendors::dialects::ChatDialect;
 use crate::catalog::UsageBreakdown;
 use crate::catalog::providers::{ImageApi, image_api};
 use crate::types::{
@@ -129,13 +130,25 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 		Some(names) => names.iter().filter_map(|name| field(name)).collect(),
 		None => field("text").map_or_else(|| fields.iter().filter(|(_, value)| !value.is_null()).collect(), |text| vec![text]),
 	};
-	if ranked.iter().any(|(name, _)| *name == "image") {
+	if ranked.iter().any(|(name, value)| *name == "image" || holds_image(value)) {
 		return Err(AdapterError::invalid("this rerank provider takes only text documents"));
 	}
 	match ranked.as_slice() {
 		[] => Err(AdapterError::invalid("a rerank document has none of the fields to rank by")),
 		[(_, value)] => Ok(plain(value)),
 		several => Ok(several.iter().map(|(name, value)| format!("{name}: {}", plain(value))).collect::<Vec<_>>().join("\n")),
+	}
+}
+
+/// Whether a field holds an image part, such as Cohere's `{"content": [{"type": "image_url", "image_url": …}]}`.
+fn holds_image(value: &Value) -> bool {
+	match value {
+		Value::Object(fields) => {
+			let image_type = matches!(fields.get("type").and_then(Value::as_str), Some("image" | "image_url"));
+			image_type || fields.get("image_url").is_some_and(|image| !image.is_null()) || fields.values().any(holds_image)
+		}
+		Value::Array(items) => items.iter().any(holds_image),
+		_ => false,
 	}
 }
 
@@ -688,8 +701,8 @@ fn whole_body(bytes: Vec<u8>, content_type: String, usage: Option<UsageBreakdown
 
 /// Posts to `{base}/v1/completions`, or Mistral's `{base}/v1/fim/completions`, whose replies look like chat. A stream
 /// reports usage only when `stream_options` asks for it, so it always does and the extra chunk is held back from a
-/// client that did not; Mistral reports it unasked and refuses the field. `usage_cost` reads a cost from `usage`.
-pub(crate) async fn completion(request: CompletionRequestIR, usage_cost: fn(&Value) -> Option<f64>) -> Result<ByteStreamResponse, AdapterError> {
+/// client that did not; Mistral reports it unasked and refuses the field. `dialect` reads a cost from `usage`.
+pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static dyn ChatDialect) -> Result<ByteStreamResponse, AdapterError> {
 	let CompletionRequestIR {
 		model,
 		operation,
@@ -699,10 +712,13 @@ pub(crate) async fn completion(request: CompletionRequestIR, usage_cost: fn(&Val
 		raw_request,
 		..
 	} = request;
+	if !dialect.completes_suffix() && suffix.as_deref().is_some_and(|suffix| !suffix.is_empty()) {
+		return Err(AdapterError::invalid(format!("{} ignores `suffix`; use a provider that fills in the middle", model.provider.name)));
+	}
 	let mut body = raw_request.unwrap_or_default();
 	strip_other_models(&mut body);
-	let expected_choices = completion_choices(&prompt, body.get("n"));
-	body.insert("prompt".into(), json!(prompt));
+	let expected_choices = completion_choices(prompt.as_ref(), body.get("n"));
+	set_if_some(&mut body, "prompt", prompt.map(|prompt| json!(prompt)));
 	set_if_some(&mut body, "suffix", suffix.map(Value::from));
 	if stream || body.contains_key("stream") {
 		body.insert("stream".into(), json!(stream));
@@ -729,35 +745,16 @@ pub(crate) async fn completion(request: CompletionRequestIR, usage_cost: fn(&Val
 		if header_cost.is_some() {
 			return None;
 		}
-		body_cost(&model, value).or_else(|| usage_cost(value))
+		body_cost(&model, value).or_else(|| dialect.usage_cost(value.get("usage")?).map(|cost| cost.total))
 	};
 	if !stream || content_type.starts_with("application/json") {
 		let redactor = EndpointRedactor::from_endpoint(&endpoint, &response);
 		let bytes = read_body_within(response, MAX_RESPONSE_BODY_BYTES, endpoint_timeout(&endpoint)).await?;
 		let value: Value = serde_json::from_slice(&bytes).map_err(|error| AdapterError::http(format!("invalid completion response: {error}")))?;
-		if is_error_event(&value) {
-			return Err(match reported_error(&value, &redactor) {
-				InferenceError::Provider {
-					code,
-					message,
-					http_status,
-					error_type,
-					param,
-					hints,
-				} => AdapterError::Provider {
-					code,
-					message,
-					http_status,
-					error_type,
-					param,
-					hints,
-				},
-				error => AdapterError::http(error.to_string()),
-			});
-		}
 		let (usage, provider_cost) = (completion_usage(&value), header_cost.or_else(|| cost(&value)));
-		if let Some(error) = failed_choice(&value) {
-			let events = usage.map(ByteStreamEvent::Usage).into_iter().chain([ByteStreamEvent::Error(error.into())]);
+		let error = if is_error_event(&value) { Some(reported_error(&value, &redactor)) } else { failed_choice(&value).map(Into::into) };
+		if let Some(error) = error {
+			let events = usage.map(ByteStreamEvent::Usage).into_iter().chain([ByteStreamEvent::Error(error)]);
 			return Ok(ByteStreamResponse {
 				content_type,
 				provider_cost,
@@ -820,7 +817,10 @@ pub(crate) async fn video(request: VideoRequestIR) -> Result<VideoJob, AdapterEr
 		parse_form_fields(&mut requested, &["generate_audio"]);
 	}
 	let file = match input {
-		Some(VideoInput::File(file)) => Some(file_part(file, "input_reference".to_string())?),
+		Some(VideoInput::File(file)) => {
+			remove_reference(&mut fields);
+			Some(file_part(file, "input_reference".to_string())?)
+		}
 		Some(VideoInput::Url(url)) => {
 			if reference_url(&fields).as_ref() != Some(&url) {
 				remove_reference(&mut fields);
@@ -943,9 +943,11 @@ pub(crate) async fn moderation(request: ModerationRequestIR) -> Result<Moderatio
 		.map_err(|error| AdapterError::http(format!("invalid moderation response: {error}")))?
 		.into_iter()
 		.map(|result| {
-			let categories: std::collections::BTreeMap<_, _> = result.categories.into_iter().flatten().map(|(name, applies)| (name, applies.unwrap_or(false))).collect();
+			let categories = result.categories.unwrap_or_default();
+			let judged = categories.values().any(Option::is_some);
+			let categories: std::collections::BTreeMap<_, _> = categories.into_iter().map(|(name, applies)| (name, applies.unwrap_or(false))).collect();
 			ModerationResult {
-				flagged: result.flagged.unwrap_or_else(|| categories.values().any(|applies| *applies)),
+				flagged: result.flagged.or_else(|| judged.then(|| categories.values().any(|applies| *applies))),
 				categories,
 				category_scores: result.category_scores.into_iter().flatten().filter_map(|(name, score)| Some((name, score?))).collect(),
 			}
@@ -960,11 +962,11 @@ pub(crate) async fn moderation(request: ModerationRequestIR) -> Result<Moderatio
 }
 
 /// How many completions a request asks for: `n` for each prompt.
-fn completion_choices(prompt: &EmbeddingInput, n: Option<&Value>) -> u64 {
+fn completion_choices(prompt: Option<&EmbeddingInput>, n: Option<&Value>) -> u64 {
 	let prompts = match prompt {
-		EmbeddingInput::Text(_) | EmbeddingInput::Tokens(_) => 1,
-		EmbeddingInput::Texts(texts) => texts.len(),
-		EmbeddingInput::TokenBatches(batches) => batches.len(),
+		None | Some(EmbeddingInput::Text(_) | EmbeddingInput::Tokens(_)) => 1,
+		Some(EmbeddingInput::Texts(texts)) => texts.len(),
+		Some(EmbeddingInput::TokenBatches(batches)) => batches.len(),
 	};
 	(prompts as u64).saturating_mul(n.and_then(Value::as_u64).unwrap_or(1)).max(1)
 }
@@ -1118,10 +1120,6 @@ fn relay(
 					finished &= !resumed;
 					break;
 				}
-				if let Some(error) = data.as_ref().filter(|data| is_error_event(data)) {
-					yield ByteStreamEvent::Error(reported_error(error, &redactor));
-					return;
-				}
 				let reading = data.as_ref().map(&mut read).unwrap_or_default();
 				finished = reading.finished || finished && !resumed;
 				if let Some(data) = data.as_mut().and_then(|data| redactor.redact_errors(data).then_some(data)) {
@@ -1132,6 +1130,10 @@ fn relay(
 				}
 				if let Some(cost) = reading.cost {
 					yield ByteStreamEvent::Cost(cost);
+				}
+				if let Some(error) = data.as_ref().filter(|data| is_error_event(data)) {
+					yield ByteStreamEvent::Error(reported_error(error, &redactor));
+					return;
 				}
 				if let Some(error) = reading.failed {
 					yield ByteStreamEvent::Error(error.into());
@@ -1156,6 +1158,7 @@ fn relay(
 fn reported_error(data: &Value, redactor: &EndpointRedactor) -> InferenceError {
 	let error = data.get("error").filter(|error| is_error_value(error)).unwrap_or(data);
 	let code = error.get("code").and_then(crate::types::providers::openai::error_code_text);
+	let code = code.or_else(|| Some(error.get("type")?.as_str()?.to_string()));
 	let message = error.get("message").or(Some(error)).and_then(Value::as_str).unwrap_or("upstream stream error");
 	let error = InferenceError::from_stream_error(redactor.redact(code.as_deref().unwrap_or("upstream_error")), redactor.redact(message));
 	if error.client_upstream_error().is_some() {

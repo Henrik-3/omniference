@@ -137,6 +137,13 @@ async fn forms_keep_references_and_repeated_fields_and_refuse_files_they_cannot_
 	json_of(&call(&app, "POST", "/v1/videos", Some(body)).await);
 	assert_eq!(upstream.requests_to("/v1/videos").pop().unwrap().json["input_reference"], json!({"file_id": "file-1"}));
 
+	let both = "--B\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nup/wan-2\r\n--B\r\nContent-Disposition: form-data; name=\"input_reference[image_url]\"\r\n\r\nhttps://example.com/a.png\r\n--B\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\na\r\n--B\r\nContent-Disposition: form-data; name=\"input_reference\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\nPNG\r\n--B--\r\n";
+	let request = Request::post("/v1/videos").header("content-type", "multipart/form-data; boundary=B").body(Body::from(both)).unwrap();
+	assert_eq!(app.clone().oneshot(request).await.unwrap().status(), StatusCode::OK);
+	let form = upstream.requests_to("/v1/videos").pop().unwrap();
+	let form = String::from_utf8_lossy(&form.body).into_owned();
+	assert!(form.contains("PNG") && !form.contains("a.png\r\n--"), "one reference only: {form}");
+
 	let sent = upstream.requests().len();
 	let file = |name: &str| format!("--B\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\nPNG\r\n");
 	for files in [file("reference_video"), file("input_reference") + &file("input_reference")] {
@@ -193,6 +200,11 @@ async fn a_videos_cost_is_what_the_provider_reports_else_unknown_without_a_lengt
 	assert!(service.record_video(&vertex, "veo-3.1-generate-001", (&reported, &finished), SystemTime::now(), BTreeMap::new()).await);
 	assert!(service.record_video(&vertex, "veo-3.1-generate-001", (&job(&created), &finished), SystemTime::now(), BTreeMap::new()).await);
 	let records: Vec<_> = sink.try_iter().collect();
+	let asked = VideoJob { requested: serde_json::from_value(json!({"seconds": 4, "resolution": "1080p"})).unwrap(), ..job(&created) };
+	let shorter = json!({"status": "completed", "duration": 3, "size": "1280x720"});
+	assert!(service.record_video(&openrouter, "google/veo-3.1", (&asked, &shorter), SystemTime::now(), BTreeMap::new()).await);
+	let made = VideoUsage { seconds: 3.0, resolution: Some("720p".into()), audio: None };
+	assert_eq!(sink.recv().unwrap().usage.video, Some(made), "what was made counts, not what was asked for");
 	assert!((records[0].cost.total - 3.36).abs() < 1e-9);
 	assert_eq!((records.len(), records[1].cost.total), (2, 0.7), "a video of unknown length has no cost");
 }
@@ -410,4 +422,5 @@ async fn a_model_that_writes_text_and_video_still_chats() {
 	let models = service.discover_models_report().await.unwrap().models;
 	let omni = models.iter().find(|model| model.id.ends_with("gemini-omni-1.2-flash")).unwrap();
 	assert!(omni.supports(ModelOperation::Chat) && omni.supports(ModelOperation::VideoGeneration), "{omni:?}");
+	assert_eq!(omni.model_type(), "chat");
 }

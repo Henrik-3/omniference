@@ -38,6 +38,11 @@ pub trait ChatDialect: Send + Sync {
 		message.reasoning_content.clone().or_else(|| message.reasoning.clone())
 	}
 
+	/// Whether text completions fill in the middle; a vendor that drops a `suffix` without a word gets no request with one.
+	fn completes_suffix(&self) -> bool {
+		true
+	}
+
 	/// Provider-reported cost in the `usage` object of a reply or of a stream's last chunk.
 	fn usage_cost(&self, _usage: &Value) -> Option<CostDetails> {
 		None

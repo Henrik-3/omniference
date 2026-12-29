@@ -237,8 +237,12 @@ impl ProviderEndpoint {
 	#[must_use]
 	pub fn url(&self, path: &str) -> String {
 		let path = path.trim_start_matches('/');
-		let path = self.custom_path(&format!("/{path}")).map_or(path, |custom| custom.trim_start_matches('/'));
-		format!("{}/{}", self.base_url.trim_end_matches('/'), path)
+		let route = format!("/{path}");
+		let path = self.custom_path(&route).map_or(path, |custom| custom.trim_start_matches('/'));
+		let base = self.base_url.trim_end_matches('/');
+		// A vendor's path starts at its host, but the base URL may already hold its prefix (DeepSeek's `/beta`).
+		let prefix = path.split_once('/').filter(|(prefix, _)| !self.paths.contains_key(&route) && self.options.vendor_paths.contains_key(&route) && base.ends_with(&format!("/{prefix}")));
+		format!("{base}/{}", prefix.map_or(path, |(_, rest)| rest))
 	}
 
 	pub(crate) fn custom_path(&self, path: &str) -> Option<&String> {
@@ -478,9 +482,10 @@ pub const MODEL_TYPES: [&str; 11] = ["chat", "embedding", "reranking", "transcri
 impl DiscoveredModel {
 	/// The model's primary kind, one of [`MODEL_TYPES`]. A model that outputs images counts as `image` even
 	/// when it also chats, tools or reasons (Nano Banana); one that only lists image generation next to text
-	/// output and tools or reasoning counts as `chat`, and a model without kind facts defaults to `chat`.
+	/// output and tools or reasoning counts as `chat`, as does one that makes videos and does the same (Gemini Omni), and a model without kind facts defaults to `chat`.
 	pub fn model_type(&self) -> &'static str {
 		let has = |capability: ModelCapabilities| self.capabilities.contains(&capability);
+		let writes = self.output_modalities.contains(&Modality::Text) && (has(ModelCapabilities::Tools) || has(ModelCapabilities::Reasoning));
 		if has(ModelCapabilities::Embeddings) {
 			"embedding"
 		} else if has(ModelCapabilities::Rerank) {
@@ -495,15 +500,11 @@ impl DiscoveredModel {
 			"ocr"
 		} else if has(ModelCapabilities::Moderation) {
 			"moderation"
-		} else if has(ModelCapabilities::VideoGeneration) {
+		} else if has(ModelCapabilities::VideoGeneration) && !writes {
 			"video"
 		} else if has(ModelCapabilities::Decision) && !has(ModelCapabilities::Tools) && !has(ModelCapabilities::Reasoning) {
 			"decision"
-		} else if has(ModelCapabilities::ImageGeneration)
-			&& !(self.output_modalities.contains(&Modality::Text)
-				&& !self.output_modalities.contains(&Modality::Image)
-				&& (has(ModelCapabilities::Tools) || has(ModelCapabilities::Reasoning)))
-		{
+		} else if has(ModelCapabilities::ImageGeneration) && !(writes && !self.output_modalities.contains(&Modality::Image)) {
 			"image"
 		} else {
 			"chat"

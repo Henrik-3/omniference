@@ -795,6 +795,19 @@ async fn the_default_moderation_model_is_openais_when_several_providers_have_it(
 }
 
 #[tokio::test]
+async fn the_default_moderation_model_is_found_under_an_alias_or_a_publisher() {
+	for (id, alias) in [("openai/omni-moderation-latest", None), ("omni-moderation-latest", Some("moderation"))] {
+		let mut upstream = FakeUpstream::start(|_| Reply::json(json!({"results": [{"flagged": false}]}))).await;
+		let mut gateway = provider(ProviderKind::OpenAICompat, upstream.base_url());
+		gateway.endpoint.options.models = Some(vec![serde_json::from_value(json!({"id": id, "alias": alias})).unwrap()]);
+		let (mut server, _) = server_for(gateway, ServerSecurityConfig::default()).await;
+		let (status, body) = send(&server.app(), post_json("/v1/moderations", json!({"input": "hello"}))).await;
+		assert_eq!(status, StatusCode::OK, "{body}");
+		assert_eq!(upstream.requests_to("/v1/moderations")[0].json["model"], json!(id));
+	}
+}
+
+#[tokio::test]
 async fn completions_hide_the_usage_chunk_the_client_did_not_ask_for_and_record_its_tokens() {
 	let chunk = |choices: Value, usage: Value| format!("data: {}\n\n", json!({"id": "c", "object": "text_completion", "choices": choices, "usage": usage}));
 	let body = [
@@ -869,6 +882,44 @@ mod completions {
 		let (_, text, sink) = complete(Reply::sse(body), true, Value::Null).await;
 		assert!(text.contains("\"429\"") && text.contains("Rate limit exceeded"), "{text}");
 		assert!(matches!(sink.records.lock().unwrap()[0].finalization, CostFinalization::Error));
+	}
+
+	#[tokio::test]
+	async fn an_error_reply_keeps_its_usage_and_its_type_stands_in_for_a_missing_code() {
+		let failed = json!({"error": {"type": "rate_limit_exceeded", "code": null, "message": "Slow down"}, "usage": {"prompt_tokens": 3, "completion_tokens": 1}});
+		let (status, body, sink) = complete(Reply::json(failed.clone()), false, Value::Null).await;
+		assert!(status == StatusCode::TOO_MANY_REQUESTS && body.contains("Slow down"), "{status} {body}");
+		let record = sink.records.lock().unwrap().pop().unwrap();
+		assert!(record.usage.input_tokens == 3 && matches!(record.finalization, CostFinalization::Error));
+		let (_, text, sink) = complete(Reply::sse(format!("{TEXT}data: {failed}\n\n")), true, Value::Null).await;
+		assert!(text.contains("Slow down"), "{text}");
+		let record = sink.records.lock().unwrap().pop().unwrap();
+		assert!(record.usage.input_tokens == 3 && matches!(record.finalization, CostFinalization::Error));
+	}
+
+	#[tokio::test]
+	async fn a_request_without_a_prompt_is_passed_on() {
+		let (status, body, _) = complete_with(Reply::sse(LAST), json!({"prompt": null, "prompt_embeds": "AAAA", "stream": true}), Value::Null).await;
+		assert!(status == StatusCode::OK && !body.contains("\"error\""), "{status} {body}");
+	}
+
+	#[tokio::test]
+	async fn an_openrouter_profile_on_a_compatible_provider_reports_its_cost_and_refuses_a_suffix() {
+		let whole = json!({"choices": [{"index": 0, "text": "b", "finish_reason": "stop"}], "usage": {"prompt_tokens": 3, "completion_tokens": 1, "cost": 0.25}});
+		let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
+			"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "base-7b"}]})),
+			_ => Reply::json(whole.clone()),
+		})
+		.await;
+		let mut provider = provider(ProviderKind::OpenAICompat, upstream.base_url());
+		provider.catalog_provider_slug = Some("openrouter".into());
+		let provider = omniference::catalog::providers::resolve_provider(provider).unwrap();
+		let (mut server, sink) = server_for(provider, ServerSecurityConfig::default()).await;
+		let app = server.app();
+		let request = |suffix: &str| post_json("/v1/completions", json!({"model": "up/base-7b", "prompt": "a", "suffix": suffix}));
+		assert_eq!(app.clone().oneshot(request("b")).await.unwrap().status(), StatusCode::BAD_REQUEST);
+		assert_eq!(app.oneshot(request("")).await.unwrap().status(), StatusCode::OK);
+		assert_eq!(sink.records.lock().unwrap()[0].cost.total, 0.25);
 	}
 
 	#[tokio::test]

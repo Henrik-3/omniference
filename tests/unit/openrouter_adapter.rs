@@ -474,6 +474,18 @@ mod discovery {
 	}
 
 	#[tokio::test]
+	async fn a_video_model_keeps_token_prices_only_when_it_writes_text() {
+		let model = |id: &str, output: serde_json::Value, price: &str| json!({"id": id, "name": id, "pricing": {"prompt": price, "completion": price}, "architecture": {"input_modalities": ["text"], "output_modalities": output}, "supported_parameters": ["tools"]});
+		let upstream = FakeUpstream::sequence(vec![Reply::json(json!({
+			"data": [model("acme/omni", json!(["text", "video"]), "0.000001"), model("acme/omni-free", json!(["text", "video"]), "0"), model("acme/video", json!(["video"]), "0")]
+		}))])
+		.await;
+		let models = OpenRouterAdapter.discover_models("openrouter", &endpoint(upstream.base_url())).await.unwrap();
+		let priced: Vec<_> = models.iter().map(|model| (model.model_type(), model.pricing.is_some())).collect();
+		assert_eq!(priced, [("chat", true), ("chat", false), ("video", false)]);
+	}
+
+	#[tokio::test]
 	async fn decision_and_audio_models_get_their_kind() {
 		let model = |id: &str, input: &str, output: &str| json!({"id": id, "name": id, "pricing": {"prompt": "0", "completion": "0"}, "architecture": {"input_modalities": [input], "output_modalities": [output]}, "supported_parameters": []});
 		let upstream = FakeUpstream::sequence(vec![Reply::json(json!({
