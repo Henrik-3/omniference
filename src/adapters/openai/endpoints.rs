@@ -1098,7 +1098,10 @@ enum StreamEnd {
 	Marked,
 }
 
-/// How long a completion that has ended or failed waits for usage or `[DONE]` in a later event.
+/// How long a completion that has ended waits for its usage, without which it goes unbilled.
+const MISSING_USAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How long a completion that has ended with its usage waits for `[DONE]`, and one that has failed for its usage.
 const LATE_USAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The wait for the next chunk once that time is over: the client may have paused while chunks arrived in time.
@@ -1178,15 +1181,16 @@ fn relay(
 				}
 				let reading = data.as_ref().map(&mut read).unwrap_or_default();
 				finished |= reading.finished;
-				if reading.finished && end == StreamEnd::Marked {
-					late_usage.get_or_insert(LATE_USAGE_TIMEOUT);
-				}
 				if reading.continues && failed.is_none() {
 					finished = false;
 					late_usage = None;
 				}
 				let counts = reading.usage.is_some();
 				counted |= counts || reading.cost.is_some();
+				if reading.finished && end == StreamEnd::Marked {
+					let limit = if counted { LATE_USAGE_TIMEOUT } else { MISSING_USAGE_TIMEOUT };
+					late_usage = Some(late_usage.map_or(limit, |left| left.min(limit)));
+				}
 				if let Some(usage) = reading.usage {
 					yield ByteStreamEvent::Usage(usage);
 				}
@@ -1207,7 +1211,7 @@ fn relay(
 						return;
 					}
 					failed = Some(error);
-					late_usage.get_or_insert(LATE_USAGE_TIMEOUT);
+					late_usage = Some(late_usage.map_or(LATE_USAGE_TIMEOUT, |left| left.min(LATE_USAGE_TIMEOUT)));
 					continue;
 				}
 				if !reading.hidden {
