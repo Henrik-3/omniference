@@ -128,13 +128,25 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 		Some(names) => names.iter().filter_map(|name| field(name)).collect(),
 		None => field("text").map_or_else(|| fields.iter().filter(|(_, value)| !value.is_null()).collect(), |text| vec![text]),
 	};
-	if ranked.iter().any(|(name, _)| *name == "image") {
+	if ranked.iter().any(|(name, value)| *name == "image" || holds_image(value)) {
 		return Err(AdapterError::invalid("this rerank provider takes only text documents"));
 	}
 	match ranked.as_slice() {
 		[] => Err(AdapterError::invalid("a rerank document has none of the fields to rank by")),
 		[(_, value)] => Ok(plain(value)),
 		several => Ok(several.iter().map(|(name, value)| format!("{name}: {}", plain(value))).collect::<Vec<_>>().join("\n")),
+	}
+}
+
+/// Whether a field holds an image part, such as Cohere's `{"content": [{"type": "image_url", "image_url": …}]}`.
+fn holds_image(value: &Value) -> bool {
+	match value {
+		Value::Object(fields) => {
+			let image_type = matches!(fields.get("type").and_then(Value::as_str), Some("image" | "image_url"));
+			image_type || fields.get("image_url").is_some_and(|image| !image.is_null()) || fields.values().any(holds_image)
+		}
+		Value::Array(items) => items.iter().any(holds_image),
+		_ => false,
 	}
 }
 
