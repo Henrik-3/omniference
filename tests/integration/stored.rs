@@ -239,6 +239,9 @@ async fn a_background_response_is_priced_by_its_reported_cost_and_without_a_sear
 	assert!(records[0].cost.total > 0.0, "the tokens are priced");
 	assert_eq!(records[1].cost.total, 0.5);
 	assert!(matches!(records[1].finalization, CostFinalization::ProviderReported));
+	let without_usage = json!({"id": "resp_1", "status": "completed", "cost": 0.5, "usage": null});
+	assert!(service.record_response(&openai, "gpt-5.4", &without_usage, started, BTreeMap::new()).await);
+	assert_eq!(sink.try_iter().next().unwrap().cost.total, 0.5);
 }
 
 #[tokio::test]
@@ -264,12 +267,14 @@ async fn a_finished_background_response_is_recorded_with_its_tier_when_the_host_
 #[tokio::test]
 async fn a_failed_background_response_is_an_error_priced_by_its_source_model() {
 	let mut openai = provider("openai", ProviderKind::OpenAI, "http://localhost:1".into());
-	openai.endpoint.options.models = serde_json::from_value(json!([{"id": "deployment-1", "source_model": "gpt-5.4"}])).unwrap();
+	openai.endpoint.options.models = serde_json::from_value(json!([{"id": "deployment-1", "alias": "fast", "source_model": "gpt-5.4"}])).unwrap();
 	let (_, service, sink) = app(vec![openai.clone()]).await;
 	let failed = json!({"id": "resp_1", "status": "failed", "usage": {"input_tokens": 1_000_000, "output_tokens": 0, "total_tokens": 1_000_000}});
-	assert!(service.record_response(&openai, "deployment-1", &failed, std::time::SystemTime::now(), BTreeMap::new()).await);
-	let record = sink.try_iter().next().unwrap();
-	assert!(record.cost.total > 0.0 && matches!(record.finalization, CostFinalization::Error), "{record:?}");
+	for name in ["deployment-1", "fast", "openai/fast"] {
+		assert!(service.record_response(&openai, name, &failed, std::time::SystemTime::now(), BTreeMap::new()).await);
+		let record = sink.try_iter().next().unwrap();
+		assert!(record.cost.total > 0.0 && matches!(record.finalization, CostFinalization::Error), "{record:?}");
+	}
 }
 
 #[tokio::test]
