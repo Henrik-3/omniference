@@ -387,7 +387,7 @@ impl OmniferenceService {
 			.unit_usage_recorder(&request.model.provider, &request.model.model_id, request.model.source_model.as_deref(), request.metadata.clone())
 			.await;
 		let requested_tier = request.raw_request.as_ref().and_then(|raw| raw.get("service_tier")?.as_str());
-		recorder.service_tier = requested_tier.map(str::to_string);
+		recorder.service_tier = requested_tier.filter(|tier| crate::middleware::cost::is_service_tier(tier)).map(str::to_string);
 		let response = self
 			.router
 			.route_completion(request)

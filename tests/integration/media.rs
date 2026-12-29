@@ -1205,6 +1205,9 @@ mod completions {
 		let whole = json!({"choices": [{"index": 0, "text": "b", "finish_reason": "stop"}], "usage": {"prompt_tokens": 3, "completion_tokens": 1}});
 		let mut echoed = whole.clone();
 		echoed["service_tier"] = json!("priority");
+		let auto = json!({"prompt": "a", "service_tier": "auto"});
+		let (_, _, sink) = complete_with(Reply::json(whole.clone()), auto, Value::Null).await;
+		assert_eq!(sink.records.lock().unwrap()[0].service_tier, None);
 		for (reply, stream, tier) in [
 			(Reply::json(whole), false, "flex"),
 			(Reply::json(echoed.clone()), false, "priority"),
