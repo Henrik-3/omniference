@@ -3,7 +3,7 @@
 use crate::common::upstream::{FakeUpstream, Reply, Step};
 use axum::{body::Body, http::Request, http::StatusCode};
 use omniference::middleware::cost::{CostFinalization, CostRecord, CostSink};
-use omniference::server::OmniferenceServer;
+use omniference::server::{OmniferenceServer, ServerSecurityConfig};
 use omniference::service::OmniferenceService;
 use omniference::stream::CostDetails;
 use omniference::types::{ProviderConfig, ProviderEndpoint, ProviderKind};
@@ -259,4 +259,24 @@ async fn a_finished_background_response_is_recorded_with_its_tier_when_the_host_
 	let [record] = records.as_slice() else { panic!("one record: {records:?}") };
 	assert_eq!((record.usage.input_tokens, record.usage.cached_input_tokens, record.usage.output_tokens, record.usage.reasoning_tokens, record.usage.searches), (100, 40, 20, 5, 1));
 	assert_eq!((record.service_tier.as_deref(), &record.metadata, record.started_at), (Some("flex"), &metadata, started));
+}
+
+#[tokio::test]
+async fn a_failed_background_response_is_an_error_priced_by_its_source_model() {
+	let mut openai = provider("openai", ProviderKind::OpenAI, "http://localhost:1".into());
+	openai.endpoint.options.models = serde_json::from_value(json!([{"id": "deployment-1", "source_model": "gpt-5.4"}])).unwrap();
+	let (_, service, sink) = app(vec![openai.clone()]).await;
+	let failed = json!({"id": "resp_1", "status": "failed", "usage": {"input_tokens": 1_000_000, "output_tokens": 0, "total_tokens": 1_000_000}});
+	assert!(service.record_response(&openai, "deployment-1", &failed, std::time::SystemTime::now(), BTreeMap::new()).await);
+	let record = sink.try_iter().next().unwrap();
+	assert!(record.cost.total > 0.0 && matches!(record.finalization, CostFinalization::Error), "{record:?}");
+}
+
+#[tokio::test]
+async fn an_oversized_body_is_an_openai_error() {
+	let security = ServerSecurityConfig { max_body_bytes: 64, ..ServerSecurityConfig::default() };
+	let app = OmniferenceServer::with_service(OmniferenceService::new()).with_security_config(security).app();
+	let (status, answer) = call(&app, "POST", "/v1/conversations", None, Some(json!({"metadata": {"text": "a".repeat(100)}}))).await;
+	assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+	assert_eq!(serde_json::from_str::<Value>(&answer).unwrap()["error"]["code"], "request_too_large", "{answer}");
 }

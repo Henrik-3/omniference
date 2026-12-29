@@ -417,7 +417,11 @@ impl OmniferenceService {
 			pricing.optional.per_search.get_or_insert(0.0);
 		}
 		let cost = crate::adapters::openai::responses::response_cost(provider, response);
-		recorder.record(usage, cost, crate::middleware::cost::CostFinalization::Done);
+		let finalization = match response.get("status").and_then(serde_json::Value::as_str) {
+			Some("failed" | "cancelled") => crate::middleware::cost::CostFinalization::Error,
+			_ => crate::middleware::cost::CostFinalization::Done,
+		};
+		recorder.record(usage, cost, finalization);
 		true
 	}
 
@@ -450,6 +454,14 @@ impl OmniferenceService {
 		recorder.record(usage, provider_cost, crate::middleware::cost::CostFinalization::Done);
 	}
 
+	/// The upstream model behind `model`, as configured or discovered, for callers that only have its ID.
+	async fn source_model(&self, provider: &ProviderConfig, model: &str) -> Option<String> {
+		if let Some(models) = &provider.endpoint.options.models {
+			return models.iter().find(|entry| entry.id == model)?.source_model.clone();
+		}
+		self.provider_manager.read().await.get_model(&format!("{}/{model}", provider.name))?.source_model.clone()
+	}
+
 	/// `source_model` prices a model the catalog does not know, such as an inference profile. Pricing is looked up first so usage can be recorded later without awaiting, including from `Drop`.
 	async fn unit_usage_recorder(
 		&self,
@@ -463,9 +475,13 @@ impl OmniferenceService {
 		} else {
 			crate::adapters::strip_provider_prefix(model, &provider.name)
 		};
+		let known_source = match source_model {
+			Some(source) => Some(source.to_string()),
+			None => self.source_model(provider, native).await,
+		};
 		UnitUsageRecorder {
 			sink: self.cost_sink.clone(),
-			pricing: self.catalog.lookup_serving_pricing(provider, native, source_model).await.into_pricing(),
+			pricing: self.catalog.lookup_serving_pricing(provider, native, known_source.as_deref()).await.into_pricing(),
 			provider: provider.name.clone(),
 			model: model.to_string(),
 			started_at: std::time::SystemTime::now(),
