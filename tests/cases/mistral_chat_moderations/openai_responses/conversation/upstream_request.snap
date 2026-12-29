@@ -1,0 +1,31 @@
+---
+source: tests/unit/case_matrix.rs
+description: mistral_chat_moderations/openai_responses/conversation
+input_file: tests/cases/mistral_chat_moderations/openai_responses/conversation/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "input": [
+          {
+            "content": "Who are you?",
+            "role": "user"
+          },
+          {
+            "content": "Call me at 555 0100",
+            "role": "assistant"
+          }
+        ],
+        "model": "mistral-moderation-2603"
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/chat/moderations"
+    }
+  ]
+}

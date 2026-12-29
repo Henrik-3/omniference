@@ -732,11 +732,67 @@ fn decision_capability_adds_to_chat_while_system_one_excludes_it() {
 	assert_eq!(ocr.model_type(), "ocr");
 	assert!(!luna.supports(ModelOperation::Ocr));
 	assert!(luna.supports(ModelOperation::Completion) && !ocr.supports(ModelOperation::Completion));
+	let moderation = model(vec![ModelCapabilities::Moderation]);
+	assert!(moderation.supports(ModelOperation::Moderation) && !moderation.supports(ModelOperation::Chat) && !luna.supports(ModelOperation::Moderation));
+	assert_eq!(moderation.model_type(), "moderation");
 	let mut banana = model(vec![ModelCapabilities::ImageGeneration, ModelCapabilities::Reasoning, ModelCapabilities::Tools]);
 	assert_eq!(banana.model_type(), "chat");
 	banana.output_modalities = vec![Modality::Text, Modality::Image];
 	assert_eq!(banana.model_type(), "image");
 	assert!(banana.supports(ModelOperation::Chat) && banana.supports(ModelOperation::ImageGeneration));
+}
+
+#[tokio::test]
+async fn a_moderation_without_a_model_uses_openais_default() {
+	let mut upstream = FakeUpstream::start(|request| match request.path.as_str() {
+		"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "omni-moderation-latest"}, {"id": "gpt-4o-mini"}]})),
+		_ => Reply::json(json!({"id": "modr-1", "model": "omni-moderation-latest", "results": [{"flagged": false, "categories": {"hate": false}, "category_scores": {"hate": 0.1}}]})),
+	})
+	.await;
+	let (mut server, sink) = server(ProviderKind::OpenAI, upstream.base_url(), ServerSecurityConfig::default()).await;
+	let app = server.app();
+	let (status, body) = send(&app, post_json("/v1/moderations", json!({"input": "hello"}))).await;
+	assert_eq!((status, &body["id"]), (StatusCode::OK, &json!("modr-1")), "{body}");
+	assert_eq!(upstream.requests_to("/v1/moderations")[0].json, json!({"input": "hello", "model": "omni-moderation-latest"}));
+	assert_eq!(sink.records.lock().unwrap()[0].cost.total, 0.0);
+	let (status, _) = send(&app, post_json("/v1/moderations", json!({"model": "up/gpt-4o-mini", "input": "hello"}))).await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn the_default_moderation_model_is_openais_when_several_providers_have_it() {
+	let start = |results: Value| {
+		FakeUpstream::start(move |request| match request.path.as_str() {
+			"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "omni-moderation-latest"}]})),
+			_ => Reply::json(json!({"results": results})),
+		})
+	};
+	let mut openai = start(json!([{"flagged": false, "categories": {}, "category_scores": {}}])).await;
+	let gateway = start(json!([{"flagged": true, "category_scores": null}])).await;
+	let (mut server, _) = server(ProviderKind::OpenAI, openai.base_url(), ServerSecurityConfig::default()).await;
+	let slug = Some("openai".to_string());
+	let other = ProviderConfig { name: "gateway".to_string(), catalog_provider_slug: slug, ..provider(ProviderKind::OpenAICompat, gateway.base_url()) };
+	server.service().provider_manager().write().await.register_provider(other);
+	assert!(server.service().discover_models_report().await.unwrap().failures.is_empty());
+	let app = server.app();
+	let (status, body) = send(&app, post_json("/v1/moderations", json!({"input": "hello"}))).await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(openai.requests_to("/v1/moderations").len(), 1);
+	let (status, body) = send(&app, post_json("/v1/moderations", json!({"model": "gateway/omni-moderation-latest", "input": "hello"}))).await;
+	assert_eq!((status, &body["results"][0]["flagged"]), (StatusCode::OK, &json!(true)), "{body}");
+}
+
+#[tokio::test]
+async fn the_default_moderation_model_is_found_under_an_alias_or_a_publisher() {
+	for (id, alias) in [("openai/omni-moderation-latest", None), ("omni-moderation-latest", Some("moderation")), ("omni-moderation-2024-09-26", Some("omni-moderation-latest"))] {
+		let mut upstream = FakeUpstream::start(|_| Reply::json(json!({"results": [{"flagged": false}]}))).await;
+		let mut gateway = provider(ProviderKind::OpenAICompat, upstream.base_url());
+		gateway.endpoint.options.models = Some(vec![serde_json::from_value(json!({"id": id, "alias": alias})).unwrap()]);
+		let (mut server, _) = server_for(gateway, ServerSecurityConfig::default()).await;
+		let (status, body) = send(&server.app(), post_json("/v1/moderations", json!({"input": "hello"}))).await;
+		assert_eq!(status, StatusCode::OK, "{body}");
+		assert_eq!(upstream.requests_to("/v1/moderations")[0].json["model"], json!(id));
+	}
 }
 
 #[tokio::test]

@@ -155,6 +155,13 @@ impl SkinContext {
 		}
 	}
 
+	pub async fn moderation(&self, request: crate::types::ModerationRequestIR) -> Result<crate::types::ModerationResponse, crate::adapters::InferenceError> {
+		match &self.operations {
+			Operations::Service(service) => service.moderation(request).await,
+			Operations::Router(router) => router.route_moderation(request).await.map_err(crate::adapters::InferenceError::from_handler_error),
+		}
+	}
+
 	pub async fn completion(&self, request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
 		match &self.operations {
 			Operations::Service(service) => service.completion(request).await,
@@ -221,6 +228,40 @@ impl SkinContext {
 			Some(serde_json::Value::String(model)) => self.resolve_model_for(model, operation).await,
 			_ => Err(self.handle_json_error(serde::de::Error::missing_field("model"))),
 		}
+	}
+
+	/// The qualified ID of `native_id` at a provider that serves `protocol`: OpenAI itself, else a server of the OpenAI
+	/// kind, else any other, each by name. A provider with a host's own adapter comes last, since only a call shows
+	/// whether that adapter serves the protocol.
+	pub(crate) async fn model_serving(&self, native_id: &str, protocol: crate::types::Protocol) -> Option<String> {
+		let registry = match &self.operations {
+			Operations::Service(service) => &service.router().registry,
+			Operations::Router(router) => &router.registry,
+		};
+		let manager = self.provider_manager.read().await;
+		let served = manager.list_models().into_iter().filter_map(|model| {
+			let (_, resolved) = manager.resolve_model(&model.id)?;
+			let provider = &resolved.provider;
+			let public = model.id.split_once('/').map(|(_, name)| name);
+			let same = resolved.model_id == native_id || public == Some(native_id) || resolved.model_id.rsplit_once('/').is_some_and(|(_, name)| name == native_id);
+			if !same || !provider.enabled {
+				return None;
+			}
+			let rank = if registry.for_provider(&provider.name).is_some() {
+				4
+			} else {
+				provider.route(protocol)?;
+				let host = reqwest::Url::parse(&provider.endpoint.base_url).ok().and_then(|url| url.host_str().map(str::to_string));
+				match (&provider.endpoint.kind, provider.vendor_slug()) {
+					_ if host.is_some_and(|host| host == "openai.com" || host.ends_with(".openai.com")) => 0,
+					(crate::types::ProviderKind::OpenAI, Some("openai")) => 1,
+					(crate::types::ProviderKind::OpenAI, None) => 2,
+					_ => 3,
+				}
+			};
+			Some((rank, model.id.clone()))
+		});
+		served.min().map(|(_, id)| id)
 	}
 
 	async fn resolve_discovered(&self, model: &str) -> Option<(crate::types::DiscoveredModel, crate::types::ModelRef)> {

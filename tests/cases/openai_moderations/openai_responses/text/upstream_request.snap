@@ -1,0 +1,25 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_moderations/openai_responses/text
+input_file: tests/cases/openai_moderations/openai_responses/text/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "input": [
+          "I want to hug them.",
+          "I want to hurt them."
+        ],
+        "model": "omni-moderation-latest"
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/moderations"
+    }
+  ]
+}

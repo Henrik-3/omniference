@@ -76,7 +76,7 @@ pub trait Skin: Send + Sync {
 - `OpenAIChatSkin` - `/v1/chat/completions` endpoint
 - `OpenAIResponsesSkin` - `/v1/responses` endpoint
 - `AnthropicMessagesSkin` - `/api/anthropic/v1/messages` (`Request = serde_json::Value`, the raw body); also `GET /api/anthropic/v1/models`
-- `OpenAIEmbeddingsSkin` - `/v1/embeddings`; `OpenAIRerankSkin` - `/v1/rerank`; `OpenAIOcrSkin` - `/v1/ocr` (Mistral shape); `OpenAICompletionsSkin` - `/v1/completions` and `/v1/fim/completions` (Mistral shape); `OpenAIDecisionsSkin` - `/v1/decisions`; `SystemOneSkin` - `/v1/systemone`; `OpenAIImagesSkin` - `/v1/images/generations` (JSON) and `/v1/images/edits` (multipart); `OpenAIAudioSkin` - `/v1/audio/transcriptions` and `/v1/audio/translations` (multipart), `/v1/audio/speech` (JSON). These do not implement `Skin` (it is chat-specific); see Non-chat model types in `docs/agents/non-chat.md`.
+- `OpenAIEmbeddingsSkin` - `/v1/embeddings`; `OpenAIRerankSkin` - `/v1/rerank`; `OpenAIOcrSkin` - `/v1/ocr` (Mistral shape); `OpenAICompletionsSkin` - `/v1/completions` and `/v1/fim/completions` (Mistral shape); `OpenAIModerationsSkin` - `/v1/moderations` and `/v1/chat/moderations` (Mistral shape); `OpenAIDecisionsSkin` - `/v1/decisions`; `SystemOneSkin` - `/v1/systemone`; `OpenAIImagesSkin` - `/v1/images/generations` (JSON) and `/v1/images/edits` (multipart); `OpenAIAudioSkin` - `/v1/audio/transcriptions` and `/v1/audio/translations` (multipart), `/v1/audio/speech` (JSON). These do not implement `Skin` (it is chat-specific); see Non-chat model types in `docs/agents/non-chat.md`.
 
 ### `ChatAdapter` trait (`adapters/mod.rs`)
 
@@ -91,6 +91,7 @@ pub trait ChatAdapter: Send + Sync {
     async fn execute_embeddings(&self, request: EmbeddingRequestIR) -> Result<EmbeddingResponse>;
     async fn execute_rerank(&self, request: RerankRequestIR) -> Result<RerankResponse>;
     async fn execute_ocr(&self, request: OcrRequestIR) -> Result<OcrResponse>;
+    async fn execute_moderation(&self, request: ModerationRequestIR) -> Result<ModerationResponse>;
     async fn execute_completion(&self, request: CompletionRequestIR) -> Result<ByteStreamResponse>;
     async fn execute_count_tokens(&self, ir: ChatRequestIR) -> Result<CountTokensResponse>;
     async fn execute_decision(&self, request: DecisionRequestIR) -> Result<DecisionResponse>;

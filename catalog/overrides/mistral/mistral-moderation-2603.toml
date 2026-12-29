@@ -1,0 +1,5 @@
+provider = "mistral"
+id = "mistral-moderation-2603"
+# models.dev lists moderation models as free chat models.
+type = "moderation"
+aliases = ["mistral-moderation-latest"]

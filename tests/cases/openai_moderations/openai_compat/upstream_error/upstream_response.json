@@ -1,0 +1,8 @@
+{
+	"error": {
+		"message": "Input cannot be an empty array.",
+		"type": "invalid_request_error",
+		"param": "input",
+		"code": null
+	}
+}

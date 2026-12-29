@@ -1,0 +1,10 @@
+{
+	"model": "mistral-moderation-2603",
+	"input": [
+		"Call me at 555 0100",
+		"Hello"
+	],
+	"metadata": {
+		"team": "a"
+	}
+}

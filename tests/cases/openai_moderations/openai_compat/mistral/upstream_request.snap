@@ -1,0 +1,28 @@
+---
+source: tests/unit/case_matrix.rs
+description: openai_moderations/openai_compat/mistral
+input_file: tests/cases/openai_moderations/openai_compat/mistral/client_request.json
+---
+{
+  "requests": [
+    {
+      "body": {
+        "input": [
+          "Call me at 555 0100",
+          "Hello"
+        ],
+        "metadata": {
+          "team": "a"
+        },
+        "model": "mistral-moderation-2603"
+      },
+      "headers": {
+        "accept": "*/*",
+        "authorization": "[REDACTED]",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "uri": "/v1/moderations"
+    }
+  ]
+}

@@ -372,6 +372,15 @@ impl OmniferenceService {
 		Ok(account_byte_stream(response, recorder, Some(usage)))
 	}
 
+	pub async fn moderation(&self, request: crate::types::ModerationRequestIR) -> Result<crate::types::ModerationResponse, crate::adapters::InferenceError> {
+		let model = request.model.clone();
+		let metadata = request.metadata.clone();
+		self.dispatch_unit_endpoint(model, metadata, self.router.route_moderation(request), |response| {
+			(response.usage.clone(), response.provider_cost)
+		})
+		.await
+	}
+
 	/// Completes text or fills in the middle; the body is relayed as sent and usage recorded like [`Self::speech`].
 	pub async fn completion(&self, request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
 		let mut recorder = self

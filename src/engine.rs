@@ -155,6 +155,12 @@ impl OmniferenceEngine {
 		self.service.speech(request).await
 	}
 
+	/// Checks content against the provider's categories of harmful content; usage is recorded through the configured
+	/// cost sink.
+	pub async fn moderation(&self, request: crate::types::ModerationRequestIR) -> Result<crate::types::ModerationResponse, crate::adapters::InferenceError> {
+		self.service.moderation(request).await
+	}
+
 	/// Completes text or fills in the middle; the body is relayed as the provider sent it (JSON or SSE) and usage is
 	/// recorded when it ends or is dropped.
 	pub async fn completion(&self, request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {

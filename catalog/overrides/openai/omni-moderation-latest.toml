@@ -1,0 +1,5 @@
+provider = "openai"
+id = "omni-moderation-latest"
+# models.dev lists moderation models as free chat models.
+type = "moderation"
+aliases = ["omni-moderation-2024-09-26"]

@@ -1,0 +1,29 @@
+{
+	"id": "modr-2",
+	"model": "omni-moderation-2024-09-26",
+	"results": [
+		{
+			"flagged": false,
+			"categories": {
+				"hate": false,
+				"violence": false,
+				"self-harm": false,
+				"sexual": false,
+				"illicit": null
+			},
+			"category_scores": {
+				"hate": 0.0,
+				"violence": 0.0,
+				"self-harm": 0.0,
+				"sexual": 0.002,
+				"illicit": null
+			},
+			"category_applied_input_types": {
+				"sexual": [
+					"text",
+					"image"
+				]
+			}
+		}
+	]
+}

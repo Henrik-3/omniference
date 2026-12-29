@@ -1,0 +1,15 @@
+{
+	"model": "omni-moderation-latest",
+	"input": [
+		{
+			"type": "text",
+			"text": "What is this?"
+		},
+		{
+			"type": "image_url",
+			"image_url": {
+				"url": "https://example.com/a.png"
+			}
+		}
+	]
+}
