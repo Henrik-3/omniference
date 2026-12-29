@@ -129,7 +129,7 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 		Some(names) => names.iter().filter_map(|name| field(name)).collect(),
 		None => field("text").map_or_else(|| fields.iter().filter(|(_, value)| !value.is_null()).collect(), |text| vec![text]),
 	};
-	if ranked.iter().any(|(name, value)| *name == "image" || holds_image(value)) {
+	if ranked.iter().any(|(name, value)| matches!(name.as_str(), "image" | "image_url") || holds_image(value)) {
 		return Err(AdapterError::invalid("this rerank provider takes only text documents"));
 	}
 	match ranked.as_slice() {
@@ -702,7 +702,7 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 	}
 	let mut body = raw_request.unwrap_or_default();
 	strip_other_models(&mut body);
-	let expected_choices = completion_choices(prompt.as_ref(), body.get("n"));
+	let expected_choices = completion_choices(prompt.as_ref(), &body);
 	set_if_some(&mut body, "prompt", prompt.map(|prompt| json!(prompt)));
 	set_if_some(&mut body, "suffix", suffix.map(Value::from));
 	if stream || body.contains_key("stream") {
@@ -870,13 +870,20 @@ pub(crate) async fn moderation(request: ModerationRequestIR) -> Result<Moderatio
 }
 
 /// How many completions a request asks for: `n` for each prompt.
-fn completion_choices(prompt: Option<&EmbeddingInput>, n: Option<&Value>) -> u64 {
+fn completion_choices(prompt: Option<&EmbeddingInput>, body: &Map<String, Value>) -> u64 {
 	let prompts = match prompt {
-		None | Some(EmbeddingInput::Text(_) | EmbeddingInput::Tokens(_)) => 1,
+		None => 0,
+		Some(EmbeddingInput::Text(_) | EmbeddingInput::Tokens(_)) => 1,
 		Some(EmbeddingInput::Texts(texts)) => texts.len(),
 		Some(EmbeddingInput::TokenBatches(batches)) => batches.len(),
 	};
-	(prompts as u64).saturating_mul(n.and_then(Value::as_u64).unwrap_or(1)).max(1)
+	let embeds = match body.get("prompt_embeds") {
+		None | Some(Value::Null) => 0,
+		Some(Value::Array(embeds)) => embeds.len(),
+		Some(_) => 1,
+	};
+	let n = body.get("n").and_then(Value::as_u64).unwrap_or(1);
+	((prompts + embeds) as u64).saturating_mul(n).max(1)
 }
 
 /// The error of a completion the server aborted or failed, which chat reports the same way.
@@ -1066,14 +1073,14 @@ fn relay(
 fn reported_error(data: &Value, redactor: &EndpointRedactor) -> InferenceError {
 	let error = data.get("error").filter(|error| is_error_value(error)).unwrap_or(data);
 	let code = error.get("code").and_then(crate::types::providers::openai::error_code_text);
-	let code = code.or_else(|| Some(error.get("type")?.as_str()?.to_string()));
-	let message = error.get("message").or(Some(error)).and_then(Value::as_str).unwrap_or("upstream stream error");
-	let error = InferenceError::from_stream_error(redactor.redact(code.as_deref().unwrap_or("upstream_error")), redactor.redact(message));
-	if error.client_upstream_error().is_some() {
-		error
-	} else {
-		InferenceError::Upstream("provider reported an error in its reply".into())
-	}
+	let kind = error.get("type").and_then(Value::as_str).map(str::to_string);
+	let message = redactor.redact(error.get("message").or(Some(error)).and_then(Value::as_str).unwrap_or("upstream stream error"));
+	[code, kind]
+		.into_iter()
+		.flatten()
+		.map(|code| InferenceError::from_stream_error(redactor.redact(&code), message.clone()))
+		.find(|error| error.client_upstream_error().is_some())
+		.unwrap_or_else(|| InferenceError::Upstream("provider reported an error in its reply".into()))
 }
 
 fn is_error_event(data: &Value) -> bool {
