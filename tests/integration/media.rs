@@ -339,6 +339,19 @@ async fn decisions_route_records_input_and_cache_cost_but_not_output() {
 }
 
 #[tokio::test]
+async fn an_inference_profile_is_priced_as_the_model_it_serves() {
+	let upstream = FakeUpstream::always(Reply::json(json!({"results": [{"index": 0, "relevance_score": 0.5}], "meta": {"billed_units": {"search_units": 2}}}))).await;
+	let mut bedrock = provider(ProviderKind::OpenAICompat, upstream.base_url());
+	bedrock.catalog_provider_slug = Some("amazon-bedrock".to_string());
+	bedrock.endpoint.options.models = serde_json::from_value(json!([{"id": "profile-1", "source_model": "cohere.rerank-v3-5:0"}])).unwrap();
+	let (mut server, sink) = server_for(bedrock, ServerSecurityConfig::default()).await;
+	let request = post_json("/v1/rerank", json!({"model": "up/profile-1", "query": "q", "documents": ["a"]}));
+	let (status, body) = send(&server.app(), request).await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(sink.records.lock().unwrap()[0].cost.total, 0.004);
+}
+
+#[tokio::test]
 async fn rerank_route_prices_search_units_and_skips_cost_without_a_search_rate() {
 	use omniference::catalog::ModelPricing;
 	let upstream = FakeUpstream::start(|request| match request.path.as_str() {
