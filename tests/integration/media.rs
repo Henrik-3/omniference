@@ -1098,12 +1098,27 @@ mod completions {
 	}
 
 	#[tokio::test]
+	async fn usage_that_comes_seconds_after_the_text_is_recorded() {
+		let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
+			"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "base-7b"}]})),
+			_ => Reply::sse(LAST).then(Step::Delay(std::time::Duration::from_millis(2_300))).then(Step::Bytes(format!("{USAGE}data: [DONE]\n\n").into())),
+		})
+		.await;
+		let (mut server, sink) = server_for(provider(ProviderKind::OpenAICompat, upstream.base_url()), ServerSecurityConfig::default()).await;
+		let request = post_json("/v1/completions", json!({"model": "up/base-7b", "prompt": "a", "stream": true}));
+		let body = axum::body::to_bytes(server.app().oneshot(request).await.unwrap().into_body(), usize::MAX).await.unwrap();
+		assert!(body.ends_with(b"data: [DONE]\n\n"));
+		assert_eq!(sink.records.lock().unwrap()[0].usage.input_tokens, 3);
+	}
+
+	#[tokio::test]
 	async fn a_client_that_reads_slowly_still_gets_the_end_of_a_stream() {
 		let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
 			"/v1/models" => Reply::json(json!({"object": "list", "data": [{"id": "base-7b"}]})),
 			_ => {
 				let gap = || Step::Delay(std::time::Duration::from_millis(100));
-				Reply::sse(LAST).then(gap()).then(Step::Bytes(": ping\n\n".into())).then(gap()).then(Step::Bytes(format!("{USAGE}data: [DONE]\n\n").into()))
+				let reply = Reply::sse(format!("{LAST}{USAGE}")).then(gap()).then(Step::Bytes(": ping\n\n".into()));
+				reply.then(gap()).then(Step::Bytes("data: [DONE]\n\n".into()))
 			}
 		})
 		.await;
