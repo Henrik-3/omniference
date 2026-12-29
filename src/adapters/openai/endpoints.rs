@@ -94,11 +94,12 @@ pub(crate) async fn rerank(request: RerankRequestIR) -> Result<RerankResponse, A
 pub(crate) fn rerank_v2_body(request: &RerankRequestIR) -> Result<Map<String, Value>, AdapterError> {
 	let mut body = request.raw_request.clone().unwrap_or_default();
 	strip_other_models(&mut body);
+	body.retain(|_, value| !value.is_null());
 	body.remove("model");
 	body.remove("return_documents");
 	let rank_fields = body.remove("rank_fields").map(Option::<Vec<String>>::deserialize).transpose();
 	let rank_fields = rank_fields.map_err(|_| AdapterError::invalid("`rank_fields` must be a list of field names"))?.flatten();
-	if body.remove("max_chunks_per_doc").is_some_and(|value| !value.is_null()) {
+	if body.contains_key("max_chunks_per_doc") {
 		return Err(AdapterError::invalid("this rerank provider takes `max_tokens_per_doc` instead of `max_chunks_per_doc`"));
 	}
 	let documents = request

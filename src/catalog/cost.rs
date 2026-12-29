@@ -350,10 +350,12 @@ pub fn compute(pricing: Option<&ModelPricing>, usage: &UsageBreakdown, started_a
 		None if usage.input_characters == 0 || reported_tokens => 0.0,
 		None => return Err(CostSkip::MissingRate { class: "per_character" }),
 	};
-	let search_rate = if usage.searches > 0 {
-		rates.optional.per_search.ok_or(CostSkip::MissingRate { class: "per_search" })?
-	} else {
-		0.0
+	// The same goes for the search units of a rerank model priced in tokens. A chat request, which counts no
+	// request, pays for its web searches on top of its tokens, so there a missing rate stays an error.
+	let search_rate = match rates.optional.per_search {
+		Some(rate) => rate,
+		None if usage.searches == 0 || (usage.requests > 0 && usage.input_tokens > 0) => 0.0,
+		None => return Err(CostSkip::MissingRate { class: "per_search" }),
 	};
 	let page_rate = if usage.pages > 0 {
 		rates.optional.per_page.ok_or(CostSkip::MissingRate { class: "per_page" })?
