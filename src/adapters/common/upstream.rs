@@ -66,19 +66,31 @@ impl EndpointRedactor {
 			| StreamEvent::OpenAIResponsesResponse { response: raw }
 			| StreamEvent::OpenAIResponsesEvent { data: raw, .. }
 			| StreamEvent::AnthropicEvent { data: raw, .. } => {
-				if raw.get("type").and_then(Value::as_str) == Some("error") {
-					self.scrub_strings(raw);
-				} else {
-					for path in ["/error", "/response/error"] {
-						if let Some(error) = raw.pointer_mut(path) {
-							self.scrub_strings(error);
-						}
-					}
-				}
+				self.redact_errors(raw);
 			}
 			_ => {}
 		}
 		event
+	}
+
+	/// Redacts the error in raw provider JSON; `true` when that changed it.
+	pub(crate) fn redact_errors(&self, raw: &mut Value) -> bool {
+		if raw.get("type").and_then(Value::as_str) == Some("error") {
+			return self.scrub_changed(raw);
+		}
+		let mut changed = false;
+		for path in ["/error", "/response/error"] {
+			if let Some(error) = raw.pointer_mut(path) {
+				changed |= self.scrub_changed(error);
+			}
+		}
+		changed
+	}
+
+	fn scrub_changed(&self, value: &mut Value) -> bool {
+		let before = value.clone();
+		self.scrub_strings(value);
+		*value != before
 	}
 
 	fn scrub_strings(&self, value: &mut Value) {

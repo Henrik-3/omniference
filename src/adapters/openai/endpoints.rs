@@ -774,7 +774,8 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 	let endpoint = &provider.endpoint;
 	let mut below = String::new();
 	for segment in &call.path {
-		if matches!(segment.as_str(), "" | "." | "..") {
+		// A proxy may decode `%2F` and resolve the dots before it routes the call.
+		if segment.is_empty() || segment.split(['/', '\\']).any(|part| matches!(part, "." | "..")) {
 			return Err(AdapterError::invalid("invalid object ID"));
 		}
 		below.push('/');
@@ -796,11 +797,11 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 	let wait = if streaming { Wait::Idle } else { Wait::Total };
 	let (response, _) = open_call(provider, vendor_headers(builder, provider), body, wait).await?;
 	let content_type = content_type(&response);
-	if streaming {
+	if streaming && content_type.starts_with("text/event-stream") {
 		return Ok(ByteStreamResponse {
 			content_type,
 			provider_cost: None,
-			body: relay(response, endpoint, StreamEnd::Marked, |data| SseReading {
+			body: relay(response, endpoint, StreamEnd::Resumed, |data| SseReading {
 				finished: matches!(
 					data.get("type").and_then(Value::as_str),
 					Some("response.completed" | "response.failed" | "response.incomplete" | "response.cancelled")
@@ -809,7 +810,14 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 			}),
 		});
 	}
-	Ok(whole_body(read_body_limited(response, MAX_RESPONSE_BODY_BYTES).await?, content_type, None, None))
+	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
+	let mut bytes = read_body_limited(response, MAX_RESPONSE_BODY_BYTES).await?;
+	if let Ok(mut object) = serde_json::from_slice::<Value>(&bytes) {
+		if redactor.redact_errors(&mut object) {
+			bytes = object.to_string().into_bytes();
+		}
+	}
+	Ok(whole_body(bytes, content_type, None, None))
 }
 
 /// Posts to `{base}/v1/moderations` or Mistral's `{base}/v1/chat/moderations`, whose replies share one shape apart from
@@ -951,6 +959,9 @@ enum StreamEnd {
 	Body,
 	/// A finished reading or `[DONE]`; a body that ends without either was cut off.
 	Marked,
+	/// The first finished reading, after which nothing follows. A body without any event is complete too: the client
+	/// had already read to the end.
+	Resumed,
 }
 
 /// Relays the body under the idle-gap timeout. Non-SSE bodies pass through chunk by chunk, but a
@@ -965,12 +976,12 @@ fn relay(
 	end: StreamEnd,
 	mut read: impl FnMut(&Value) -> SseReading + Send + 'static,
 ) -> BoxStream<'static, ByteStreamEvent> {
-	let sse = end == StreamEnd::Marked || content_type(&response).starts_with("text/event-stream");
+	let sse = end != StreamEnd::Body || content_type(&response).starts_with("text/event-stream");
 	let timeout = endpoint_timeout(endpoint);
 	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
 	Box::pin(async_stream::stream! {
 		let mut parser = crate::adapters::common::sse::SseParser::new();
-		let mut finished = false;
+		let mut finished = end == StreamEnd::Resumed;
 		let mut body_ended = false;
 		while !body_ended {
 			let chunk = match next_chunk(&mut response, timeout).await {
@@ -996,12 +1007,12 @@ fn relay(
 					return;
 				}
 			};
-			for event in events {
+			for mut event in events {
 				if event.data == "[DONE]" {
 					yield ByteStreamEvent::Data(sse_frame(&event));
 					return;
 				}
-				let data = serde_json::from_str::<Value>(&event.data).ok();
+				let mut data = serde_json::from_str::<Value>(&event.data).ok();
 				if body_ended && data.is_none() {
 					// A last event without its closing blank line counts only when it is whole.
 					break;
@@ -1011,7 +1022,10 @@ fn relay(
 					return;
 				}
 				let reading = data.as_ref().map(&mut read).unwrap_or_default();
-				finished |= reading.finished;
+				finished = reading.finished || finished && end != StreamEnd::Resumed;
+				if let Some(data) = data.as_mut().and_then(|data| redactor.redact_errors(data).then_some(data)) {
+					event.data = data.to_string();
+				}
 				if let Some(usage) = reading.usage {
 					yield ByteStreamEvent::Usage(usage);
 				}
@@ -1025,9 +1039,12 @@ fn relay(
 				if !reading.hidden {
 					yield ByteStreamEvent::Data(sse_frame(&event));
 				}
+				if end == StreamEnd::Resumed && finished {
+					return;
+				}
 			}
 		}
-		if end == StreamEnd::Marked && !finished {
+		if end != StreamEnd::Body && !finished {
 			yield ByteStreamEvent::Error(AdapterError::http("upstream stream ended before the reply was complete").into());
 		}
 	})

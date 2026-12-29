@@ -439,10 +439,14 @@ pub struct StoredCall {
 }
 
 impl StoredCall {
-	/// Whether the reply is an event stream: a background response resumed with `?stream=true`.
+	/// Whether the call asks for an event stream: a background response resumed with `?stream=true`, in any spelling
+	/// that servers built on FastAPI take.
 	#[must_use]
 	pub fn streams(&self) -> bool {
-		self.query.as_deref().is_some_and(|query| query.split('&').any(|pair| pair == "stream=true"))
+		self.query.as_deref().is_some_and(|query| {
+			let flag = |pair: &str| pair.strip_prefix("stream=").map(str::to_ascii_lowercase);
+			query.split('&').filter_map(flag).any(|value| matches!(value.as_str(), "true" | "1" | "yes" | "on" | "t" | "y"))
+		})
 	}
 }
 

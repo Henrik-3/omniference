@@ -13,6 +13,7 @@ use std::time::Duration;
 
 /// The interval of `axum::response::sse::KeepAlive`, which chat streams use.
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
+const KEEP_ALIVE: &[u8] = b":\n\n";
 
 /// `POST /v1/audio/transcriptions` and `/v1/audio/translations` (multipart), and
 /// `POST /v1/audio/speech` (JSON). Responses relay the provider's bytes and content type.
@@ -205,7 +206,9 @@ pub(super) fn relay_with(
 	let body = body.filter_map(move |event| {
 		std::future::ready(match event {
 			ByteStreamEvent::Data(bytes) => {
-				last = bytes.clone();
+				if bytes != KEEP_ALIVE {
+					last = bytes.clone();
+				}
 				Some(Ok(bytes))
 			}
 			ByteStreamEvent::Usage(_) | ByteStreamEvent::Cost(_) => None,
@@ -229,7 +232,7 @@ fn keep_alive(mut body: BoxStream<'static, ByteStreamEvent>) -> BoxStream<'stati
 					yield event;
 				}
 				Ok(None) => return,
-				Err(_) if between_events => yield ByteStreamEvent::Data(bytes::Bytes::from_static(b":\n\n")),
+				Err(_) if between_events => yield ByteStreamEvent::Data(bytes::Bytes::from_static(KEEP_ALIVE)),
 				Err(_) => {}
 			}
 		}

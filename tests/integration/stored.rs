@@ -1,6 +1,6 @@
 //! Stored responses and conversations over HTTP.
 
-use crate::common::upstream::{FakeUpstream, Reply};
+use crate::common::upstream::{FakeUpstream, Reply, Step};
 use axum::{body::Body, http::Request, http::StatusCode};
 use omniference::middleware::cost::{CostFinalization, CostRecord, CostSink};
 use omniference::server::OmniferenceServer;
@@ -140,8 +140,50 @@ async fn the_provider_must_be_clear_and_the_id_cannot_leave_the_route() {
 	assert_eq!(call(&app, "GET", "/v1/responses/resp_1", Some("absent"), None).await.0, StatusCode::BAD_REQUEST);
 	assert_eq!(call(&app, "GET", "/v1/responses/resp_1", Some("münchen"), None).await.0, StatusCode::BAD_REQUEST);
 	assert_eq!(call(&app, "DELETE", "/v1/responses/%2e%2e", Some("first"), None).await.0, StatusCode::BAD_REQUEST);
+	for id in ["..%2Ffiles%2Ffile-1", "a%5C..%5Cb", "a%2F."] {
+		assert_eq!(call(&app, "DELETE", &format!("/v1/responses/{id}"), Some("first"), None).await.0, StatusCode::BAD_REQUEST, "{id}");
+	}
 	let (_, escaped) = call(&app, "GET", "/v1/responses/a%2Fb%3Fc", Some("first"), None).await;
 	assert_eq!(serde_json::from_str::<Value>(&escaped).unwrap()["uri"], "/v1/responses/a%2Fb%3Fc");
+}
+
+#[tokio::test]
+async fn a_resumed_stream_ends_with_its_terminal_event_and_may_be_empty() {
+	let completed = "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":9}\n\n";
+	let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
+		"/v1/responses/open" => Reply::sse(completed).then(Step::Stall),
+		"/v1/responses/read" => Reply::sse(""),
+		"/v1/responses/cut" => Reply::sse("data: {\"type\":\"response.output_text.delta\",\"sequence_number\":3}\n\n"),
+		_ => Reply::json(json!({"status": "completed"})),
+	})
+	.await;
+	let (app, ..) = app(vec![provider("openai", ProviderKind::OpenAI, upstream.base_url())]).await;
+	for flag in ["true", "True", "1"] {
+		let (_, open) = call(&app, "GET", &format!("/v1/responses/open?stream={flag}"), None, None).await;
+		assert_eq!(open, completed);
+	}
+	assert_eq!(call(&app, "GET", "/v1/responses/read?stream=true&starting_after=9", None, None).await.1, "");
+	let (_, cut) = call(&app, "GET", "/v1/responses/cut?stream=true", None, None).await;
+	assert!(cut.contains("event: error") && cut.contains("\"sequence_number\":4"), "{cut}");
+	assert_eq!(call(&app, "GET", "/v1/responses/json?stream=true", None, None).await.1, "{\"status\":\"completed\"}");
+}
+
+#[tokio::test]
+async fn the_error_of_a_failed_response_is_redacted() {
+	let failed = json!({"id": "resp_1", "status": "failed", "error": {"code": "server_error", "message": "refused key sk-secret-key"}});
+	let event = json!({"type": "response.failed", "sequence_number": 2, "response": failed});
+	let upstream = FakeUpstream::start(move |request| match request.uri.contains("stream=true") {
+		true => Reply::sse(format!("event: response.failed\ndata: {event}\n\n")),
+		false => Reply::json(failed.clone()),
+	})
+	.await;
+	let mut openai = provider("openai", ProviderKind::OpenAI, upstream.base_url());
+	openai.endpoint.api_key = Some("sk-secret-key".to_string());
+	let (app, ..) = app(vec![openai]).await;
+	for uri in ["/v1/responses/resp_1", "/v1/responses/resp_1?stream=true"] {
+		let (_, body) = call(&app, "GET", uri, None, None).await;
+		assert!(body.contains("refused key") && !body.contains("sk-secret-key"), "{body}");
+	}
 }
 
 #[tokio::test]
