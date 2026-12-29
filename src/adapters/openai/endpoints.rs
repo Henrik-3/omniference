@@ -140,7 +140,7 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 	};
 	let whole = rank_fields.is_none() && field("text").is_none();
 	let media = |(name, value): &(&String, &Value)| is_media_field(name, value) || field_holds_media(name, value);
-	if ranked.iter().any(media) || (whole && holds_media(document)) {
+	if ranked.iter().any(media) || (whole && holds_media(&without_links(fields))) {
 		return Err(only_text());
 	}
 	match ranked.as_slice() {
@@ -148,6 +148,24 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 		[(_, value)] => Ok(plain(value)),
 		several => Ok(several.iter().map(|(name, value)| format!("{name}: {}", plain(value))).collect::<Vec<_>>().join("\n")),
 	}
+}
+
+/// A record with text of its own names the file it came from as metadata, so it is judged without that link; the file's
+/// own bytes still count.
+fn without_links(fields: &Map<String, Value>) -> Value {
+	const PART: [&str; 14] =
+		["type", "id", "name", "filename", "detail", "format", "mime_type", "mimeType", "media_type", "url", "data", "base64", "bytes", "file_data"];
+	let link = |name: &str, value: &Value| {
+		matches!(name, "file_id" | "file_uri" | "fileUri") || is_link(value) || (name == "source" && matches!(value["type"].as_str(), Some("url" | "file")))
+	};
+	let own_text = |(name, value): (&String, &Value)| {
+		!PART.contains(&name.as_str()) && !link(name, value) && (value.as_str().is_some_and(|text| !text.trim().is_empty()) || content_text(value).is_some())
+	};
+	let mut fields = fields.clone();
+	if fields.iter().any(own_text) {
+		fields.retain(|name, value| !link(name, value));
+	}
+	Value::Object(fields)
 }
 
 fn has_string(value: &Value, text: &str) -> bool {
@@ -247,7 +265,10 @@ fn field_holds_media(name: &str, value: &Value) -> bool {
 			Value::Object(fields) => {
 				let kind = fields.get("type").and_then(Value::as_str).unwrap_or_default();
 				let typed = MEDIA_FIELDS.contains(&kind) || matches!(kind, "file" | "document");
+				let source = &value["document"]["source"];
+				let file = has_text(source, &["bytes"]) || source["s3Location"].is_object() || ["fileData", "file_data"].iter().any(|name| has_text(&value[*name], &["file_uri", "fileUri"]));
 				(typed && has_text(value, &["url", "data", "base64"]))
+					|| file
 					|| (fields.keys().all(|name| MEDIA_FIELDS.contains(&name.as_str()) || ABOUT.contains(&name.as_str())) && fields.iter().any(|(name, value)| is_media_field(name, value)))
 			}
 			Value::Array(items) => items.iter().any(is_part),
@@ -889,16 +910,20 @@ pub(crate) async fn completion(request: CompletionRequestIR, dialect: &'static d
 		body: relay(response, &endpoint, StreamEnd::Marked, move |data| {
 			let usage = completion_usage(data);
 			let choices = data.get("choices").and_then(Value::as_array);
+			let index = |choice: &Value| choice.get("index").and_then(Value::as_u64).unwrap_or(0);
+			// A server's own field, such as llama.cpp's `n_cmpl`, can ask for more choices than `n`.
+			let continues = choices.into_iter().flatten().any(|choice| !finished_choices.contains(&index(choice)));
 			for choice in choices.into_iter().flatten() {
 				// Some servers send an empty reason with every token.
 				if choice.get("finish_reason").and_then(Value::as_str).is_some_and(|reason| !reason.is_empty()) {
-					finished_choices.insert(choice.get("index").and_then(Value::as_u64).unwrap_or(0));
+					finished_choices.insert(index(choice));
 				}
 			}
 			SseReading {
 				cost: cost(data),
 				hidden: hide_usage && data["usage"].is_object() && !choices.is_some_and(|choices| !choices.is_empty()),
 				finished: finished_choices.len() as u64 >= expected_choices,
+				continues,
 				failed: failed_choice(data, &redactor),
 				tier: service_tier(data),
 				usage,
@@ -1076,7 +1101,8 @@ fn completion_choices(prompt: Option<&EmbeddingInput>, body: &Map<String, Value>
 		Some(EmbeddingInput::Texts(texts)) => texts.len(),
 		Some(EmbeddingInput::TokenBatches(batches)) => batches.len(),
 	};
-	let n = body.get("n").and_then(Value::as_u64).unwrap_or(1);
+	// Some servers take a count as text.
+	let n = body.get("n").and_then(crate::types::providers::tolerant::count_value).map_or(1, u64::from);
 	((prompts + embeds) as u64).saturating_mul(n).max(1)
 }
 
@@ -1165,6 +1191,8 @@ struct SseReading {
 	hidden: bool,
 	/// The reply is complete, even if the body ends without `[DONE]`.
 	finished: bool,
+	/// The event continues the reply, which was not complete after all.
+	continues: bool,
 	/// The event reports a failed generation, which ends the stream in its place.
 	failed: Option<InferenceError>,
 }
@@ -1272,6 +1300,9 @@ fn relay(
 				}
 				if reading.finished && end == StreamEnd::Marked {
 					late_usage.get_or_insert(LATE_USAGE_TIMEOUT);
+				}
+				if reading.continues && failed.is_none() {
+					late_usage = late_usage.map(|_| LATE_USAGE_TIMEOUT);
 				}
 				let counted = reading.usage.is_some();
 				if let Some(usage) = reading.usage {
