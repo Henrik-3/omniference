@@ -205,14 +205,18 @@ fn is_file(value: &Value) -> bool {
 	has_text(value, &["url", "data", "file_id", "file_data", "file_uri", "fileUri", "bytes"]) || value.as_str().is_some_and(|text| text.starts_with("data:"))
 }
 
+/// Base64 on one line or on several.
+fn is_base64(text: &str) -> bool {
+	text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+/-_=\r\n".contains(&byte))
+}
+
 /// Whether a field named after a medium holds one and not a flag or a description: a link, a file or bare base64.
 fn is_media_field(name: &str, value: &Value) -> bool {
-	let base64 = |text: &str| text.len() > 100 && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+/-_=".contains(&byte));
 	MEDIA_FIELDS.contains(&name)
 		&& match value {
 			Value::Object(fields) => is_file(value) || fields.iter().any(|(key, value)| (name == "image" || key == "source") && is_media_field(name, value)),
 			Value::Array(items) => items.iter().any(|item| is_media_field(name, item)),
-			_ => is_link(value) || is_file(value) || value.as_str().is_some_and(base64),
+			_ => is_link(value) || is_file(value) || value.as_str().is_some_and(|text| text.len() > 100 && is_base64(text)),
 		}
 }
 
@@ -228,7 +232,8 @@ fn is_media_part(part: &Value) -> bool {
 	let sourced = has_text(source, &["file_id"]) || matches!(source["type"].as_str(), Some("base64" | "url" | "file"));
 	let named = |field: &str| is_link(&part[field]) || is_file(&part[field]);
 	let uploaded = (kind != "document" && has_text(part, &["file_id", "file_data"])) || (kind != name && named(&format!("{kind}_url")));
-	sourced || named(name) || named(kind) || uploaded
+	let inline = MEDIA_FIELDS.contains(&kind) && ["data", "base64"].iter().any(|field| part[*field].as_str().is_some_and(|text| !text.is_empty() && is_base64(text)));
+	sourced || named(name) || named(kind) || uploaded || inline
 }
 
 /// [`holds_media`] for a field; one that holds the parts of a message may also name media without a `type`, such as
