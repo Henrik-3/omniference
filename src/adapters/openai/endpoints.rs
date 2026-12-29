@@ -952,7 +952,7 @@ pub(crate) async fn video(request: VideoRequestIR) -> Result<VideoJob, AdapterEr
 		let number = fields.get("seconds").is_some_and(Value::is_number);
 		fields.insert("seconds".into(), if number { json!(seconds) } else { json!(seconds.to_string()) });
 	}
-	let mut requested: Map<String, Value> = ["seconds", "duration", "size", "resolution", "generate_audio"]
+	let mut requested: Map<String, Value> = ["seconds", "duration", "size", "resolution", "generate_audio", "service_tier"]
 		.into_iter()
 		.filter_map(|name| Some((name.to_string(), fields.get(name)?.clone())))
 		.collect();

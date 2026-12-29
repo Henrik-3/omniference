@@ -412,16 +412,18 @@ impl OmniferenceService {
 		let openrouter = || (provider.endpoint.kind == crate::types::ProviderKind::OpenRouter).then(|| crate::adapters::openrouter::usage_cost(finished)).flatten();
 		let mut recorder = self.native_usage_recorder(provider, Self::upstream_id(provider, model), None, metadata).await;
 		recorder.started_at = started_at;
-		recorder.service_tier = [finished, &created.raw]
+		recorder.service_tier = [finished.get("service_tier"), created.raw.get("service_tier"), created.requested.get("service_tier")]
 			.into_iter()
-			.find_map(|job| job["service_tier"].as_str())
+			.flatten()
+			.find_map(|tier| tier.as_str())
 			.map(str::to_string);
 		if usage.video.is_none() {
 			recorder.pricing = recorder
 				.pricing
 				.filter(|pricing| pricing.optional.per_request.is_some() && pricing.optional.per_video_second.is_none() && pricing.optional.video_rates.is_empty());
 		}
-		let cost = reported.or_else(openrouter).or(created.provider_cost);
+		// Zero in the reply that only queued the job is a placeholder.
+		let cost = reported.or_else(openrouter).or(created.provider_cost.filter(|cost| *cost > 0.0));
 		recorder.record(usage, cost, crate::middleware::cost::CostFinalization::Done);
 		true
 	}

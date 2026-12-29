@@ -469,7 +469,7 @@ pub struct VideoJob {
 	/// The cost the provider reported when it took the job, for [`crate::service::OmniferenceService::record_video`].
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub provider_cost: Option<f64>,
-	/// What the request asked for (`seconds`, `size`, `resolution`, `generate_audio`), as far as a reply may leave it out.
+	/// What the request asked for (`seconds`, `size`, `resolution`, `generate_audio`, `service_tier`), as far as a reply may leave it out.
 	#[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
 	pub requested: serde_json::Map<String, serde_json::Value>,
 }

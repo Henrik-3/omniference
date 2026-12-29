@@ -415,6 +415,14 @@ async fn what_a_reply_leaves_out_is_priced_as_asked_and_its_error_is_redacted() 
 	assert!((sink.recv().unwrap().cost.total - 5.0 * 0.14).abs() < 1e-9);
 	assert!(service.record_video(&config, "Wan-AI/HappyWan", (&created, &json!({"status": "completed", "service_tier": "flex"})), SystemTime::now(), BTreeMap::new()).await);
 	assert_eq!(sink.recv().unwrap().service_tier.as_deref(), Some("flex"));
+
+	let request = serde_json::from_value(json!({"model": model, "prompt": "a", "raw_request": {"seconds": "5", "resolution": "720P", "service_tier": "flex"}}));
+	let mut created = service.video(request.unwrap()).await.unwrap();
+	created.provider_cost = Some(0.0);
+	assert!(service.record_video(&config, "Wan-AI/HappyWan", (&created, &json!({"status": "completed"})), SystemTime::now(), BTreeMap::new()).await);
+	let record = sink.recv().unwrap();
+	assert_eq!(record.service_tier.as_deref(), Some("flex"));
+	assert!(record.cost.total > 0.0);
 }
 
 #[tokio::test]
