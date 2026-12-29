@@ -221,6 +221,9 @@ async fn a_quiet_stream_ends_once_its_response_has() {
 			false if status == "stalled" => Reply::json(json!({"status": "completed"})),
 			true if status == "stalled" && resumed.swap(true, std::sync::atomic::Ordering::SeqCst) => Reply::sse(DONE),
 			true if status == "stalled" => Reply::sse(": open\n\n").then(Step::Stall),
+			true if status == "completed" && request.uri.ends_with("late=1&stream=true") => Reply::sse(DELTA).then(Step::Delay(std::time::Duration::from_millis(400))).then(Step::Bytes(DONE.into())),
+			true if request.uri.contains("starting_after=9") => Reply::json(json!({})).status(StatusCode::NOT_FOUND),
+			true if status == "incomplete" => Reply::sse(if request.uri.contains("starting_after=3") { "data: [DONE]\n\n" } else { DELTA }),
 			false => Reply::json(json!({"status": status})),
 			true if request.uri.contains("starting_after=3") => Reply::sse(": open\n\n").then(Step::Stall),
 			true => Reply::sse(DELTA).then(Step::Stall),
@@ -239,6 +242,10 @@ async fn a_quiet_stream_ends_once_its_response_has() {
 		read("/v1/responses/in_progress?stream=true"),
 	);
 	assert!(stalled.ends_with(DONE), "{stalled}");
+	let late = read("/v1/responses/completed?late=1&stream=true").await;
+	assert!(late.starts_with(DELTA) && late.ends_with(DONE), "{late}");
+	let marked = read("/v1/responses/incomplete?stream=true").await;
+	assert!(marked.starts_with(DELTA) && marked.contains("event: error") && !marked.contains("[DONE]"), "{marked}");
 	assert_eq!((cancelled.as_str(), caught_up.contains("event:")), (DELTA, false), "{caught_up}");
 	assert!(failed.starts_with(DELTA) && failed.contains("event: error"), "{failed}");
 	assert!(running.starts_with(DELTA) && running.contains("event: error"), "{running}");

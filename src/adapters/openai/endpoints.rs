@@ -1228,6 +1228,7 @@ fn finished_as_the_object_says(
 		let first_wait = MIN_QUIET.min(limit);
 		let mut wait = first_wait;
 		let mut ended = None;
+		let mut quiet = false;
 		let mut check = None;
 		loop {
 			// The object is read next to the stream, whose events must not wait for it.
@@ -1243,6 +1244,7 @@ fn finished_as_the_object_says(
 				() = tokio::time::sleep(wait), if check.is_none() => {
 					// The last events may still be on their way when the object has just ended.
 					if ended.is_some() {
+						quiet = true;
 						break;
 					}
 					check = Some(Box::pin(async { object_status(&provider, &object_url).await.ok().flatten() }));
@@ -1263,7 +1265,7 @@ fn finished_as_the_object_says(
 			}
 			yield event;
 		}
-		if !empty && stopped.is_none() && ended.is_none() {
+		if !empty && stopped.is_none() && !quiet {
 			return;
 		}
 		drop(events);
@@ -1304,6 +1306,7 @@ fn finished_as_the_object_says(
 		loop {
 			match tokio::time::timeout(first_wait * 2, rest.next()).await {
 				Ok(Some(ByteStreamEvent::Error(error))) if status == "cancelled" && error.to_string().contains(CUT_OFF) => return,
+				Ok(Some(ByteStreamEvent::Data(data))) if nothing && !whole && data.ends_with(b"data: [DONE]\n\n") => {}
 				Ok(Some(event)) => {
 					nothing = false;
 					let failed = matches!(event, ByteStreamEvent::Error(_));
