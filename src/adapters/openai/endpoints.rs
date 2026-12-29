@@ -143,7 +143,11 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 		None => field("text").map_or_else(|| fields.iter().filter(|(name, value)| !missing(name, value)).collect(), |text| vec![text]),
 	};
 	let whole = rank_fields.is_none() && field("text").is_none();
-	let media = |(name, value): &(&String, &Value)| is_media_field(name, value) || field_holds_media(name, value);
+	let record = whole && has_own_text(fields);
+	let media = |(name, value): &(&String, &Value)| {
+		let metadata = record && value.is_object() && !matches!(name.as_str(), "content" | "parts");
+		is_media_field(name, value) || if metadata { field_holds_media(name, &without_links(value)) } else { field_holds_media(name, value) }
+	};
 	if ranked.iter().any(media) || (whole && is_media_document(fields)) {
 		return Err(only_text());
 	}
@@ -159,8 +163,13 @@ fn document_text(document: &Value, rank_fields: Option<&[String]>) -> Result<Str
 fn is_media_document(fields: &Map<String, Value>) -> bool {
 	let mut fields = fields.clone();
 	if has_own_text(&fields) {
-		let word = |name: &str, value: &Value| matches!(name, "data" | "base64") && value.as_str().is_some_and(|text| text.len() <= 100 || !is_base64(text));
+		let word = |name: &str, value: &Value| INLINE_FIELDS.contains(&name) && value.as_str().is_some_and(|text| text.len() <= 100 || !is_base64(text));
 		fields.retain(|name, value| !is_file_link(name, value) && !word(name, value));
+		for (name, value) in &mut fields {
+			if value.is_object() && !matches!(name.as_str(), "content" | "parts") {
+				*value = without_links(value);
+			}
+		}
 	}
 	let document = Value::Object(fields);
 	is_part(&document) || holds_media(&document)
@@ -172,8 +181,8 @@ fn is_file_link(name: &str, value: &Value) -> bool {
 
 /// Whether an object says more than a message part does, whose fields and caption only describe its file.
 fn has_own_text(fields: &Map<String, Value>) -> bool {
-	const PART: [&str; 14] =
-		["type", "id", "text", "filename", "detail", "format", "mime_type", "mimeType", "media_type", "mediaType", "url", "base64", "bytes", "file_data"];
+	const PART: [&str; 15] =
+		["b64_json", "type", "id", "text", "filename", "detail", "format", "mime_type", "mimeType", "media_type", "mediaType", "url", "base64", "bytes", "file_data"];
 	fields.iter().any(|(name, value)| match (name.as_str(), value.as_str().map(str::trim)) {
 		// A title, not a file name.
 		("name", Some(text)) => text.contains(char::is_whitespace) && std::path::Path::new(text).extension().is_none_or(|extension| extension.len() > 5),
@@ -182,8 +191,27 @@ fn has_own_text(fields: &Map<String, Value>) -> bool {
 		("data", None) => false,
 		(name, _) if PART.contains(&name) || is_file_link(name, value) => false,
 		(_, Some(text)) => !text.is_empty(),
-		(_, None) => content_text(value).is_some(),
+		(_, None) => holds_words(value),
 	})
+}
+
+/// Whether a list or an object says something in words, whatever its fields are called.
+fn holds_words(value: &Value) -> bool {
+	match value {
+		Value::String(text) => text.trim().contains(char::is_whitespace),
+		Value::Array(items) => items.iter().any(holds_words),
+		Value::Object(fields) => fields.values().any(holds_words),
+		_ => false,
+	}
+}
+
+/// A field of a record with text of its own, without the links to files it names as metadata.
+fn without_links(value: &Value) -> Value {
+	match value {
+		Value::Object(fields) => Value::Object(fields.iter().filter(|(name, value)| !is_file_link(name, value)).map(|(name, value)| (name.clone(), without_links(value))).collect()),
+		Value::Array(items) => Value::Array(items.iter().map(without_links).collect()),
+		_ => value.clone(),
+	}
 }
 
 fn has_string(value: &Value, text: &str) -> bool {
@@ -201,6 +229,8 @@ fn content_text(value: &Value) -> Option<String> {
 	let text = |part: &Value| part.get("text").filter(|_| part["type"] == "text")?.as_str().map(str::to_string);
 	Some(parts.iter().map(text).collect::<Option<Vec<_>>>()?.join("\n"))
 }
+
+const INLINE_FIELDS: [&str; 4] = ["data", "base64", "bytes", "b64_json"];
 
 const MEDIA_FIELDS: [&str; 7] = ["image", "image_url", "video", "video_url", "audio", "audio_url", "input_audio"];
 
@@ -268,8 +298,8 @@ fn is_media_part(part: &Value) -> bool {
 	let source = &part["source"];
 	let sourced = has_text(source, &["file_id"]) || matches!(source["type"].as_str(), Some("base64" | "url" | "file"));
 	let named = |field: &str| is_link(&part[field]) || is_file(&part[field]);
-	let uploaded = (kind != "document" && has_text(part, &["file_id", "file_data"])) || (kind != name && named(&format!("{kind}_url")));
-	let inline = MEDIA_FIELDS.contains(&kind) && ["data", "base64"].iter().any(|field| part[*field].as_str().is_some_and(|text| text.len() > 100 && is_base64(text)));
+	let uploaded = (kind != "document" && has_text(part, &["file_id", "file_data"])) || (kind != "document" && named(&format!("{kind}_url")));
+	let inline = MEDIA_FIELDS.contains(&kind) && INLINE_FIELDS.iter().any(|field| part[*field].as_str().is_some_and(|text| text.len() > 100 && is_base64(text)));
 	sourced || named(name) || named(kind) || uploaded || inline
 }
 
@@ -280,7 +310,7 @@ fn is_part(value: &Value) -> bool {
 		Value::Object(fields) => {
 			let kind = fields.get("type").and_then(Value::as_str).unwrap_or_default();
 			let typed = MEDIA_FIELDS.contains(&kind) || matches!(kind, "file" | "document");
-			let bytes = ["data", "base64"].iter().filter_map(|name| value[*name].as_str()).filter(|text| is_base64(text)).map(str::len).max().unwrap_or(0);
+			let bytes = INLINE_FIELDS.iter().filter_map(|name| value[*name].as_str()).filter(|text| is_base64(text)).map(str::len).max().unwrap_or(0);
 			let source = &value["document"]["source"];
 			let file = has_text(source, &["bytes"]) || source["s3Location"].is_object() || ["fileData", "file_data"].iter().any(|name| has_text(&value[*name], &["file_uri", "fileUri"]));
 			(typed && (bytes > 100 || (!has_own_text(fields) && (bytes > 0 || has_text(value, &["url"])))))
@@ -1177,11 +1207,11 @@ async fn object_status(provider: &ProviderConfig, url: &str) -> Result<Option<St
 	Ok(status.map(str::to_string))
 }
 
-/// A resumed stream without events is complete only when the response has ended, which its object tells. It may have
-/// ended after the stream was cut off, so the stream is then read again: no more events can follow. The stream of a
-/// cancelled response has no terminal event, so the object also tells whether its end was the whole, once the stream
-/// has been read on from its last event. A server that keeps the connection open then (vLLM) is asked the same way once
-/// the stream is quiet.
+/// A resumed stream that stops without its terminal event is complete only when the response has ended, which its object
+/// tells. The object may have ended after the stream was cut off, so the stream is then read on from its last event:
+/// no more events can follow. Nothing more is an end for a client that named the last event it has, and for a cancelled
+/// response, whose stream has no terminal event. A server may keep the connection open then (vLLM), so a quiet stream
+/// has its object read too.
 fn finished_as_the_object_says(
 	mut events: BoxStream<'static, ByteStreamEvent>,
 	may_be_empty: bool,
@@ -1190,32 +1220,38 @@ fn finished_as_the_object_says(
 	resume_url: impl FnOnce(Option<i64>) -> String + Send + 'static,
 ) -> BoxStream<'static, ByteStreamEvent> {
 	Box::pin(async_stream::stream! {
+		let cut_off = || ByteStreamEvent::Error(AdapterError::http(CUT_OFF).into());
 		let mut empty = may_be_empty;
-		let mut cut_off = None;
+		let mut stopped = None;
 		let mut last = None;
 		let limit = endpoint_timeout(&provider.endpoint).map_or(MAX_QUIET, |timeout| (timeout / 3).min(MAX_QUIET));
 		let first_wait = MIN_QUIET.min(limit);
 		let mut wait = first_wait;
 		let mut ended = None;
+		let mut check = None;
 		loop {
-			let event = match tokio::time::timeout(wait, events.next()).await {
-				Ok(Some(event)) => event,
-				Ok(None) => break,
-				Err(_) => {
-					// The last events may still be on their way when the object has just ended.
-					if let Some(status) = ended {
-						if status != "cancelled" && !empty {
-							yield ByteStreamEvent::Error(AdapterError::http(CUT_OFF).into());
-						}
-						return;
-					}
-					ended = object_status(&provider, &object_url).await.ok().flatten();
+			// The object is read next to the stream, whose events must not wait for it.
+			let event = tokio::select! {
+				biased;
+				event = events.next() => event,
+				status = async { check.as_mut().expect("polled only while a check runs").await }, if check.is_some() => {
+					check = None;
+					ended = status;
 					wait = if ended.is_some() { first_wait } else { (wait * 2).min(limit) };
 					continue;
 				}
+				() = tokio::time::sleep(wait), if check.is_none() => {
+					// The last events may still be on their way when the object has just ended.
+					if ended.is_some() {
+						break;
+					}
+					check = Some(Box::pin(async { object_status(&provider, &object_url).await.ok().flatten() }));
+					continue;
+				}
 			};
-			if matches!(&event, ByteStreamEvent::Error(error) if error.to_string().contains(CUT_OFF)) {
-				cut_off = Some(event);
+			let Some(event) = event else { break };
+			if matches!(&event, ByteStreamEvent::Error(error) if matches!(error, InferenceError::Timeout) || error.to_string().contains(CUT_OFF)) {
+				stopped = Some(event);
 				break;
 			}
 			if empty && matches!(&event, ByteStreamEvent::Data(data) if data.ends_with(b"data: [DONE]\n\n")) {
@@ -1227,47 +1263,67 @@ fn finished_as_the_object_says(
 			}
 			yield event;
 		}
-		if !empty && cut_off.is_none() {
+		if !empty && stopped.is_none() && ended.is_none() {
 			return;
 		}
-		let status = object_status(&provider, &object_url).await;
-		let cancelled = status.as_ref().is_ok_and(|status| status.as_deref() == Some("cancelled"));
-		if let Some(cut_off) = cut_off.filter(|_| !cancelled) {
-			yield cut_off;
-			return;
-		}
+		drop(events);
+		let status = match ended {
+			Some(status) => Ok(Some(status)),
+			None => object_status(&provider, &object_url).await,
+		};
+		let status = match (status, stopped) {
+			(Ok(Some(status)), _) => status,
+			(_, Some(stopped)) => {
+				yield stopped;
+				return;
+			}
+			(Ok(None), None) => {
+				yield cut_off();
+				return;
+			}
+			(Err(error), None) => {
+				yield ByteStreamEvent::Error(error.into());
+				return;
+			}
+		};
+		let whole = empty || status == "cancelled";
 		if !empty && last.is_none() {
+			if !whole {
+				yield cut_off();
+			}
 			return;
 		}
-		match status {
-			Ok(Some(_)) => {
-				match open_call(&provider, shared_http_client().get(resume_url(last)), |call| call, Wait::Idle).await {
-					Ok((response, _)) => {
-						let mut rest = resumed_events(response, &provider.endpoint, true);
-						let mut nothing = true;
-						loop {
-							let event = match tokio::time::timeout(first_wait, rest.next()).await {
-								Ok(Some(event)) => event,
-								Ok(None) => return,
-								Err(_) if cancelled || nothing => return,
-								Err(_) => ByteStreamEvent::Error(AdapterError::http(CUT_OFF).into()),
-							};
-							nothing = false;
-							let failed = matches!(event, ByteStreamEvent::Error(_));
-							if cancelled && matches!(&event, ByteStreamEvent::Error(error) if error.to_string().contains(CUT_OFF)) {
-								return;
-							}
-							yield event;
-							if failed {
-								return;
-							}
-						}
+		let mut rest = match open_call(&provider, shared_http_client().get(resume_url(last)), |call| call, Wait::Idle).await {
+			Ok((response, _)) => resumed_events(response, &provider.endpoint, true),
+			Err(error) => {
+				yield ByteStreamEvent::Error(error.into());
+				return;
+			}
+		};
+		let mut nothing = true;
+		loop {
+			match tokio::time::timeout(first_wait * 2, rest.next()).await {
+				Ok(Some(ByteStreamEvent::Error(error))) if status == "cancelled" && error.to_string().contains(CUT_OFF) => return,
+				Ok(Some(event)) => {
+					nothing = false;
+					let failed = matches!(event, ByteStreamEvent::Error(_));
+					yield event;
+					if failed {
+						return;
 					}
-					Err(error) => yield ByteStreamEvent::Error(error.into()),
+				}
+				Ok(None) if nothing && !whole => {
+					yield cut_off();
+					return;
+				}
+				Ok(None) => return,
+				Err(_) => {
+					if status != "cancelled" && !(nothing && whole) {
+						yield cut_off();
+					}
+					return;
 				}
 			}
-			Ok(None) => yield ByteStreamEvent::Error(AdapterError::http(CUT_OFF).into()),
-			Err(error) => yield ByteStreamEvent::Error(error.into()),
 		}
 	})
 }
