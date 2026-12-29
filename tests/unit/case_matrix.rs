@@ -1012,6 +1012,7 @@ async fn byte_stream_output(response: omniference::types::ByteStreamResponse) ->
 		match event {
 			ByteStreamEvent::Data(chunk) => bytes.extend_from_slice(&chunk),
 			ByteStreamEvent::Usage(reported) => usage.push(reported),
+			ByteStreamEvent::ServiceTier(_) => {}
 			ByteStreamEvent::Cost(reported) => cost = Some(reported),
 			ByteStreamEvent::Error(error) => return Err(error.to_string()),
 		}

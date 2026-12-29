@@ -195,7 +195,7 @@ pub(super) fn relay(response: ByteStreamResponse) -> Response {
 	let body = response.body.filter_map(move |event| async move {
 		match event {
 			ByteStreamEvent::Data(bytes) => Some(Ok(bytes)),
-			ByteStreamEvent::Usage(_) | ByteStreamEvent::Cost(_) => None,
+			ByteStreamEvent::Usage(_) | ByteStreamEvent::Cost(_) | ByteStreamEvent::ServiceTier(_) => None,
 			ByteStreamEvent::Error(error) if sse => Some(Ok(crate::skins::openai::errors::openai_stream_error_frame(&error))),
 			ByteStreamEvent::Error(error) => Some(Err(std::io::Error::other(error.to_string()))),
 		}

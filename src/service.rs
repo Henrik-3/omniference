@@ -383,9 +383,11 @@ impl OmniferenceService {
 
 	/// Completes text or fills in the middle; the body is relayed as sent and usage recorded like [`Self::speech`].
 	pub async fn completion(&self, request: crate::types::CompletionRequestIR) -> Result<crate::types::ByteStreamResponse, crate::adapters::InferenceError> {
-		let recorder = self
+		let mut recorder = self
 			.unit_usage_recorder(&request.model.provider, &request.model.model_id, request.model.source_model.as_deref(), request.metadata.clone())
 			.await;
+		let requested_tier = request.raw_request.as_ref().and_then(|raw| raw.get("service_tier")?.as_str());
+		recorder.service_tier = requested_tier.map(str::to_string);
 		let response = self
 			.router
 			.route_completion(request)
@@ -429,6 +431,7 @@ impl OmniferenceService {
 			provider: provider.name.clone(),
 			model: model.to_string(),
 			started_at: std::time::SystemTime::now(),
+			service_tier: None,
 			metadata,
 		}
 	}
@@ -861,6 +864,7 @@ struct UnitUsageRecorder {
 	provider: String,
 	model: String,
 	started_at: std::time::SystemTime,
+	service_tier: Option<String>,
 	metadata: std::collections::BTreeMap<String, String>,
 }
 
@@ -871,7 +875,7 @@ impl UnitUsageRecorder {
 		self.sink.terminal_usage(terminal, &self.metadata, &usage);
 		let (cost, finalization) = match provider_cost {
 			Some(total) => (Some(cost_details(total)), CostFinalization::ProviderReported),
-			None => match crate::catalog::compute_cost(self.pricing.as_ref(), &usage, self.started_at, None) {
+			None => match crate::catalog::compute_cost(self.pricing.as_ref(), &usage, self.started_at, self.service_tier.as_deref()) {
 				Ok(cost) => (Some(cost), terminal),
 				Err(skip) => {
 					tracing::warn!(provider = %self.provider, model = %self.model, reason = ?skip, "skipping catalog cost computation");
@@ -889,7 +893,7 @@ impl UnitUsageRecorder {
 			finish_reason: None,
 			time_to_first_token: None,
 			started_at: self.started_at,
-			service_tier: None,
+			service_tier: self.service_tier,
 		};
 		if cost.is_some() {
 			self.sink.record_with_context(&record);
@@ -917,6 +921,20 @@ impl ByteStreamAccounting {
 			..reported.clone()
 		};
 		self.known = true;
+	}
+
+	fn note(&mut self, event: &crate::types::ByteStreamEvent) {
+		use crate::types::ByteStreamEvent;
+		match event {
+			ByteStreamEvent::Usage(reported) => self.observe(reported),
+			ByteStreamEvent::Cost(cost) => self.provider_cost = Some(*cost),
+			ByteStreamEvent::ServiceTier(tier) => {
+				if let Some(recorder) = &mut self.recorder {
+					recorder.service_tier = Some(tier.clone());
+				}
+			}
+			ByteStreamEvent::Data(_) | ByteStreamEvent::Error(_) => {}
+		}
 	}
 
 	fn finish(&mut self, terminal: crate::middleware::cost::CostFinalization) {
@@ -954,22 +972,23 @@ fn account_byte_stream(
 	};
 	let mut body = response.body.fuse();
 	// A reply already read as a whole has its usage at hand, which counts even if the caller never reads the body.
-	let first = body.next().now_or_never().flatten();
-	match &first {
-		Some(ByteStreamEvent::Usage(reported)) => accounting.observe(reported),
-		Some(ByteStreamEvent::Cost(cost)) => accounting.provider_cost = Some(*cost),
-		_ => {}
+	let mut start = Vec::new();
+	while let Some(Some(event)) = body.next().now_or_never() {
+		accounting.note(&event);
+		let reports = !matches!(event, ByteStreamEvent::Data(_) | ByteStreamEvent::Error(_));
+		start.push(event);
+		if !reports {
+			break;
+		}
 	}
-	let mut body = futures_util::stream::iter(first).chain(body);
+	let mut body = futures_util::stream::iter(start).chain(body);
 	let body = async_stream::stream! {
 		while let Some(event) = body.next().await {
-			match &event {
-				ByteStreamEvent::Usage(reported) => accounting.observe(reported),
-				ByteStreamEvent::Cost(cost) => accounting.provider_cost = Some(*cost),
-				ByteStreamEvent::Error(_) => accounting.finish(CostFinalization::Error),
-				ByteStreamEvent::Data(_) => {}
-			}
+			accounting.note(&event);
 			let failed = matches!(event, ByteStreamEvent::Error(_));
+			if failed {
+				accounting.finish(CostFinalization::Error);
+			}
 			yield event;
 			if failed {
 				return;

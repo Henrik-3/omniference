@@ -1097,6 +1097,22 @@ mod completions {
 	}
 
 	#[tokio::test]
+	async fn the_service_tier_is_the_one_used_else_the_one_asked_for() {
+		let body = |stream: bool| json!({"prompt": "a", "stream": stream, "service_tier": "flex"});
+		let whole = json!({"choices": [{"index": 0, "text": "b", "finish_reason": "stop"}], "usage": {"prompt_tokens": 3, "completion_tokens": 1}});
+		let mut echoed = whole.clone();
+		echoed["service_tier"] = json!("priority");
+		for (reply, stream, tier) in [
+			(Reply::json(whole), false, "flex"),
+			(Reply::json(echoed.clone()), false, "priority"),
+			(Reply::sse(format!("data: {echoed}\n\ndata: [DONE]\n\n")), true, "priority"),
+		] {
+			let (_, _, sink) = complete_with(reply, body(stream), Value::Null).await;
+			assert_eq!(sink.records.lock().unwrap()[0].service_tier.as_deref(), Some(tier));
+		}
+	}
+
+	#[tokio::test]
 	async fn a_cost_outside_usage_is_recorded() {
 		let cost = "data: {\"choices\":[],\"x_nanogpt_pricing\":{\"cost\":0.25}}\n\n";
 		let (_, _, sink) = complete(Reply::sse(format!("{LAST}{cost}data: [DONE]\n\n")), true, json!({"unit": {"type": "usd"}})).await;
