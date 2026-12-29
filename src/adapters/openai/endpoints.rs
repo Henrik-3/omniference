@@ -830,7 +830,7 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 		url.push_str(query);
 	}
 	let streaming = call.streams();
-	let mut builder = shared_http_client().request(call.method.clone(), url);
+	let mut builder = shared_http_client().request(call.method.clone(), &url);
 	if call.method == Method::POST && call.body.is_none() {
 		// hyper leaves the length out over HTTP/1.1, which some servers answer with 411.
 		builder = builder.header(reqwest::header::CONTENT_LENGTH, 0);
@@ -841,17 +841,11 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 	let content_type = content_type(&response);
 	if streaming && content_type.starts_with("text/event-stream") {
 		let may_be_empty = call.query.as_deref().is_some_and(|query| query.split('&').any(|pair| pair.starts_with("starting_after=")));
-		let events = relay(response, endpoint, StreamEnd::Resumed { may_be_empty }, |data| SseReading {
-			finished: matches!(
-				data.get("type").and_then(Value::as_str),
-				Some("response.completed" | "response.failed" | "response.incomplete" | "response.cancelled")
-			),
-			..SseReading::default()
-		});
+		let events = resumed_events(response, endpoint, may_be_empty);
 		return Ok(ByteStreamResponse {
 			content_type,
 			provider_cost: None,
-			body: if may_be_empty { finished_if_empty(events, provider.clone(), object_url) } else { events },
+			body: if may_be_empty { finished_if_empty(events, provider.clone(), object_url, url) } else { events },
 		});
 	}
 	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
@@ -864,8 +858,24 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 	Ok(whole_body(bytes, content_type, None, None))
 }
 
-/// A resumed stream without events is complete only when the response has ended, which its object at `url` tells.
-fn finished_if_empty(mut events: BoxStream<'static, ByteStreamEvent>, provider: ProviderConfig, url: String) -> BoxStream<'static, ByteStreamEvent> {
+fn resumed_events(response: reqwest::Response, endpoint: &ProviderEndpoint, may_be_empty: bool) -> BoxStream<'static, ByteStreamEvent> {
+	relay(response, endpoint, StreamEnd::Resumed { may_be_empty }, |data| SseReading {
+		finished: matches!(
+			data.get("type").and_then(Value::as_str),
+			Some("response.completed" | "response.failed" | "response.incomplete" | "response.cancelled")
+		),
+		..SseReading::default()
+	})
+}
+
+/// A resumed stream without events is complete only when the response has ended, which its object tells. It may have
+/// ended after the stream was cut off, so the stream is then read again: no more events can follow.
+fn finished_if_empty(
+	mut events: BoxStream<'static, ByteStreamEvent>,
+	provider: ProviderConfig,
+	object_url: String,
+	resume_url: String,
+) -> BoxStream<'static, ByteStreamEvent> {
 	Box::pin(async_stream::stream! {
 		let mut empty = true;
 		while let Some(event) = events.next().await {
@@ -875,12 +885,22 @@ fn finished_if_empty(mut events: BoxStream<'static, ByteStreamEvent>, provider: 
 		if !empty {
 			return;
 		}
-		let object = match open_call(&provider, shared_http_client().get(url), |call| call, Wait::Total).await {
+		let object = match open_call(&provider, shared_http_client().get(object_url), |call| call, Wait::Total).await {
 			Ok((response, _)) => read_json_limited::<Value>(response, "Failed to parse response").await,
 			Err(error) => Err(error),
 		};
 		match object {
-			Ok(object) if matches!(object["status"].as_str(), Some("completed" | "failed" | "incomplete" | "cancelled")) => {}
+			Ok(object) if matches!(object["status"].as_str(), Some("completed" | "failed" | "incomplete" | "cancelled")) => {
+				match open_call(&provider, shared_http_client().get(resume_url), |call| call, Wait::Idle).await {
+					Ok((response, _)) => {
+						let mut rest = resumed_events(response, &provider.endpoint, true);
+						while let Some(event) = rest.next().await {
+							yield event;
+						}
+					}
+					Err(error) => yield ByteStreamEvent::Error(error.into()),
+				}
+			}
 			Ok(_) => yield ByteStreamEvent::Error(AdapterError::http("upstream stream ended before the reply was complete").into()),
 			Err(error) => yield ByteStreamEvent::Error(error.into()),
 		}

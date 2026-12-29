@@ -383,8 +383,10 @@ fn usage_events(
 
 /// The usage of a Responses object as it is stored; `None` while it has not run or when it reports none.
 pub(crate) fn response_usage(response: &serde_json::Value) -> Option<crate::catalog::UsageBreakdown> {
-	let usage = response.get("usage").filter(|usage| usage.is_object())?;
-	let count = |pointer: &str| usage.pointer(pointer).and_then(crate::types::providers::tolerant::count_value).unwrap_or(0);
+	let usage = response.get("usage")?;
+	let reported = |pointer: &str| usage.pointer(pointer).and_then(crate::types::providers::tolerant::count_value);
+	reported("/input_tokens").or_else(|| reported("/output_tokens"))?;
+	let count = |pointer: &str| reported(pointer).unwrap_or(0);
 	// Opening a page and searching in it are `web_search_call` items too, but not billed.
 	let is_search = |item: &serde_json::Value| {
 		let action = item.pointer("/action/type").and_then(serde_json::Value::as_str).unwrap_or("search");

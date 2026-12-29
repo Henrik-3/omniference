@@ -149,7 +149,9 @@ async fn the_provider_must_be_clear_and_the_id_cannot_leave_the_route() {
 #[tokio::test]
 async fn a_resumed_stream_ends_with_its_terminal_event_and_may_be_empty() {
 	let completed = "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":9}\n\n";
+	let resumed = std::sync::atomic::AtomicBool::new(false);
 	let upstream = FakeUpstream::start(move |request| match request.path.as_str() {
+		"/v1/responses/dropped" if request.uri.contains("stream=") => Reply::sse(if resumed.swap(true, std::sync::atomic::Ordering::SeqCst) { completed } else { "" }),
 		"/v1/responses/open" => Reply::sse(completed).then(Step::Stall),
 		"/v1/responses/read" | "/v1/responses/running" if request.uri.contains("stream=") => Reply::sse(""),
 		"/v1/responses/running" => Reply::json(json!({"status": "in_progress"})),
@@ -168,6 +170,7 @@ async fn a_resumed_stream_ends_with_its_terminal_event_and_may_be_empty() {
 		assert_eq!(open, completed);
 	}
 	assert_eq!(call(&app, "GET", "/v1/responses/read?stream=true&starting_after=9", None, None).await.1, "");
+	assert_eq!(call(&app, "GET", "/v1/responses/dropped?stream=true&starting_after=8", None, None).await.1, completed);
 	let (_, running) = call(&app, "GET", "/v1/responses/running?stream=true&starting_after=7", None, None).await;
 	assert!(running.contains("event: error") && running.contains("\"sequence_number\":8"), "{running}");
 	assert!(call(&app, "GET", "/v1/responses/read?stream=true", None, None).await.1.contains("event: error"));
@@ -260,6 +263,8 @@ async fn a_finished_background_response_is_recorded_with_its_tier_when_the_host_
 	assert!(!service.record_response(&openai, "gpt-5.4", &queued, started, metadata.clone()).await);
 	let running = json!({"id": "resp_1", "status": "in_progress", "usage": {"input_tokens": 0, "output_tokens": 0}});
 	assert!(!service.record_response(&openai, "gpt-5.4", &running, started, metadata.clone()).await);
+	let uncounted = json!({"status": "completed", "usage": {}});
+	assert!(!service.record_response(&openai, "gpt-5.4", &uncounted, started, metadata.clone()).await);
 	let done = json!({
 		"id": "resp_1", "status": "completed", "service_tier": "flex", "output": [{"type": "web_search_call", "status": "completed"}],
 		"usage": {"input_tokens": 100.0, "input_tokens_details": {"cached_tokens": 40}, "output_tokens": "20", "output_tokens_details": {"reasoning_tokens": 5}, "total_tokens": 120}
