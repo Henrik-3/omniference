@@ -354,7 +354,7 @@ pub fn compute(pricing: Option<&ModelPricing>, usage: &UsageBreakdown, started_a
 	// request, pays for its web searches on top of its tokens, so there a missing rate stays an error.
 	let search_rate = match rates.optional.per_search {
 		Some(rate) => rate,
-		None if usage.searches == 0 || (usage.requests > 0 && usage.input_tokens > 0) => 0.0,
+		None if usage.searches == 0 || (usage.requests > 0 && usage.input_tokens > 0 && input_rate > 0.0) => 0.0,
 		None => return Err(CostSkip::MissingRate { class: "per_search" }),
 	};
 	let page_rate = if usage.pages > 0 {
