@@ -54,7 +54,7 @@ fn is_segment(value: &str) -> bool {
 
 /// The path of the project's publisher models, `/v1/projects/P/locations/L/publishers/google/models`.
 fn models_path(provider: &ProviderConfig) -> Result<&str, AdapterError> {
-	let path = provider.endpoint.paths.get(Protocol::Videos.path());
+	let path = provider.endpoint.custom_path(Protocol::Videos.path());
 	path.map(|path| path.trim_end_matches('/'))
 		.ok_or_else(|| AdapterError::invalid("Veo is only served by Vertex AI: set the endpoint's `/v1/videos` path to its publisher models"))
 }

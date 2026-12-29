@@ -522,8 +522,10 @@ impl DiscoveredModel {
 		let decision = has(&ModelCapabilities::Decision);
 		let video = has(&ModelCapabilities::VideoGeneration);
 		let unknown = !non_chat && !image && !chat && !decision && !video;
+		// Text output next to a video capability is a fact only when video output is listed too: text is the default.
+		let video_only = video && !self.output_modalities.contains(&Modality::Video);
 		match operation {
-			ModelOperation::Chat | ModelOperation::Completion => !non_chat && (chat || !decision) && self.output_modalities.contains(&Modality::Text),
+			ModelOperation::Chat | ModelOperation::Completion => !non_chat && (chat || !(decision || video_only)) && self.output_modalities.contains(&Modality::Text),
 			ModelOperation::Embeddings => unknown || has(&ModelCapabilities::Embeddings),
 			ModelOperation::ImageGeneration => unknown || has(&ModelCapabilities::ImageGeneration),
 			ModelOperation::ImageEditing => unknown || has(&ModelCapabilities::ImageEditing),

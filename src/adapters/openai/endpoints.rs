@@ -865,9 +865,9 @@ pub(crate) async fn video(request: VideoRequestIR) -> Result<VideoJob, AdapterEr
 		if let Some(file) = file {
 			body = body.part("input_reference", file);
 		}
-		send(&model, path, |call| vendor_headers(call, &model.provider).multipart(body)).await?
+		send(&model, path, |call| call.multipart(body)).await?
 	} else {
-		send(&model, path, |call| vendor_headers(call, &model.provider).json(&fields)).await?
+		send(&model, path, |call| call.json(&fields)).await?
 	};
 	Ok(VideoJob {
 		requested,

@@ -404,12 +404,19 @@ async fn the_gemini_api_no_longer_serves_veo() {
 	let mut upstream = FakeUpstream::always(Reply::json(json!({}))).await;
 	let mut config = provider(ProviderKind::Google, upstream.base_url(), "veo-3.1-generate-001");
 	config.endpoint.paths.clear();
+	let mut profiled = config.clone();
+	profiled.profile = Some(serde_json::from_value(json!({"paths": {"/v1/videos": VEO_MODELS}, "headers": {"x-route": "eu"}})).unwrap());
+	let (vertex, ..) = self::app(omniference::catalog::providers::resolve_provider(profiled).unwrap()).await;
+	call(&vertex, "POST", "/v1/videos", Some(json!({"model": "up/veo-3.1-generate-001", "prompt": "a cat"}))).await;
+	let sent = upstream.requests_to(&format!("{VEO_MODELS}/veo-3.1-generate-001:predictLongRunning"));
+	assert_eq!((sent.len(), sent[0].headers.get("x-route").map(|route| route.as_bytes())), (1, Some(b"eu".as_slice())));
+	let seen = upstream.requests().len();
 	let (app, service, _) = app(config).await;
 	let (status, ..) = call(&app, "POST", "/v1/videos", Some(json!({"model": "up/veo-3.1-generate-001", "prompt": "a cat"}))).await;
 	assert_eq!(status, StatusCode::BAD_REQUEST);
 	let poll = StoredCall { protocol: Protocol::Videos, method: Method::GET, path: vec!["video_e30".into()], query: None, body: None };
 	assert!(service.stored("up", poll).await.is_err());
-	assert!(upstream.requests().is_empty());
+	assert_eq!(upstream.requests().len(), seen);
 }
 
 #[tokio::test]
@@ -485,4 +492,6 @@ async fn a_model_that_writes_text_and_video_still_chats() {
 	let omni = models.iter().find(|model| model.id.ends_with("gemini-omni-1.2-flash")).unwrap();
 	assert!(omni.supports(ModelOperation::Chat) && omni.supports(ModelOperation::VideoGeneration), "{omni:?}");
 	assert_eq!(omni.model_type(), "chat");
+	let (_, service, _) = app(provider(ProviderKind::OpenAICompat, upstream.base_url(), "wan-2")).await;
+	assert!(!service.get_model("up/wan-2").await.unwrap().supports(ModelOperation::Chat));
 }
