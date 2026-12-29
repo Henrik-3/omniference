@@ -946,6 +946,13 @@ pub(crate) async fn stored(provider: &ProviderConfig, call: StoredCall) -> Resul
 	let redactor = EndpointRedactor::from_endpoint(endpoint, &response);
 	let mut bytes = read_body_within(response, MAX_RESPONSE_BODY_BYTES, endpoint_timeout(endpoint)).await?;
 	if let Ok(mut object) = serde_json::from_slice::<Value>(&bytes) {
+		if call.is_video_download() && is_error_event(&object) {
+			return Ok(ByteStreamResponse {
+				content_type,
+				provider_cost: None,
+				body: Box::pin(futures_util::stream::iter([ByteStreamEvent::Error(reported_error(&object, &redactor))])),
+			});
+		}
 		if redactor.redact_errors(&mut object) {
 			bytes = object.to_string().into_bytes();
 		}

@@ -431,7 +431,8 @@ impl OmniferenceService {
 		self.router
 			.route_stored(&provider, call)
 			.await
-			.map_err(crate::adapters::InferenceError::from_handler_error)
+			.map_err(crate::adapters::InferenceError::from_handler_error)?
+			.fail_at_start()
 	}
 
 	/// Records the usage of a finished Responses object that was not relayed when it ran, which is how a `background`

@@ -177,7 +177,7 @@ impl SkinContext {
 			.ok_or_else(|| crate::adapters::InferenceError::InvalidRequest(format!("unknown or disabled provider `{provider_name}`")))?;
 		match &self.operations {
 			Operations::Service(service) => service.stored(&provider.name, call).await,
-			Operations::Router(router) => router.route_stored(&provider, call).await.map_err(crate::adapters::InferenceError::from_handler_error),
+			Operations::Router(router) => router.route_stored(&provider, call).await.map_err(crate::adapters::InferenceError::from_handler_error)?.fail_at_start(),
 		}
 	}
 

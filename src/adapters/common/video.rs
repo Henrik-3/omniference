@@ -33,7 +33,7 @@ pub(crate) fn usage(created: &VideoJob, finished: &Value) -> Option<VideoUsage> 
 	let sized = |job: &Value| resolution(job.get("size")?.as_str()?);
 	let named = |job: &Value| {
 		let named = job.get("resolution").and_then(Value::as_str).map(resolution_name);
-		named.or_else(|| job.get("size")?.as_str().filter(|size| is_standard(size)).and_then(resolution))
+		named.or_else(|| job.get("size")?.as_str().filter(|size| is_standard(size) || is_name(size)).map(resolution_name))
 	};
 	let seconds = sources.into_iter().find_map(seconds)?;
 	// A square 720p is 960x960, so a named resolution says more than the size of any other shape than 16:9.
@@ -57,6 +57,11 @@ fn normalized(resolution: &str) -> String {
 
 const STANDARD_SIDES: [u32; 7] = [360, 480, 540, 720, 1080, 1440, 2160];
 
+/// `720p`, `4K`: some servers take a resolution as the size.
+fn is_name(size: &str) -> bool {
+	size.strip_suffix(['p', 'P', 'k', 'K']).is_some_and(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 /// Whether a size alone names its resolution: 16:9 or 9:16, give or take the padding, with a standard short side.
 fn is_standard(size: &str) -> bool {
 	let Some((width, height)) = dimensions(size) else { return false };
@@ -64,7 +69,7 @@ fn is_standard(size: &str) -> bool {
 	(long / short - 16.0 / 9.0).abs() < 0.05 && resolution(size).is_some_and(|name| STANDARD_SIDES.iter().any(|side| normalized(&format!("{side}p")) == name))
 }
 
-/// `720p`, `1080p`, `2k` or `4k` for `WIDTHxHEIGHT`. A short side moved to the codec's grid of 16 pixels (1088, 704) counts
+/// `720p`, `1080p`, `2k` or `4k` for `WIDTHxHEIGHT` or `WIDTH*HEIGHT`. A short side moved to the codec's grid of 16 pixels (1088, 704) counts
 /// as the standard one next to it.
 pub(crate) fn resolution(size: &str) -> Option<String> {
 	let (width, height) = dimensions(size)?;
@@ -74,7 +79,7 @@ pub(crate) fn resolution(size: &str) -> Option<String> {
 }
 
 pub(crate) fn dimensions(size: &str) -> Option<(u32, u32)> {
-	let (width, height) = size.split_once(['x', 'X'])?;
+	let (width, height) = size.split_once(['x', 'X', '*'])?;
 	Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
 }
 

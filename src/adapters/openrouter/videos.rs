@@ -24,6 +24,9 @@ pub(super) async fn create(request: VideoRequestIR) -> Result<VideoJob, AdapterE
 	}
 	body.remove("seconds");
 	take_reference(&mut body, request.input.as_ref())?;
+	if let Some(nested) = body.keys().find(|name| request.form && name.contains('[')) {
+		return Err(AdapterError::invalid(format!("send `{nested}` in a JSON request, or its parent as a form field with JSON text")));
+	}
 	body.insert("model".into(), json!(request.model.model_id));
 	body.insert("prompt".into(), json!(request.prompt));
 	if let Some(seconds) = request.seconds {
