@@ -1065,6 +1065,10 @@ fn relay(
 			};
 			for mut event in events {
 				if event.data == "[DONE]" {
+					if resumed && !finished {
+						yield ByteStreamEvent::Error(AdapterError::http("upstream stream ended before the reply was complete").into());
+						return;
+					}
 					yield ByteStreamEvent::Data(sse_frame(&event));
 					return;
 				}
